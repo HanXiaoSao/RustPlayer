@@ -1,0 +1,32 @@
+[package]
+name = "RustPlayer"
+version = "0.0.1"
+edition = "2021"
+# `cargo run` used to fail with "could not determine which binary to run" because
+# the crate exposed three targets. Two of them - RustPlayerGdi and RustPlayerD2d -
+# were stage-0 baselines kept only for side-by-side comparison; their entry points
+# are gone and the sources now sit in legacy/ (outside src/, so they never build).
+# One target again, and this line keeps `cargo run` unambiguous for good.
+default-run = "RustPlayer"
+
+# The single entry point of the application.
+[[bin]]
+name = "RustPlayer"
+path = "src/main.rs"
+
+[build-dependencies]
+# Stage 4: compiles assets/icon.ico into the PE resource section (RT_ICON).
+winresource = "0.1"
+
+[dependencies]
+# Stage 1 audio: pure-Rust FLAC decoder + low-level output.
+# default-features is OFF so only FLAC demuxer/decoder code is compiled in.
+symphonia = { version = "0.5", default-features = false, features = ["flac"] }
+cpal = "0.18"
+
+# NWG 1.x no longer ships a built-in Direct2D `canvas` control.
+# `extern-canvas` is its supported canvas control for external renderers.
+native-windows-gui = { version = "1", default-features = false, features = ["extern-canvas"] }
+
+# Direct2D / DirectWrite bindings used by the canvas paint callback.
+winapi = { version = "0.3", features = ["d2d1", "dwrite", "dxgiformat", "dcommon", "wingdi", "winuser", "libloaderapi", "heapapi"] }
