@@ -3,10 +3,9 @@ name = "RustPlayer"
 version = "0.0.1"
 edition = "2021"
 # `cargo run` used to fail with "could not determine which binary to run" because
-# the crate exposed three targets. Two of them - RustPlayerGdi and RustPlayerD2d -
-# were stage-0 baselines kept only for side-by-side comparison; their entry points
-# are gone and the sources now sit in legacy/ (outside src/, so they never build).
-# One target again, and this line keeps `cargo run` unambiguous for good.
+# the crate exposed three targets. The two stage-0 baselines (RustPlayerGdi,
+# RustPlayerD2d) and their sources are gone, so this crate builds exactly one
+# binary; `default-run` keeps `cargo run` unambiguous if a second one ever returns.
 default-run = "RustPlayer"
 
 # The single entry point of the application.
