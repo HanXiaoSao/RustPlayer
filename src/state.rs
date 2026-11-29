@@ -233,6 +233,8 @@ pub(crate) struct State {
     pub(crate) close_ask: bool,
     /// 对话框里「记住我的选择」的勾选状态
     pub(crate) close_remember: bool,
+    /// 迷你模式：窗口缩成 340×120 的置顶小卡片，只画播放控制
+    pub(crate) mini: bool,
     /// 多选集合（track 下标）。空 = 不在多选态，此时行为与单选完全一致。
     pub(crate) sel: BTreeSet<usize>,
     /// Shift 连选的锚点（上一次点击的曲目）
@@ -555,6 +557,52 @@ impl State {
     }
 
     /// 队列里当前曲目之后还剩几首；页脚用。
+    /// 记一次播放：只改内存，落盘交给退出时已有的 `cfg.save()`。
+    /// 存路径而不是曲目名 —— 改标签后统计不会错位。
+    pub(crate) fn note_play(&mut self, ti: usize) {
+        let Some(t) = self.tracks.get(ti) else { return };
+        let path = t.path.clone();
+        if let Some(e) = self.cfg.plays.iter_mut().find(|e| e.path == path) {
+            e.count = e.count.saturating_add(1);
+        } else {
+            self.cfg.plays.push(crate::config::PlayStat { path, count: 1 });
+        }
+        // 上限 50 条：设置页只展示前 5，其余留给以后做「最常播放」排序
+        if self.cfg.plays.len() > 50 {
+            self.cfg.plays.sort_by(|a, b| b.count.cmp(&a.count));
+            self.cfg.plays.truncate(50);
+        }
+    }
+
+    /// 最常播放的前 `n` 首（曲目名 + 次数）。找不到对应曲目（歌被删了）的直接跳过。
+    pub(crate) fn top_played(&self, n: usize) -> Vec<(String, u32)> {
+        let mut v: Vec<&crate::config::PlayStat> = self.cfg.plays.iter().collect();
+        v.sort_by(|a, b| b.count.cmp(&a.count));
+        v.into_iter().take(n).filter_map(|e| {
+            self.tracks.iter().find(|t| t.path == e.path)
+                .map(|t| (t.title.clone(), e.count))
+        }).collect()
+    }
+
+    /// 从队列里移除第 `i` 项。**不改变正在播放的曲目**——只是它不再属于待播序列。
+    pub(crate) fn queue_remove(&mut self, i: usize) {
+        if i >= self.queue.len() { return; }
+        self.queue.remove(i);
+        // 下标会整体前移，落到已删除项上的高亮必须清掉，否则会指向别的歌
+        if self.queue_selected == Some(i) || self.queue_selected == Some(self.queue.len()) {
+            self.queue_selected = None;
+        }
+        if self.queue_drag == Some(i) { self.queue_drag = None; }
+    }
+
+    pub(crate) fn queue_clear(&mut self) {
+        self.queue.clear();
+        self.queue_selected = None;
+        self.queue_drag = None;
+        self.queue_scroll = 0.0;
+        self.queue_scroll_t = 0.0;
+    }
+
     pub(crate) fn queue_remaining(&self) -> usize {
         let q = self.queue_display();
         self.current

@@ -9,7 +9,7 @@ use crate::layout::{rect_hit, Layout};
 use crate::render::elevate::{elevate, Level};
 use crate::render::gfx::{fill_round, text_center_y};
 use crate::state::State;
-use crate::theme::{c_text, c_text2, ga, hov, th};
+use crate::theme::{control_fill, c_text, c_text2, ga, th};
 
 const ITEMS: [&str; 4] = ["播放", "下一首播放", "收藏", "复制标题"];
 
@@ -31,9 +31,10 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     for (i, label) in ITEMS.iter().enumerate() {
         let r = l.ctx_item(m, i);
         let hot = s.hover_ctx == Some(i);
+        // 菜单项与其它文字胶囊同一档：静息无底、悬停 20
         if hot {
             fill_round(g, r.left as f32, r.top as f32, (r.right - r.left) as f32,
-                       (r.bottom - r.top) as f32, 8.0, hov(th().chip_a));
+                       (r.bottom - r.top) as f32, 8.0, control_fill(true, false));
         }
         let shown = if i == 2 {
             if liked { "取消收藏" } else { "收藏" }

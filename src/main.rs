@@ -31,7 +31,7 @@ use winapi::um::libloaderapi::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use winapi::um::shellapi::DragAcceptFiles;
 use winapi::um::winuser::{ReleaseCapture, SetCapture, ShowWindow};
 use winapi::um::wingdi::{BitBlt, CreateSolidBrush, DeleteObject, SetBkColor, SetTextColor, SRCCOPY};
-use winapi::um::winuser::{CallWindowProcW, GetClientRect, GetCursorPos, GetMonitorInfoW, GetSystemMetrics, MonitorFromWindow, PostMessageW, MONITORINFO, MONITOR_DEFAULTTONEAREST, InvalidateRect, IsIconic, IsZoomed, FillRect, LoadImageW, ScreenToClient, SendMessageW, SetClassLongPtrW, SetWindowLongPtrW, GetWindowLongPtrW, SetWindowPos, GCLP_HBRBACKGROUND, GCLP_HICON, GCLP_HICONSM, GWLP_WNDPROC, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CYSCREEN, SM_CYICON, SM_CYSMICON, SWP_NOACTIVATE, SWP_NOZORDER, SWP_NOMOVE, SWP_NOSIZE, WM_SETICON, WS_EX_ACCEPTFILES, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTCAPTION, SetTimer, KillTimer, WM_TIMER, WM_KEYDOWN, WM_SETFONT, WM_COMMAND, WM_CTLCOLOREDIT, WM_SETFOCUS, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_CTLCOLORSTATIC, CreateWindowExW, GetWindowTextW, SetWindowTextW, SetFocus, GetFocus, WS_CHILD, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN, ES_LEFT, ES_AUTOHSCROLL, ES_NOHIDESEL, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE, WM_MOUSEMOVE, WM_MOUSELEAVE, WM_RBUTTONDOWN, WM_ACTIVATE, WA_INACTIVE, WM_SIZE, SIZE_MINIMIZED, HWND_TOP, GetDoubleClickTime, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS, SW_MAXIMIZE, WM_CLOSE, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCPAINT, WM_NCLBUTTONDOWN, WS_CAPTION, GWL_STYLE, GWL_EXSTYLE, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_EX_DLGMODALFRAME, GetKeyState, VK_CONTROL, VK_SHIFT};
+use winapi::um::winuser::{CallWindowProcW, GetClientRect, GetCursorPos, GetMonitorInfoW, GetSystemMetrics, MonitorFromWindow, PostMessageW, MONITORINFO, MONITOR_DEFAULTTONEAREST, InvalidateRect, IsIconic, IsZoomed, FillRect, LoadImageW, ScreenToClient, SendMessageW, SetClassLongPtrW, SetWindowLongPtrW, GetWindowLongPtrW, SetWindowPos, GCLP_HBRBACKGROUND, GCLP_HICON, GCLP_HICONSM, GWLP_WNDPROC, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CYSCREEN, SM_CYICON, SM_CYSMICON, SWP_NOACTIVATE, SWP_NOZORDER, SWP_NOMOVE, SWP_NOSIZE, WM_SETICON, WS_EX_ACCEPTFILES, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTCAPTION, SetTimer, KillTimer, WM_TIMER, WM_KEYDOWN, WM_SETFONT, WM_COMMAND, WM_CTLCOLOREDIT, WM_SETFOCUS, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_CTLCOLORSTATIC, CreateWindowExW, GetWindowTextW, SetWindowTextW, SetFocus, GetFocus, WS_CHILD, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN, ES_LEFT, ES_AUTOHSCROLL, ES_NOHIDESEL, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE, WM_MOUSEMOVE, WM_MOUSELEAVE, WM_RBUTTONDOWN, WM_ACTIVATE, WA_INACTIVE, WM_SIZE, SIZE_MINIMIZED, HWND_TOP, GetDoubleClickTime, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS, SW_MAXIMIZE, HWND_TOPMOST, HWND_NOTOPMOST, SW_HIDE, SW_SHOW, WM_CLOSE, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCPAINT, WM_NCLBUTTONDOWN, WS_CAPTION, GWL_STYLE, GWL_EXSTYLE, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_EX_DLGMODALFRAME, GetKeyState, VK_CONTROL, VK_SHIFT};
 
 // ---------------------------------------------------------------------------
 // Frameless window plumbing
@@ -439,6 +439,13 @@ unsafe extern "system" fn frame_proc(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARAM
             let right = pt.x >= r.right - RESIZE_BAND;
             let top = pt.y < RESIZE_BAND;
             let bottom = pt.y >= r.bottom - RESIZE_BAND;
+            // 迷你卡片没有标题栏：除了四个控件，整块客户区都能拖着走
+            if MINI_MODE.load(Ordering::Relaxed) && !top && !bottom && !left && !right {
+                let ml = Layout::new(r.right as f32, r.bottom as f32);
+                if !crate::ui::mini::on_control(&ml, pt.x as f32, pt.y as f32) {
+                    return HTCAPTION as LRESULT;
+                }
+            }
             (if top && left { HTTOPLEFT } else if top && right { HTTOPRIGHT }
              else if bottom && left { HTBOTTOMLEFT } else if bottom && right { HTBOTTOMRIGHT }
              else if left { HTLEFT } else if right { HTRIGHT }
@@ -597,6 +604,42 @@ unsafe fn enable_dpi_awareness() {
     }
 }
 
+/// 迷你模式标记：窗口过程拿不到 State，用它决定客户区能否整体拖动
+static MINI_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 切换迷你模式：进之前把当前窗口盒记进配置，缩成 340×120 的置顶卡片；
+/// 退出时按记住的盒还原 —— 进过一次迷你模式不会让原来的窗口尺寸丢掉。
+unsafe fn set_mini_mode(wh: HWND, ch: HWND, s: &mut State, on: bool) {
+    if on {
+        // 最大化状态下的 box 是最大化矩形，别覆盖掉用户真正的窗口尺寸
+        if IsZoomed(wh) == 0 {
+            if let Some(b) = window_box(wh) { s.cfg.window = Some(b); }
+        }
+        let sw = GetSystemMetrics(SM_CXSCREEN);
+        let sh = GetSystemMetrics(SM_CYSCREEN);
+        SetWindowPos(wh, HWND_TOPMOST, sw - 356, sh - 180,
+                     340, 120, SWP_NOACTIVATE);
+    } else {
+        let b = s.cfg.window.clone()
+            .unwrap_or(config::WindowBox { x: 200, y: 120, w: 1080, h: 680 });
+        SetWindowPos(wh, HWND_NOTOPMOST, b.x, b.y, b.w, b.h, SWP_NOACTIVATE);
+    }
+    s.mini = on;
+    s.hover_btn = 0;
+    MINI_MODE.store(on, Ordering::Relaxed);
+    let (cw, chh) = client_size(wh);
+    let l = Layout::new(cw as f32, chh as f32);
+    SetWindowPos(ch, ptr::null_mut(), 0, 0, cw as i32, chh as i32,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    // 搜索框是原生子窗口，不会跟着 mini 绘制消失，必须显式隐藏
+    let e = EDIT_HWND as HWND;
+    if !e.is_null() {
+        ShowWindow(e, if on { SW_HIDE } else { SW_SHOW });
+    }
+    if !on { edit_place(&l); }
+    InvalidateRect(ch, ptr::null(), 0);
+}
+
 /// 崩溃落盘：把 panic 信息与 backtrace 追加到 `%APPDATA%/RustPlayer/crash.log`。
 ///
 /// 自绘窗口崩在 USER32/GDI 里时，控制台什么都没有（上次 0xC000041D 只能靠猜）。
@@ -676,7 +719,7 @@ fn main() {
         folder_filter: None,
         search_input: String::new(), search_query: String::new(), search_hits: Vec::new(),
         hover_letter: None, selected: None, last_click: None,
-        close_ask: false, close_remember: false,
+        close_ask: false, close_remember: false, mini: false,
         sel: std::collections::BTreeSet::new(), sel_anchor: None,
         vol_drag: false, pressed_btn: 0, pressed_row: None, pressed_card: None,
         pressed_nav: 0, pressed_folder: None,
@@ -946,7 +989,7 @@ fn main() {
                     let d = &ps.rcPaint;
                     // 队列弹窗跨底栏与内容区，增量分区重绘会留下残影，打开时走整帧。
                     // 关闭确认框同理：遮罩覆盖全窗，局部重绘会把它擦掉一半。
-                    let full = recreated || stale || s.menu_open || s.queue_open || s.close_ask
+                    let full = recreated || stale || s.menu_open || s.queue_open || s.close_ask || s.mini
                         || (d.left <= 0 && d.top <= 0
                             && d.right >= cw as i32 && d.bottom >= chh as i32);
                     if full {
@@ -1406,6 +1449,31 @@ fn main() {
                     unsafe { InvalidateRect(ch, ptr::null(), 0); }
                     return;
                 }
+                if (80..=83).contains(&h.btn) {
+                    // 迷你模式四个键：播放暂停 / 上一首 / 下一首 / 还原
+                    match h.btn {
+                        ui::mini::BTN_PLAY => {
+                            let p = !cb_audio.shared.playing.load(Ordering::Relaxed);
+                            cb_audio.shared.playing.store(p, Ordering::Relaxed);
+                            drop(s);
+                            unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                        }
+                        ui::mini::BTN_PREV | ui::mini::BTN_NEXT => {
+                            let fwd = h.btn == ui::mini::BTN_NEXT;
+                            let target = step_track(&mut s, fwd);
+                            drop(s);
+                            if let Some(t) = target {
+                                play_at(&cb_state, &cb_audio, t);
+                            }
+                            unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                        }
+                        _ => {
+                            // 还原：按进迷你模式前记住的窗口盒恢复
+                            unsafe { set_mini_mode(wh, ch, &mut s, false); }
+                        }
+                    }
+                    return;
+                }
                 if (70..=73).contains(&h.btn) {
                     // 关闭确认框：最小化到托盘 / 退出 / 勾选"记住" / 点外部取消
                     match h.btn {
@@ -1719,6 +1787,18 @@ fn main() {
                     s.queue_scroll = 0.0;
                     s.queue_scroll_t = 0.0;
                     redraw_main = true; redraw_bar = true;
+                } else if h.btn == 64 || h.btn == 65 {
+                    // 清空队列：弹窗与独立页同一个动作
+                    s.queue_clear();
+                    drop(s);
+                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                    return;
+                } else if let Some(qi) = h.queue_remove {
+                    // 行尾移除：正在播的那首不受影响，只是不再属于待播序列
+                    s.queue_remove(qi);
+                    drop(s);
+                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                    return;
                 } else if h.btn == 34 || h.btn == 33 {
                     // 点弹窗外或点关闭：只收起弹窗
                     s.queue_open = false;
@@ -1926,7 +2006,13 @@ fn main() {
                                 cb_back.borrow_mut().release();
                                 cb_imm.borrow_mut().release();
                             }
-                            cb_state.borrow_mut().compact_covers();
+                            {
+                                let mut s = cb_state.borrow_mut();
+                                // 隐藏不等于退出：趁这里落盘一次，统计/播放模式不会因为
+                                // 直接杀进程而丢失
+                                s.cfg.save();
+                                s.compact_covers();
+                            }
                             crate::mem::trim_working_set();
                             return;
                         }
@@ -1957,6 +2043,10 @@ fn main() {
                             tray::MENU_PLAY_PAUSE => toggle_play(),
                             tray::MENU_PREV => step(false),
                             tray::MENU_NEXT => step(true),
+                            tray::MENU_MINI => {
+                                let want = !cb_state.borrow().mini;
+                                unsafe { set_mini_mode(wh, ch, &mut cb_state.borrow_mut(), want); }
+                            }
                             tray::MENU_QUIT => {
                                 tray::allow_quit();
                                 unsafe { PostMessageW(wh, WM_CLOSE, 0, 0); }
@@ -2059,6 +2149,11 @@ fn main() {
                         let (cw, chh) = client_size(ch);
                         let l = Layout::new(cw as f32, chh as f32);
                         unsafe { InvalidateRect(ch, &l.bar_panel(), 0); }
+                    }
+                    0x0D if unsafe { GetKeyState(VK_CONTROL) } < 0 => {
+                        // Ctrl+M：迷你模式开关（无 Ctrl 的回车仍走搜索提交）
+                        let want = !cb_state.borrow().mini;
+                        unsafe { set_mini_mode(wh, ch, &mut cb_state.borrow_mut(), want); }
                     }
                     0x06 => {
                         // Ctrl+F：on_key 返回的是控制字符 0x06，再确认 Ctrl 确实按下

@@ -267,6 +267,8 @@ pub(crate) fn play_at(state: &Rc<RefCell<State>>, audio: &Audio, idx: usize) {
     s.recent.insert(0, idx);
     s.recent.truncate(40);
     let path = s.tracks[idx].path.clone();
+    // 播放计数：只在这里加，自动续播也会经过，所以「听了几次」是准的
+    s.note_play(idx);
     // 托盘悬浮提示跟着当前曲目走（切歌即更新，不必等用户hover）
     let tip = {
         let t = &s.tracks[idx];

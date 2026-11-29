@@ -10,7 +10,7 @@ use winapi::shared::windef::HDC;
 use crate::layout::{rect_hit, Layout};
 use crate::render::gfx::{
     clip_begin, clip_end, ellipsize, fill_round, rounded_path,
-    text, text_center_y, GdipCreatePen1, GdipDeletePath, GdipDeletePen, GdipDrawLine, GdipDrawPath,
+    text, text_center_y, text_right, GdipCreatePen1, GdipDeletePath, GdipDeletePen, GdipDrawLine, GdipDrawPath,
 };
 use crate::state::{State, View};
 use crate::theme::{c_faint, c_mute, c_text, c_text2, g_accent, g_dim, g_mute, g_text, ga, hov, th};
@@ -127,6 +127,27 @@ pub(crate) unsafe fn draw_settings(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
         text_center_y(hdc, label, dx + 14.0, dy,
                       if active { c_text() } else { c_text2() }, 11,
                       if active { 600 } else { 400 });
+    }
+
+    // ---- 二级标题：播放统计 -------------------------------------------
+    // 只在放得下时画：窗口矮的时候宁可整块不显示，也不要叠到「关闭窗口」上
+    let sy = l.main_y + 540.0;
+    if sy + 40.0 < l.main_y + l.main_h {
+        text(hdc, "播放统计", (l.main_x + 4.0) as i32, sy as i32, c_text2(), 12, 700);
+        let top = s.top_played(5);
+        if top.is_empty() {
+            text(hdc, "还没有播放记录，放几首就会出现在这里",
+                 (l.main_x + 4.0) as i32, (sy + 26.0) as i32, c_faint(), 11, 400);
+        } else {
+            for (i, (title, n)) in top.iter().enumerate() {
+                let y = sy + 26.0 + i as f32 * 22.0;
+                if y + 16.0 > l.main_y + l.main_h { break; }
+                let name = ellipsize(hdc, title, 11, 400, 300);
+                text(hdc, &name, (l.main_x + 4.0) as i32, y as i32, c_text2(), 11, 400);
+                text_right(hdc, &format!("{} 次", n), (l.main_x + 380.0) as i32,
+                           y as i32, c_faint(), 10, 400);
+            }
+        }
     }
 
     // footer: what the scan actually found

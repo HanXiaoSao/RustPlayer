@@ -117,8 +117,9 @@ pub(crate) unsafe fn draw_menu(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) 
         let r = l.menu_item(i);
         let hot = s.hover_menu == Some(i);
         if hot {
+            // 与右键菜单同一档：静息无底、悬停 20
             fill_round(g, r.left as f32, r.top as f32, (r.right - r.left) as f32,
-                       (r.bottom - r.top) as f32, 7.0, hov(th().chip_a));
+                       (r.bottom - r.top) as f32, 7.0, control_fill(true, false));
         }
         let active = s.sort == *key;
         text_center_y(hdc, key.label(), (r.left + 14) as f32,
@@ -447,6 +448,18 @@ pub(crate) unsafe fn draw_queue_table(g: *mut c_void, hdc: HDC, s: &State, l: &L
         return;
     }
 
+    // 页头右侧「清空队列」：与弹窗同一个动作（id 65 / 64）
+    let clb = l.queue_page_clear_btn();
+    let clhot = s.hover_btn == 65;
+    let clfill = control_fill(clhot, s.pressed_btn == 65);
+    if clfill != 0 {
+        fill_round(g, clb.left as f32, clb.top as f32, (clb.right - clb.left) as f32,
+                   (clb.bottom - clb.top) as f32, 15.0, clfill);
+    }
+    text_center_y(hdc, "清空队列", (clb.left + clb.right) as f32 * 0.5,
+                  (clb.top + clb.bottom) as f32 * 0.5,
+                  if clhot { c_text() } else { c_mute() }, 11, 400);
+
     let clip = scroll::main_clip(g, hdc, l, list_top, view_h);
     let first = (scroll / l.row_h).floor() as usize;
     let count = (view_h / l.row_h) as usize + 2;
@@ -482,10 +495,15 @@ pub(crate) unsafe fn draw_queue_table(g: *mut c_void, hdc: HDC, s: &State, l: &L
         let album = ellipsize(hdc, &album, 11, 400, ((right - alx - 100.0) as i32).max(24));
         text_center_y(hdc, &album, alx, mid as f32, c_mute(), 11, 400);
         let dur = format!("{}:{:02}", t.duration / 60, t.duration % 60);
-        text_right_center_y(hdc, &dur, right, mid as f32,
+        text_right_center_y(hdc, &dur, right - 28.0, mid as f32,
                             if cur { c_accent() } else { c_mute() }, 11, 400);
         if s.is_liked(ti) {
-            glyph_heart(g, right - 52.0, y + l.row_h * 0.5, 8.0, g_accent());
+            glyph_heart(g, right - 66.0, y + l.row_h * 0.5, 8.0, g_accent());
+        }
+        // 与弹窗一致的移除键：同样只在悬停 / 选中 / 正在播时出现
+        if hover || picked || cur {
+            text_center_y(hdc, "×", right - 8.0, mid as f32,
+                          if hover { c_text() } else { c_mute() }, 13, 400);
         }
     }
     clip_end(g, hdc, clip);
@@ -653,10 +671,8 @@ pub(crate) unsafe fn draw_album_list(g: *mut c_void, hdc: HDC, s: &State, l: &La
         let y = list_top + i as f32 * l.row_h - scroll;
         let hover = s.hover_card == Some(i);
         let press = s.pressed_card == Some(i);
-        if hover || press {
-            fill_round(g, x0, y + 3.0, w, l.row_h - 6.0, 10.0,
-                       hov(if press { th().chip_a + 8 } else { th().hover_a }));
-        }
+        // 专辑行与歌曲行共用同一套四级权重
+        row_backdrop(g, x0, y, w, l.row_h, false, press, false, hover);
         // 列表一律不带封面：视觉浏览交给宫格，列表保持纯文字（省内存、滚动更快）
         let tx = x0 + 14.0;
         let name = ellipsize(hdc, &a.name, 13, 600, (l.main_x + l.main_w - 210.0) as i32 - tx as i32);
@@ -773,7 +789,7 @@ pub(crate) unsafe fn draw_az_rail(g: *mut c_void, hdc: HDC, s: &State, l: &Layou
         let hot = s.hover_letter == Some(i) && avail[i];
         if hot {
             fill_round(g, slot.left as f32 + 2.0, slot.top as f32 + 0.5, 14.0,
-                       (slot.bottom - slot.top) as f32 - 1.0, 6.0, hov(20));
+                       (slot.bottom - slot.top) as f32 - 1.0, 6.0, control_fill(true, false));
         }
         let col = if !avail[i] {
             c_faint()
@@ -963,6 +979,11 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
     }
 
     if s.view == View::Queue {
+        // 页头「清空队列」：命中放在行之前，避免被行拦掉
+        if rect_hit(&l.queue_page_clear_btn(), x, y) {
+            h.btn = 65;
+            return;
+        }
         // 队列页专用命中：行号直接来自 queue_display()，与绘制同源
         let top = l.table_top(View::Queue) + 38.0;
         let n = s.queue_display().len();
@@ -972,9 +993,14 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
             let rel = y - top + scroll;
             if rel >= 0.0 && rel < n as f32 * l.row_h {
                 let i = (rel / l.row_h) as usize;
-                h.row = Some(i);
                 let (_, _, _, right) = l.cols();
-                if (x - (right - 52.0)).abs() < 15.0 { h.heart = Some(i); }
+                // 行尾「移除」优先级最高，其次是红心
+                if x >= right - 20.0 && x <= right + 6.0 {
+                    h.queue_remove = Some(i);
+                } else {
+                    h.row = Some(i);
+                    if (x - (right - 66.0)).abs() < 15.0 { h.heart = Some(i); }
+                }
             }
         }
         return;

@@ -126,6 +126,44 @@ impl ImmBg {
             box_blur(&buf, &mut tmp, w as usize, h as usize, r, true);
             box_blur(&tmp, &mut buf, w as usize, h as usize, r, false);
         }
+        // 封面取色：从模糊图算平均色，提饱和后按对角铺一层色调。
+        // 全部烘进这张缓存纹理，`paint` 每帧仍然只是一次 StretchBlt ——
+        // 不新增纹理，也没有任何逐帧成本。
+        let mut sr = 0u64;
+        let mut sg = 0u64;
+        let mut sb = 0u64;
+        for c in buf.iter() {
+            sb += (c & 0xFF) as u64;
+            sg += ((c >> 8) & 0xFF) as u64;
+            sr += ((c >> 16) & 0xFF) as u64;
+        }
+        let cnt = n.max(1) as f32;
+        let (ar, ag, ab) = (sr as f32 / cnt, sg as f32 / cnt, sb as f32 / cnt);
+        let lum = 0.299 * ar + 0.587 * ag + 0.114 * ab;
+        // 以亮度为轴往外推 1.5 倍：灰扑扑的平均色也能看出色调
+        let sat = |v: f32| (lum + (v - lum) * 1.5).clamp(0.0, 255.0);
+        let (c1r, c1g, c1b) = (sat(ar), sat(ag), sat(ab));
+        let (c2r, c2g, c2b) = (c1r * 0.55, c1g * 0.55, c1b * 0.55);
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                // 左上 → 右下 的对角渐变
+                let t = (x as f32 / w as f32 + y as f32 / h as f32) * 0.5;
+                let (tr, tg, tb) = (c1r + (c2r - c1r) * t,
+                                    c1g + (c2g - c1g) * t,
+                                    c1b + (c2b - c1b) * t);
+                let i = y * (w as usize) + x;
+                let c = buf[i];
+                let br = ((c >> 16) & 0xFF) as f32;
+                let bg = ((c >> 8) & 0xFF) as f32;
+                let bb = (c & 0xFF) as f32;
+                // 只叠 32%：保留模糊图自己的明暗纹理，不至于变成纯色块
+                let k = 0.32;
+                let nr = (br + (tr - br) * k) as u32;
+                let ng = (bg + (tg - bg) * k) as u32;
+                let nb = (bb + (tb - bb) * k) as u32;
+                buf[i] = (c & 0xFF00_0000) | (nr << 16) | (ng << 8) | nb;
+            }
+        }
         ptr::copy_nonoverlapping(buf.as_ptr() as *const u8, bits as *mut u8, n * 4);
     }
 

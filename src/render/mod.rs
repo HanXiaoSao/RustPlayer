@@ -77,6 +77,11 @@ pub(crate) unsafe fn paint_all(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut State,
     GdipSetPixelOffsetMode(g, 2);
     crate::render::gfx::bind_g(g);
     fill_rect_gdi(bb, 0, 0, l.w as i32, l.h as i32, c_page());
+    if s.mini {
+        // 迷你模式只有一张小卡片：不画标题栏、侧栏、列表与底栏
+        crate::ui::mini::draw(g, hdc, s, a, l);
+        return;
+    }
     if s.immersive {
         draw_immersive(g, hdc, bb, s, a, l, imm);
         draw_titlebar(g, hdc, s, l);

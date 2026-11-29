@@ -24,6 +24,14 @@ pub struct Playlist {
     pub tracks: Vec<String>,
 }
 
+/// 播放次数统计：只存「路径 + 次数」，曲目名在展示时从曲库反查，
+/// 这样改了标签也不会让统计失真。
+#[derive(Clone, Debug)]
+pub struct PlayStat {
+    pub path: String,
+    pub count: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub dark: bool,
@@ -42,6 +50,8 @@ pub struct Config {
     pub liked: Vec<String>,
     /// 自建歌单；名字与曲目都持久化，删除即从文件里消失
     pub playlists: Vec<Playlist>,
+    /// 播放次数（最多 50 条，按次数排序后截断）
+    pub plays: Vec<PlayStat>,
     /// 点关闭键时做什么：0 = 每次询问，1 = 最小化到托盘，2 = 直接退出
     pub close_action: u8,
 }
@@ -59,6 +69,7 @@ impl Default for Config {
             folders: Vec::new(),
             liked: Vec::new(),
             playlists: Vec::new(),
+            plays: Vec::new(),
             close_action: 0,
         }
     }
@@ -135,6 +146,13 @@ impl Config {
         }
         if let Some(list) = root.get("liked").and_then(J::as_arr) {
             c.liked = list.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+        }
+        if let Some(list) = root.get("plays").and_then(J::as_arr) {
+            c.plays = list.iter().filter_map(|p| {
+                let path = p.get("path").and_then(J::as_str)?.to_string();
+                let count = p.get("count").and_then(J::as_f64).unwrap_or(0.0).max(0.0) as u32;
+                Some(PlayStat { path, count })
+            }).collect();
         }
         if let Some(list) = root.get("playlists").and_then(J::as_arr) {
             c.playlists = list.iter().filter_map(|p| {
@@ -218,6 +236,16 @@ impl Config {
                 s.push('"');
             }
             s.push_str("]}");
+        }
+        s.push_str("],\n");
+        s.push_str("  \"plays\": [");
+        for (i, st) in self.plays.iter().enumerate() {
+            if i > 0 { s.push_str(", "); }
+            s.push_str("{\"path\": \"");
+            s.push_str(&escape(&st.path));
+            s.push_str("\", \"count\": ");
+            s.push_str(&st.count.to_string());
+            s.push('}');
         }
         s.push_str("]\n}\n");
         s

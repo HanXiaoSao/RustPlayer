@@ -53,6 +53,8 @@ pub(crate) const MENU_PLAY_PAUSE: u32 = 42;
 pub(crate) const MENU_PREV: u32 = 43;
 pub(crate) const MENU_NEXT: u32 = 44;
 pub(crate) const MENU_QUIT: u32 = 45;
+/// 迷你模式开关
+pub(crate) const MENU_MINI: u32 = 46;
 
 /// `GET_APPCOMMAND_LPARAM` 的等价实现（winapi 里是宏，这里手算）
 const APPCOMMAND_MASK: u32 = 0x0FFF;
@@ -292,10 +294,12 @@ pub(crate) unsafe fn show_menu(hwnd: HWND, playing: bool) -> u32 {
     let prev = wide("上一首");
     let next = wide("下一首");
     let quit = wide("退出");
+    let mini = wide("迷你模式");
     AppendMenuW(menu, MF_STRING, MENU_SHOW as usize, show.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_PLAY_PAUSE as usize, toggle.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_PREV as usize, prev.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_NEXT as usize, next.as_ptr());
+    AppendMenuW(menu, MF_STRING, MENU_MINI as usize, mini.as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
     AppendMenuW(menu, MF_STRING, MENU_QUIT as usize, quit.as_ptr());
 

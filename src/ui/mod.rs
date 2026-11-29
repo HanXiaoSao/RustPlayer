@@ -6,6 +6,7 @@ pub(crate) mod content;
 pub(crate) mod ctx;
 pub(crate) mod immersive;
 pub(crate) mod list;
+pub(crate) mod mini;
 pub(crate) mod player_bar;
 pub(crate) mod playlists;
 pub(crate) mod queue;
@@ -32,6 +33,8 @@ pub(crate) struct Hit {
     pub(crate) letter: Option<usize>,
     /// 播放队列弹窗里点中的行（队列槽位下标）
     pub(crate) queue_row: Option<usize>,
+    /// 队列里哪一行的「移除」被点中（弹窗与独立页共用）
+    pub(crate) queue_remove: Option<usize>,
     pub(crate) btn: u8,
     pub(crate) menu: Option<usize>,
     /// 点了进度条时的相对位置（0..1）；由沉浸页命中写入
@@ -44,8 +47,10 @@ pub(crate) struct Hit {
 /// 搜索结果 / 设置页 / A-Z 则是互斥的提前返回。改成“按矩形互斥派发”会改变语义。
 pub(crate) fn hit_test(s: &State, l: &Layout, x: f32, y: f32) -> Hit {
     let mut h = Hit { nav: 0, card: None, row: None, heart: None, folder: None,
-                     nav_folder: None, letter: None, queue_row: None, btn: 0, menu: None,
+                     nav_folder: None, letter: None, queue_row: None, queue_remove: None, btn: 0, menu: None,
                      prog: None };
+    // 迷你模式只认自己那四个键，其余区域空手而归（窗口过程当标题栏拖拽）
+    if mini::hit(s, l, x, y, &mut h) { return h; }
     // 关闭确认框是模态覆盖层：最先问它，点哪儿都不会穿透到底下控件
     if confirm::hit(s, l, x, y, &mut h) { return h; }
     // 右键菜单压在所有面板之上：菜单内空白吞掉，点外面收起并吃这一击

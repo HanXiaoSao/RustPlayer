@@ -5,6 +5,7 @@ use crate::render::elevate::{elevate, Level};
 use crate::render::gfx::{clip_begin, clip_end, ellipsize, fill_round, text, text_center_y, text_right};
 use crate::layout::{Layout, rect_hit};
 use crate::state::State;
+use crate::ui::list::row_backdrop;
 use crate::theme::{c_accent, c_faint, c_mute, c_text, c_text2, control_fill, g_accent, ga, hov, is_dark, th};
 use crate::ui::Hit;
 
@@ -32,7 +33,18 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     // 标题直接左对齐（原来左上角的模式图标与队列无关，已移除）
     text_center_y(hdc, "播放队列", (x + 18.0) as f32, y + 23.0, c_text(), 13, 700);
     let cnt = format!("{} 首", list.len());
-    text_center_y(hdc, &cnt, (r.right - 76) as f32, y + 23.0, c_mute(), 10, 400);
+    text_center_y(hdc, &cnt, x + 92.0, y + 23.0, c_mute(), 10, 400);
+
+    // 清空：与独立页同一动作（id 64）
+    let clb = l.queue_clear_btn();
+    let clhot = s.hover_btn == 64;
+    let clfill = control_fill(clhot, s.pressed_btn == 64);
+    if clfill != 0 {
+        fill_round(g, clb.left as f32, clb.top as f32, (clb.right - clb.left) as f32,
+                   (clb.bottom - clb.top) as f32, 6.0, clfill);
+    }
+    text_center_y(hdc, "清空", (clb.left + clb.right) as f32 * 0.5, (clb.top + clb.bottom) as f32 * 0.5,
+                  if clhot { c_text() } else { c_mute() }, 10, 400);
 
     // 关闭
     let cb = l.queue_close_btn();
@@ -78,14 +90,8 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
         let held = s.queue_pressed == Some(i);
         let edge = x + 10.0;
         let rw = w - 20.0;
-        if cur {
-            fill_round(g, edge, ry + 2.0, rw, row_h - 4.0, 9.0, hov(th().sel_a));
-        } else if picked {
-            fill_round(g, edge, ry + 2.0, rw, row_h - 4.0, 9.0, hov(th().chip_a + 4));
-        } else if hot || held {
-            fill_round(g, edge, ry + 2.0, rw, row_h - 4.0, 9.0,
-                       hov(if held { th().chip_a + 10 } else { th().hover_a }));
-        }
+        // 与歌曲表共用同一套四级权重（row_backdrop），不再手写第二份
+        row_backdrop(g, edge, ry, rw, row_h, cur, held, picked, hot);
 
         // 序号徽章 / 正在播放指示
         let bx = edge + 10.0;
@@ -112,8 +118,13 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
         let artist = ellipsize(hdc, artist, 9, 400, tw);
         text(hdc, &artist, tx as i32, (by + 3.0) as i32, c_mute(), 9, 400);
         let dur = format!("{}:{:02}", t.duration / 60, t.duration % 60);
-        text_right(hdc, &dur, (r.right - 20) as i32, (by - 6.0) as i32,
+        text_right(hdc, &dur, (r.right - 44) as i32, (by - 6.0) as i32,
                    c_mute(), 9, 400);
+        // 行尾移除键：只在悬停 / 选中 / 正在播的行出现，避免整列都是叉
+        if hot || picked || cur {
+            text_center_y(hdc, "×", r.right as f32 - 30.0, by,
+                          if hot { c_text() } else { c_mute() }, 13, 400);
+        }
     }
     // 拖拽重排：被拖的行淡下去，落点画一条 2px 强调线
     if let Some(from) = s.queue_drag {
@@ -148,6 +159,10 @@ pub(crate) fn hit(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bool {
         h.btn = 33;
         return true;
     }
+    if rect_hit(&l.queue_clear_btn(), x, y) {
+        h.btn = 64;
+        return true;
+    }
     let r = l.queue_rect();
     let top = l.queue_list_top();
     if y >= top && y < r.bottom as f32 && x >= r.left as f32 && x <= r.right as f32 {
@@ -156,7 +171,12 @@ pub(crate) fn hit(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bool {
         let scroll = s.queue_scroll.clamp(0.0, max);
         let i = ((y - top + scroll) / l.queue_row_h()).floor();
         if i >= 0.0 && (i as usize) < list.len() {
-            h.queue_row = Some(i as usize);
+            // 行尾那一小条是「移除」，其余部分仍是选中/播放
+            if x >= r.right as f32 - 44.0 && x <= r.right as f32 - 16.0 {
+                h.queue_remove = Some(i as usize);
+            } else {
+                h.queue_row = Some(i as usize);
+            }
         }
     }
     true

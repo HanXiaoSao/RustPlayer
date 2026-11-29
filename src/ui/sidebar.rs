@@ -161,7 +161,7 @@ pub(crate) unsafe fn draw_sidebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layou
                    (sr.bottom - sr.top) as f32, 10.0, ga(30, th().accent));
     } else if shot || spress {
         fill_round(g, sr.left as f32, sr.top as f32, (sr.right - sr.left) as f32,
-                   (sr.bottom - sr.top) as f32, 10.0, hov(if spress { 22 } else { 10 }));
+                   (sr.bottom - sr.top) as f32, 10.0, control_fill(shot, spress));
     }
     let gcy = (sr.top + sr.bottom) as f32 * 0.5;
     text_center_y(hdc, "设置", (sr.left + 18) as f32, gcy,

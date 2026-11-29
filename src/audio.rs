@@ -393,19 +393,43 @@ pub(crate) fn start_audio() -> Audio {
             buffer_size: cpal::BufferSize::Default,
         };
         let cb = shared.clone();
+        // 淡入淡出：200ms 线性斜坡，全部在播放回调里完成，不动解码线程。
+        // 切歌（gen 变）从头淡入；暂停先淡出再真正静音；音量条不参与斜坡。
+        let mut cur_gain: f32 = 0.0;
+        let mut last_gen: usize = usize::MAX;
+        // 每「采样」走多少增益；总样本数 = 150ms × 采样率 × 声道。
+        // 取 150ms 而不是 200ms：环形缓冲只有 16384 样本（48k 立体声 ≈ 170ms），
+        // 淡出必须能在缓冲放完之前走完，否则最后一段会被硬切。
+        let ramp = (0.15 * out_rate as f32 * out_ch as f32).max(1.0);
+        let step = 1.0 / ramp;
         let callback = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
             let vol = cb.get_volume();
             let playing = cb.playing.load(Ordering::Relaxed);
+            let g = cb.gen.load(Ordering::Relaxed);
+            if g != last_gen {
+                // 换曲：从静音开始，避免硬切时的爆音
+                last_gen = g;
+                cur_gain = 0.0;
+            }
+            let target = if playing { 1.0 } else { 0.0 };
+            // 暂停时还要继续取 200ms 数据做淡出，否则"啪"一下就断
+            let drain = cur_gain > 0.0001;
             let mut got = 0usize;
-            if playing {
+            if playing || drain {
                 if let Ok(mut ring) = cb.ring.lock() {
                     got = ring.pop_into(data);
                 }
                 // 叫醒可能正在等缓冲空间的解码线程
                 cb.cv.notify_all();
             }
-            for v in data[..got].iter_mut() { *v *= vol; }
+            for v in data[..got].iter_mut() {
+                if cur_gain < target { cur_gain = (cur_gain + step).min(target); }
+                else if cur_gain > target { cur_gain = (cur_gain - step).max(target); }
+                *v *= vol * cur_gain;
+            }
             for v in data[got..].iter_mut() { *v = 0.0; }
+            // 没数据可放时直接归零：否则 drain 永远为真，每帧白锁一次 ring
+            if !playing && got == 0 { cur_gain = 0.0; }
             if got > 0 {
                 cb.elapsed.fetch_add(got, Ordering::Relaxed);
             } else if playing && !cb.ended.load(Ordering::Relaxed) {

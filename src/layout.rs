@@ -288,6 +288,18 @@ impl Layout {
         rect(r.right as f32 - 26.0, r.top as f32 + 11.0, 20.0, 24.0)
     }
 
+    /// 队列弹窗标题栏的「清空」
+    pub(crate) fn queue_clear_btn(&self) -> RECT {
+        let r = self.queue_rect();
+        rect(r.right as f32 - 78.0, r.top as f32 + 11.0, 44.0, 24.0)
+    }
+
+    /// 队列独立页右上角的「清空队列」胶囊（与「播放全部」同高）
+    pub(crate) fn queue_page_clear_btn(&self) -> RECT {
+        let right = self.main_x + self.main_w - 12.0;
+        rect(right - 96.0, self.main_y + 12.0, 96.0, 30.0)
+    }
+
     /// 视图切换：与排序胶囊同基线、同高（HEAD_ROW_H），间距 8
     pub(crate) fn toggle_btn(&self) -> RECT {
         let b = self.sort_btn();
