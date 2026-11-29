@@ -1,12 +1,12 @@
 # RustPlayer
 
-Windows 本地音乐播放器（FLAC / MP3 / M4A / AAC / WAV / OGG）。纯 Rust + Win32 + GDI+ 全自绘，不依赖任何 UI 框架或 WebView——
+Windows 本地音乐播放器，支持 FLAC / MP3 / M4A（AAC 与 ALAC）/ AAC / WAV / OGG Vorbis 等主流格式。纯 Rust + Win32 + GDI+ 全自绘，不依赖任何 UI 框架或 WebView——
 窗口边框、列表、滚动条、圆角封面、模糊背景、歌词滚动全部是手写绘制代码。
 
 - 版本：**0.1.0**（开发中，未发布；版本号由维护者手动决定，请勿自行修改）
 - 平台：Windows 10 / 11（x64）
-- 曲库：本地多格式（FLAC / MP3 / M4A / AAC / WAV / OGG，递归扫描），FLAC 读 Vorbis Comment，其余走 symphonia，内嵌封面（ID3 APIC / MP4 covr / FLAC PICTURE）统一提取
-- 规模：34 个源文件 / 约 11300 行 Rust
+- 曲库：本地多格式递归扫描，元数据与解码统一走 symphonia，内嵌封面（ID3 APIC / MP4 covr / FLAC PICTURE）统一提取；格式明细见下文「支持的音频格式」
+- 规模：36 个源文件 / 约 11800 行 Rust
 - 内存：1440×900 稳态约 7MB（列表）/ 8.5MB（宫格），封面解码峰值已压到 100KB
 - **开发规范（唯一主文档）：[AGENTS.md](AGENTS.md)** —— 本文件只面向使用者
 
@@ -83,7 +83,26 @@ Windows 10/11 默认把新注册的图标折叠进 `^` 里，这是系统行为�
 `%APPDATA%\RustPlayer\scan.bin`（路径 + 文件大小 + 修改时间作为指纹），之后只要文件没变就跳过解析。
 封面缩略图缓存在 `%APPDATA%\RustPlayer\thumbs\`，按 50MB 上限自动淘汰最旧的。
 
-**暂不支持的格式**：APE、WMA、Opus（当前解码库不含它们）。如果要放这几种，需要换/加解码库，属于新增依赖，得单独评估。
+
+
+## 支持的音频格式
+
+扫描时按扩展名收文件，解码由 symphonia 负责，所以「能扫到」和「能播」是同一套格式。
+
+| 扩展名 | 编码 | 说明 |
+|---|---|---|
+| `.flac` | FLAC | 支持 16/24bit、44.1k–192kHz；读 Vorbis Comment 与 PICTURE |
+| `.mp3` | MPEG-1/2 Layer III | 常见码率与 VBR；读 ID3v2（跳过 ID3v2 头再解 FLAC 帧的问题已处理） |
+| `.m4a` / `.mp4` | **AAC-LC / ALAC** | MP4 容器只取音频轨，忽略视频轨；封面取 `covr` |
+| `.aac` | AAC-LC（ADTS 裸流） | 无容器，标签通常缺失 |
+| `.wav` | PCM | 未压缩，按格式头解析 |
+| `.ogg` / `.oga` | Vorbis | 不支持同一容器里的 Opus 轨 |
+
+**暂不支持**：Opus（`.opus`）、APE、WMA、AIFF、WavPack、TAK、DSD（`.dsf` / `.dff`）、MIDI。
+原因是当前 `symphonia` 未启用这些解码器（`opus` feature 没开，其余格式它本身不提供）。
+要支持需要新增解码依赖，属于独立评估范围。
+
+> 判断依据是**扩展名**而不是内容嗅探：把 `.flac` 文件改名成 `.mp3` 会被扫描到但播放失败。
 
 ## 交互速查
 
