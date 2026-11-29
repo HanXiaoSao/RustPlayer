@@ -5,6 +5,7 @@ pub(crate) mod confirm;
 pub(crate) mod content;
 pub(crate) mod ctx;
 pub(crate) mod immersive;
+pub(crate) mod library;
 pub(crate) mod list;
 pub(crate) mod mini;
 pub(crate) mod player_bar;

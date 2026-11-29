@@ -207,7 +207,8 @@ src/
     mod.rs       Hit 结构 + hit_test 协调器（**顺序即行为契约**）
     top_bar.rs   标题条、搜索胶囊、主题/沉浸/窗口按钮
     sidebar.rs   导航、文件夹、设置入口、统计
-    content.rs   页面分派 + 库头 + 表头 + 列表容器 + 宫格 + 专辑页 + 队列页 + A-Z + 定位
+    content.rs   页面分派 + 库头 + 空态 + A-Z + 定位 + 全部命中函数
+    library.rs   歌曲表 / 宫格 / 专辑列表 / 队列页（draw_track_list 按视图派发）
     search.rs    搜索结果页（`draw_search` / `hit_search`）
     settings.rs  设置页（文件夹增删 + 统计）
     playlists.rs 歌单总览 + `pl_pill` / `pl_head`（详情页与添加页复用）
@@ -499,9 +500,9 @@ paint_all
 
 | # | 事项 | 验收标准 | 备注 |
 |---|---|---|---|
-| 1 | **拆 `ui/content.rs`** | 拆出 `ui/library.rs` / `ui/search.rs` / `ui/settings.rs` / `ui/playlists.rs` / `ui/artists.rs`，一次一个文件，每拆一个 `cargo check` 0/0 | 它已 1260 行且还在长；先拆，后面加功能才不挤 |
+| 1 | **拆 `ui/content.rs`**（✅ 2026-11-29） | 已拆出 `search` / `settings` / `playlists` / `artists` / `library` 五个文件，`content.rs` 1436 → **597 行**；对外 API 用 `pub(crate) use` 保持不变 | 拆分完成，后续新增页面直接另起文件 |
 | 2 | **列表多选批量**（✅ 2026-11-29） | Ctrl 切换 / Shift 连选 / Ctrl+A 全选 / Esc 退出；浮动条：下一首播放 / 加入队列 / 收藏 / 取消 | 已做，见 `ui/selbar.rs` + `State::sel`。宫格 / 队列弹窗 / 设置 / 三个总览页不显示；「加入歌单」需歌单选择浮层，暂未做 |
-| 3 | **队列页与弹窗视觉统一** | 两处的行 hover / 删除 / 清空操作一致 | TODO P1-3 |
+| 3 | **队列页与弹窗视觉统一**（✅ 2026-11-29） | 行底色同走 `row_backdrop`；两处都有行尾 × 移除与清空 | 已做，见 TODO P1-3 |
 | 4 | 快捷键全集 | Enter 播放选中、Del 移出歌单、Ctrl+O 加文件夹、M 静音；README 出快捷键表 | TODO P1-1 的延伸 |
 | 5 | 轻量统计页 | 最近播放 + 播放次数 Top 20，持久化到 `config.json` | TODO P1-6，+0.05MB |
 | 6 | 迷你窗（置顶） | 小窗播放控制 + 曲目信息 + 进度；不含歌词 | TODO P2-4，+0.2MB |
