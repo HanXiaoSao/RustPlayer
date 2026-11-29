@@ -1,68 +1,22 @@
 //! 自绘界面的命中协调器与四块面板的模块声明。
-#![allow(unused_imports)]
-
+pub(crate) mod artists;
+pub(crate) mod cards;
+pub(crate) mod confirm;
 pub(crate) mod content;
+pub(crate) mod ctx;
 pub(crate) mod immersive;
+pub(crate) mod list;
 pub(crate) mod player_bar;
+pub(crate) mod playlists;
+pub(crate) mod queue;
+pub(crate) mod scroll;
+pub(crate) mod search;
+pub(crate) mod selbar;
+pub(crate) mod settings;
 pub(crate) mod sidebar;
 pub(crate) mod top_bar;
-
-use native_windows_gui as nwg;
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
-use std::ptr;
-use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
-
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use symphonia::core::audio::{AudioBufferRef, Signal};
-use symphonia::core::codecs::DecoderOptions;
-use symphonia::core::formats::FormatOptions;
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
-use winapi::ctypes::c_void;
-use winapi::shared::minwindef::{LPARAM, LRESULT, UINT, WPARAM};
-use winapi::shared::windef::{HBRUSH, HDC, HGDIOBJ, HBITMAP, HWND, POINT, RECT, SIZE};
-use winapi::um::heapapi::{GetProcessHeap, HeapCompact};
-use winapi::um::libloaderapi::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use winapi::um::shellapi::DragAcceptFiles;
-use winapi::um::unknwnbase::IUnknown;
-use winapi::um::winbase::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use winapi::um::winuser::{ReleaseCapture, SetCapture, ShowWindow};
-use winapi::um::wingdi::{BitBlt, CreateDIBSection, CreateCompatibleDC, CreateFontW, DeleteDC,
-    CreateSolidBrush, DeleteObject, GetTextExtentPoint32W, SelectObject, SetBkMode,
-    SetStretchBltMode, StretchBlt, COLORONCOLOR, SetBkColor,
-    SetTextColor, BITMAPINFO, BI_RGB, DIB_RGB_COLORS, SRCCOPY, TextOutW};
-use winapi::um::winuser::{CallWindowProcW, GetClientRect, GetCursorPos, GetMonitorInfoW,
-    GetSystemMetrics, GetWindowRect, MonitorFromWindow, PostMessageW, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
-    InvalidateRect, IsIconic, IsZoomed, FillRect, LoadImageW, ScreenToClient, SendMessageW,
-    SetClassLongPtrW, SetWindowLongPtrW, GetWindowLongPtrW, SetWindowPos, GCLP_HBRBACKGROUND,
-    GCLP_HICON, GCLP_HICONSM, GWLP_WNDPROC,
-    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN,
-    SM_CXSMICON, SM_CYSCREEN, SM_CYICON, SM_CYSMICON, SWP_NOACTIVATE, SWP_NOZORDER,
-    SWP_NOMOVE, SWP_NOSIZE, WM_SETICON, WS_EX_ACCEPTFILES, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTCAPTION,
-    SetTimer, KillTimer, WM_TIMER, WM_KEYDOWN, WM_SETFONT, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_CTLCOLORSTATIC, CreateWindowExW, GetWindowTextW, SetWindowTextW, SetFocus, GetFocus,
-    WS_CHILD, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN, ES_LEFT, ES_AUTOHSCROLL,
-    ES_NOHIDESEL,
-    TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE, WM_MOUSEMOVE, WM_MOUSELEAVE, WM_ACTIVATE,
-    WA_INACTIVE, WM_SIZE, SIZE_MINIMIZED, HWND_TOP, GetDoubleClickTime,
-    HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS,
-    SW_MINIMIZE, SW_MAXIMIZE, WM_CLOSE, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_NCPAINT,
-    WM_NCLBUTTONDOWN, WS_CAPTION, GWL_STYLE, GWL_EXSTYLE, WS_EX_CLIENTEDGE,
-    WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_EX_DLGMODALFRAME};
 use crate::layout::Layout;
 use crate::state::State;
-
 
 pub(crate) struct Hit {
     pub(crate) nav: u8,
@@ -76,8 +30,12 @@ pub(crate) struct Hit {
     pub(crate) nav_folder: Option<usize>,
     /// A-Z rail slot under the cursor
     pub(crate) letter: Option<usize>,
+    /// 播放队列弹窗里点中的行（队列槽位下标）
+    pub(crate) queue_row: Option<usize>,
     pub(crate) btn: u8,
     pub(crate) menu: Option<usize>,
+    /// 点了进度条时的相对位置（0..1）；由沉浸页命中写入
+    pub(crate) prog: Option<f32>,
 }
 
 /// 全窗口命中：按绘制时的**同一顺序**向各面板询问，谁先截住就返回。
@@ -86,7 +44,33 @@ pub(crate) struct Hit {
 /// 搜索结果 / 设置页 / A-Z 则是互斥的提前返回。改成“按矩形互斥派发”会改变语义。
 pub(crate) fn hit_test(s: &State, l: &Layout, x: f32, y: f32) -> Hit {
     let mut h = Hit { nav: 0, card: None, row: None, heart: None, folder: None,
-                     nav_folder: None, letter: None, btn: 0, menu: None };
+                     nav_folder: None, letter: None, queue_row: None, btn: 0, menu: None,
+                     prog: None };
+    // 关闭确认框是模态覆盖层：最先问它，点哪儿都不会穿透到底下控件
+    if confirm::hit(s, l, x, y, &mut h) { return h; }
+    // 右键菜单压在所有面板之上：菜单内空白吞掉，点外面收起并吃这一击
+    if s.ctx.is_some() {
+        match ctx::hit(s, l, x, y) {
+            Some(ctx::CtxHit::Item(i)) => h.btn = 50 + i as u8,
+            Some(ctx::CtxHit::Inside) => h.btn = 54,
+            _ => h.btn = 55,
+        }
+        return h;
+    }
+    // 弹窗是覆盖层：内部先问它，外部点击只负责关闭，不穿透到底下控件
+    if s.queue_open {
+        if queue::hit(s, l, x, y, &mut h) { return h; }
+        h.btn = 34;
+        return h;
+    }
+    // 沉浸页是整页覆盖：只保留返回键（标题条右上角）与沉浸页自己的控件。
+    // 以前没有这一层，top_bar 的 `if s.immersive { return true }` 把整页点击吞掉，
+    // 沉浸页的播放/上一首/下一首/进度条一个都点不到。
+    if s.immersive {
+        top_bar::hit(s, l, x, y, &mut h);
+        if h.btn == 0 { immersive::hit(s, l.w, l.h, x, y, &mut h); }
+        return h;
+    }
     if top_bar::hit(s, l, x, y, &mut h) { return h; }
     player_bar::hit_artwork(s, l, x, y, &mut h);
     sidebar::hit(s, l, x, y, &mut h);
@@ -96,6 +80,8 @@ pub(crate) fn hit_test(s: &State, l: &Layout, x: f32, y: f32) -> Hit {
     if content::hit_search(s, l, x, y, &mut h) { return h; }
     if content::hit_settings(s, l, x, y, &mut h) { return h; }
     if content::hit_az(s, l, x, y, &mut h) { return h; }
+    // 多选浮动条浮在列表之上：先问它，避免点条子穿透到下面的行
+    if selbar::hit(s, l, x, y, &mut h) { return h; }
     content::hit_locate(s, l, x, y, &mut h);
     content::hit_rows(s, l, x, y, &mut h);
     h

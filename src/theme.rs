@@ -1,67 +1,10 @@
 //! 调色板与颜色换算（含搜索框底色）。
-#![allow(unused_imports)]
-
-use native_windows_gui as nwg;
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
-use std::ptr;
-use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
-
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use symphonia::core::audio::{AudioBufferRef, Signal};
-use symphonia::core::codecs::DecoderOptions;
-use symphonia::core::formats::FormatOptions;
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
-use winapi::ctypes::c_void;
-use winapi::shared::minwindef::{LPARAM, LRESULT, UINT, WPARAM};
-use winapi::shared::windef::{HBRUSH, HDC, HGDIOBJ, HBITMAP, HWND, POINT, RECT, SIZE};
-use winapi::um::heapapi::{GetProcessHeap, HeapCompact};
-use winapi::um::libloaderapi::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use winapi::um::shellapi::DragAcceptFiles;
-use winapi::um::unknwnbase::IUnknown;
-use winapi::um::winbase::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use winapi::um::winuser::{ReleaseCapture, SetCapture, ShowWindow};
-use winapi::um::wingdi::{BitBlt, CreateDIBSection, CreateCompatibleDC, CreateFontW, DeleteDC,
-    CreateSolidBrush, DeleteObject, GetTextExtentPoint32W, SelectObject, SetBkMode,
-    SetStretchBltMode, StretchBlt, COLORONCOLOR, SetBkColor,
-    SetTextColor, BITMAPINFO, BI_RGB, DIB_RGB_COLORS, SRCCOPY, TextOutW};
-use winapi::um::winuser::{CallWindowProcW, GetClientRect, GetCursorPos, GetMonitorInfoW,
-    GetSystemMetrics, GetWindowRect, MonitorFromWindow, PostMessageW, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
-    InvalidateRect, IsIconic, IsZoomed, FillRect, LoadImageW, ScreenToClient, SendMessageW,
-    SetClassLongPtrW, SetWindowLongPtrW, GetWindowLongPtrW, SetWindowPos, GCLP_HBRBACKGROUND,
-    GCLP_HICON, GCLP_HICONSM, GWLP_WNDPROC,
-    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN,
-    SM_CXSMICON, SM_CYSCREEN, SM_CYICON, SM_CYSMICON, SWP_NOACTIVATE, SWP_NOZORDER,
-    SWP_NOMOVE, SWP_NOSIZE, WM_SETICON, WS_EX_ACCEPTFILES, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTCAPTION,
-    SetTimer, KillTimer, WM_TIMER, WM_KEYDOWN, WM_SETFONT, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_CTLCOLORSTATIC, CreateWindowExW, GetWindowTextW, SetWindowTextW, SetFocus, GetFocus,
-    WS_CHILD, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN, ES_LEFT, ES_AUTOHSCROLL,
-    ES_NOHIDESEL,
-    TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE, WM_MOUSEMOVE, WM_MOUSELEAVE, WM_ACTIVATE,
-    WA_INACTIVE, WM_SIZE, SIZE_MINIMIZED, HWND_TOP, GetDoubleClickTime,
-    HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS,
-    SW_MINIMIZE, SW_MAXIMIZE, WM_CLOSE, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_NCPAINT,
-    WM_NCLBUTTONDOWN, WS_CAPTION, GWL_STYLE, GWL_EXSTYLE, WS_EX_CLIENTEDGE,
-    WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_EX_DLGMODALFRAME};
-
-
+use std::sync::atomic::{AtomicBool, Ordering};
 
 // ARGB packer for GDI+ (alpha first).
 pub(crate) fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
     ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | b as u32
 }
-
 
 // ---------------------------------------------------------------------------
 // Theme - every colour and alpha the UI uses lives here, so the light/dark
@@ -93,7 +36,6 @@ pub(crate) struct Theme {
     pub(crate) scrim: u8,
 }
 
-
 pub(crate) static DARK_T: Theme = Theme {
     page: (0x10, 0x10, 0x12),
     side: (0x17, 0x17, 0x1B),
@@ -102,21 +44,20 @@ pub(crate) static DARK_T: Theme = Theme {
     text: (0xF2, 0xF2, 0xF5),
     text2: (0xD6, 0xD6, 0xDC),
     dim: (0x9A, 0x9A, 0xA4),
-    mute: (0x5E, 0x5E, 0x68),
-    faint: (0x45, 0x45, 0x4E),
+    mute: (0x6A, 0x6A, 0x74),
+    faint: (0x52, 0x52, 0x5C),
     accent: (0xFF, 0xB8, 0x6B),
     on_accent: (0x1A, 0x14, 0x0C),
     ink: (255, 255, 255),
     scrim_rgb: (0, 0, 0),
     shadow_rgb: (0, 0, 0),
     shadow_a: 26,
-    hover_a: 9,
+    hover_a: 12,
     sel_a: 18,
     chip_a: 12,
     cover_ph: 14,
     scrim: 122,
 };
-
 
 pub(crate) static LIGHT_T: Theme = Theme {
     page: (0xF5, 0xF3, 0xF0),
@@ -124,26 +65,26 @@ pub(crate) static LIGHT_T: Theme = Theme {
     bar: (0xFF, 0xFF, 0xFF),
     menu: (0xFF, 0xFF, 0xFF),
     text: (0x1D, 0x1C, 0x1B),
-    text2: (0x3A, 0x38, 0x36),
-    dim: (0x6E, 0x6A, 0x66),
-    mute: (0x8B, 0x85, 0x7D),
-    faint: (0xA5, 0x9F, 0x96),
+    text2: (0x33, 0x31, 0x2F),
+    // 浅色底上的次级文字要压得更深：灰度抗锯齿换成 ClearType 后，这两档是
+    // 「清不清晰」的分水岭
+    dim: (0x59, 0x55, 0x50),
+    mute: (0x6A, 0x63, 0x5C),
+    faint: (0x7E, 0x77, 0x6E),
     accent: (0xE0, 0x7A, 0x3C),
     on_accent: (0xFF, 0xFF, 0xFF),
     ink: (0, 0, 0),
     scrim_rgb: (255, 255, 255),
     shadow_rgb: (0, 0, 0),
     shadow_a: 18,
-    hover_a: 7,
+    hover_a: 10,
     sel_a: 11,
     chip_a: 8,
     cover_ph: 9,
     scrim: 182,
 };
 
-
 pub(crate) static DARK_MODE: AtomicBool = AtomicBool::new(true);
-
 
 pub(crate) fn th() -> &'static Theme {
     if DARK_MODE.load(Ordering::Relaxed) { &DARK_T } else { &LIGHT_T }
@@ -163,7 +104,6 @@ pub(crate) fn set_dark(v: bool) {
     DARK_MODE.store(v, Ordering::Relaxed);
 }
 
-
 /// GDI COLORREF (0x00BBGGRR).
 pub(crate) fn rgb(c: (u8, u8, u8)) -> u32 {
     ((c.2 as u32) << 16) | ((c.1 as u32) << 8) | c.0 as u32
@@ -173,7 +113,6 @@ pub(crate) fn rgb(c: (u8, u8, u8)) -> u32 {
 pub(crate) fn ga(a: u8, c: (u8, u8, u8)) -> u32 {
     argb(a, c.0, c.1, c.2)
 }
-
 
 // short accessors used all over the painters
 pub(crate) fn c_page() -> u32 { rgb(th().page) }
@@ -198,8 +137,6 @@ pub(crate) fn g_mute() -> u32 { ga(255, th().mute) }
 
 pub(crate) fn g_accent() -> u32 { ga(255, th().accent) }
 
-pub(crate) fn g_text_a(a: u8) -> u32 { ga(a, th().text) }
-
 pub(crate) fn g_side() -> u32 { ga(255, th().side) }
 
 pub(crate) fn g_bar() -> u32 { ga(255, th().bar) }
@@ -207,8 +144,20 @@ pub(crate) fn g_bar() -> u32 { ga(255, th().bar) }
 /// translucent ink overlay (hover / pressed / dividers)
 pub(crate) fn hov(a: u8) -> u32 { argb(a, th().ink.0, th().ink.1, th().ink.2) }
 
-pub(crate) fn shadow_col() -> u32 { argb(th().shadow_a, th().shadow_rgb.0, th().shadow_rgb.1, th().shadow_rgb.2) }
+/// 通用控件底盘的唯一出口：**静息无底、悬停 20、按下 30**。
+/// 播放/暂停那组传输键是例外，保留原来的层次，不走这里。
+pub(crate) fn control_fill(hover: bool, press: bool) -> u32 {
+    hov(if press { 30 } else if hover { 20 } else { 0 })
+}
 
+/// 关闭键专用红色三档（淡红 → 悬停红 → 按下深红），形状仍走通用底盘。
+pub(crate) fn close_fill(hover: bool, press: bool) -> u32 {
+    if press { argb(255, 0xA3, 0x22, 0x16) }
+    else if hover { argb(255, 0xC4, 0x2B, 0x1C) }
+    else { 0 }
+}
+
+pub(crate) fn shadow_col() -> u32 { argb(th().shadow_a, th().shadow_rgb.0, th().shadow_rgb.1, th().shadow_rgb.2) }
 
 /// The capsule and the EDIT must share one fill colour or a seam shows where the
 /// control sits inside the drawn box.

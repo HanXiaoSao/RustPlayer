@@ -1,65 +1,12 @@
 //! 应用状态与数据模型：曲库、视图、播放队列、搜索、排序、封面缓存。
-#![allow(unused_imports)]
-
-use native_windows_gui as nwg;
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use std::ptr;
-use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
-
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use symphonia::core::audio::{AudioBufferRef, Signal};
-use symphonia::core::codecs::DecoderOptions;
-use symphonia::core::formats::FormatOptions;
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
-use winapi::ctypes::c_void;
-use winapi::shared::minwindef::{LPARAM, LRESULT, UINT, WPARAM};
-use winapi::shared::windef::{HBRUSH, HDC, HGDIOBJ, HBITMAP, HWND, POINT, RECT, SIZE};
-use winapi::um::heapapi::{GetProcessHeap, HeapCompact};
-use winapi::um::libloaderapi::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use winapi::um::shellapi::DragAcceptFiles;
-use winapi::um::unknwnbase::IUnknown;
-use winapi::um::winbase::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use winapi::um::winuser::{ReleaseCapture, SetCapture, ShowWindow};
-use winapi::um::wingdi::{BitBlt, CreateDIBSection, CreateCompatibleDC, CreateFontW, DeleteDC,
-    CreateSolidBrush, DeleteObject, GetTextExtentPoint32W, SelectObject, SetBkMode,
-    SetStretchBltMode, StretchBlt, COLORONCOLOR, SetBkColor,
-    SetTextColor, BITMAPINFO, BI_RGB, DIB_RGB_COLORS, SRCCOPY, TextOutW};
-use winapi::um::winuser::{CallWindowProcW, GetClientRect, GetCursorPos, GetMonitorInfoW,
-    GetSystemMetrics, GetWindowRect, MonitorFromWindow, PostMessageW, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
-    InvalidateRect, IsIconic, IsZoomed, FillRect, LoadImageW, ScreenToClient, SendMessageW,
-    SetClassLongPtrW, SetWindowLongPtrW, GetWindowLongPtrW, SetWindowPos, GCLP_HBRBACKGROUND,
-    GCLP_HICON, GCLP_HICONSM, GWLP_WNDPROC,
-    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN,
-    SM_CXSMICON, SM_CYSCREEN, SM_CYICON, SM_CYSMICON, SWP_NOACTIVATE, SWP_NOZORDER,
-    SWP_NOMOVE, SWP_NOSIZE, WM_SETICON, WS_EX_ACCEPTFILES, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTCAPTION,
-    SetTimer, KillTimer, WM_TIMER, WM_KEYDOWN, WM_SETFONT, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_CTLCOLORSTATIC, CreateWindowExW, GetWindowTextW, SetWindowTextW, SetFocus, GetFocus,
-    WS_CHILD, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN, ES_LEFT, ES_AUTOHSCROLL,
-    ES_NOHIDESEL,
-    TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE, WM_MOUSEMOVE, WM_MOUSELEAVE, WM_ACTIVATE,
-    WA_INACTIVE, WM_SIZE, SIZE_MINIMIZED, HWND_TOP, GetDoubleClickTime,
-    HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS,
-    SW_MINIMIZE, SW_MAXIMIZE, WM_CLOSE, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_NCPAINT,
-    WM_NCLBUTTONDOWN, WS_CAPTION, GWL_STYLE, GWL_EXSTYLE, WS_EX_CLIENTEDGE,
-    WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_EX_DLGMODALFRAME};
+use std::sync::mpsc::{Receiver, Sender};
 use crate::config;
 use crate::render::cover::{Cover, CoverDone, CoverJob};
 use crate::flac::Track;
-use crate::layout::Layout;
+use crate::layout::{Layout, ROW_H};
 use crate::edit_set_text;
-
 
 // ---------------------------------------------------------------------------
 // State + library model
@@ -67,40 +14,108 @@ use crate::edit_set_text;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode { Grid, List }
 
+/// 列表的一行：歌手分组标题，或一首歌
+#[derive(Clone, Copy)]
+pub(crate) enum Row {
+    /// `artist_groups` 的下标
+    Header(usize),
+    /// tracks 的下标
+    Track(usize),
+}
 
+/// 只保留两种排序：按歌曲名、按歌手（歌手排序会插入分组标题）。
+/// 旧的 "album" / "duration" 配置读入时归为歌曲名。
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SortKey { Title, Artist, Album, Duration }
-
+pub(crate) enum SortKey { Title, Artist }
 
 impl SortKey {
     pub(crate) fn label(self) -> &'static str {
-        match self { SortKey::Title => "歌曲名", SortKey::Artist => "歌手",
-                     SortKey::Album => "专辑", SortKey::Duration => "时长" }
+        match self { SortKey::Title => "歌曲名", SortKey::Artist => "歌手" }
     }
-    pub(crate) fn all() -> [SortKey; 4] {
-        [SortKey::Title, SortKey::Artist, SortKey::Album, SortKey::Duration]
+    pub(crate) fn all() -> [SortKey; 2] {
+        [SortKey::Title, SortKey::Artist]
     }
 }
 
-
-/// Sequential walks the visible list in order; Shuffle walks a queue that is
-/// reshuffled only when the mode is switched on (never per click).
+/// 三种播放模式，点同一个按钮按 列表循环 → 单曲循环 → 随机播放 循环切换。
+/// Loop 播到列表尾回到头部继续循环（默认）；Single 反复播当前曲；
+/// Shuffle 走一次性洗牌队列。原来的「顺序播放（播完即停）」已移除。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlayMode {
-    Sequential,
+    Loop,
+    Single,
     Shuffle,
 }
 
+impl PlayMode {
+    /// 点击后进入的下一个模式
+    pub(crate) fn next(self) -> PlayMode {
+        match self {
+            PlayMode::Loop => PlayMode::Single,
+            PlayMode::Single => PlayMode::Shuffle,
+            PlayMode::Shuffle => PlayMode::Loop,
+        }
+    }
+    /// 对应的配置字符串（存 config.json，不用改格式版本）
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            PlayMode::Loop => "loop",
+            PlayMode::Single => "single",
+            PlayMode::Shuffle => "shuffle",
+        }
+    }
+    /// 旧配置里的 "sequential" 一律归到「列表循环」，不丢用户的歌单状态
+    pub(crate) fn from_str(s: &str) -> PlayMode {
+        match s {
+            "loop" | "sequential" => PlayMode::Loop,
+            "single" => PlayMode::Single,
+            "shuffle" => PlayMode::Shuffle,
+            _ => PlayMode::Loop,
+        }
+    }
+    /// 传给 glyph_mode 的图标编号
+    pub(crate) fn icon_idx(self) -> u8 {
+        match self {
+            PlayMode::Loop => 0,
+            PlayMode::Single => 1,
+            PlayMode::Shuffle => 2,
+        }
+    }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum View {
     Library,
     Recent,
     AllSongs,
+    /// 红心收藏：一条和本地音乐平行的歌单，数据来自 `State::liked`
+    Liked,
+    /// 专辑总览：列表 / 宫格都是专辑卡（本地音乐的宫格是歌曲卡）
+    Albums,
+    /// 歌手视图：一行一位歌手（`State::artists` 的下标），点进去看他的歌
+    Artists,
+    /// 单个歌手的歌曲页：`order` 是这位歌手名下的全部曲目
+    Artist(usize),
+    /// 播放队列页：显示当前待播列表，功能照抄全部歌曲
+    Queue,
+    /// 歌单总览：列出用户自建的全部歌单，可新建 / 删除
+    Playlists,
+    /// 单个歌单的曲目页：可播放、移除单曲、重命名
+    Playlist(usize),
+    /// 「添加歌曲」选择页：曲库全量，点行尾 ＋ / ✓ 加入或移出当前歌单
+    PlaylistAdd(usize),
     Album(usize),
     Settings,
 }
 
+/// 宫格画什么。布局（列表 / 宫格）和内容源是两回事，这里把内容源单独拎出来，
+/// 免得"切个布局数据也跟着变"。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GridKind {
+    Tracks,
+    Albums,
+}
 
 #[derive(Clone)]
 pub(crate) struct Album {
@@ -113,14 +128,43 @@ pub(crate) struct Album {
     pub(crate) tracks: Vec<usize>,
 }
 
-
 pub(crate) struct State {
     pub(crate) tracks: Vec<Track>,
     pub(crate) albums: Vec<Album>,
+    /// 歌手总览：(显示名, 曲目数)。只在 `refresh_order` 里重建，
+    /// `View::Artist(i)` 用它的下标，`order` 再由名字过滤出来。
+    pub(crate) artists: Vec<(String, usize)>,
+    /// 侧栏文件夹分组：(完整目录, 显示名, 该目录下的曲目下标)。
+    /// 以前每次绘制/每次 mousemove 都对着全库 `Path::parent` + HashMap 重建一份，
+    /// 现在只在 `refresh_order`（曲库或排序变了）时重算一次。
+    pub(crate) folders: Vec<(String, String, Vec<usize>)>,
     pub(crate) current: Option<usize>,
     pub(crate) view: View,
+    /// 从哪个视图进的专辑页；返回键回到原地，而不是一律回本地音乐
+    pub(crate) album_origin: View,
     /// track indices of the current view, rebuilt when the view changes
     pub(crate) order: Vec<usize>,
+    /// 列表行模型：歌手排序时会在歌曲之间插入分组标题，所以行高不再统一
+    pub(crate) rows: Vec<Row>,
+    /// 每行起始 y（内容坐标，未减滚动），与 `rows` 一一对应
+    pub(crate) row_y: Vec<f32>,
+    /// 全部行加起来的高度
+    pub(crate) rows_h: f32,
+    /// (归一化歌手名, 该组曲目数)，供分组标题显示
+    pub(crate) artist_groups: Vec<(String, usize)>,
+    /// 宫格分组（仅歌手排序）：(歌手名, 起始 slot, 数量)
+    pub(crate) grid_groups: Vec<(String, usize, usize)>,
+    /// 每个 slot 的内容坐标 x / y（y 含分组标题占位）。
+    /// x 也要打表：分组会让 slot 的列号与 `slot % cols` 不再相等。
+    pub(crate) grid_slot_x: Vec<f32>,
+    pub(crate) grid_slot_y: Vec<f32>,
+    /// 每条分组标题的 y
+    pub(crate) grid_head_y: Vec<f32>,
+    pub(crate) grid_total_h: f32,
+    /// 打表时的几何快照：列数 / 卡片宽，变了就重算
+    pub(crate) grid_cols: usize,
+    pub(crate) grid_card_w: f32,
+    pub(crate) grid_dirty: bool,
     pub(crate) recent: Vec<usize>,
     pub(crate) mode: Mode,
     pub(crate) sort: SortKey,
@@ -132,19 +176,43 @@ pub(crate) struct State {
     pub(crate) hover_nav_folder: Option<usize>,
     /// album indices in display order for the grid
     pub(crate) album_order: Vec<usize>,
+    /// 当前视图里实际出现的首字母（27 格：A-Z + #）。在 `refresh_order` 里一次算完。
+    /// 以前 `az_available` 每帧、每次 mousemove 都对着全库跑一遍拼音（每个汉字一次
+    /// `WideCharToMultiByte`），万首级下这是绘制线程最贵的一笔。
+    pub(crate) az: [bool; 27],
     pub(crate) scroll_grid: f32,
     pub(crate) scroll_list: f32,
+    /// 目标值；绘制读上面两个（缓动后的当前位置），滚轮只写这两个。
+    /// 分开存是为了「滚动跟手但不生硬」，同时命中测试和画面对得上。
+    pub(crate) scroll_grid_t: f32,
+    pub(crate) scroll_list_t: f32,
+    /// 滚动条淡入淡出：1 = 正在滚，见底后按帧衰减
+    pub(crate) scroll_fade: f32,
+    pub(crate) scroll_hold: u32,
     pub(crate) hover_card: Option<usize>,
     pub(crate) hover_row: Option<usize>,
-    /// 1..3 nav items, 4 = settings, 0 = none
+    /// 歌单总览页悬停的行（只有它在悬停时露出删除键）
+    pub(crate) hover_pl: Option<usize>,
+    /// 正在改名的歌单：绘制时把标题让位给真的 EDIT 子窗口
+    pub(crate) renaming: Option<usize>,
+    /// 行右键菜单：`(track 下标, 弹出点 x, 弹出点 y)`。None 表示菜单关着。
+    pub(crate) ctx: Option<(usize, f32, f32)>,
+    /// 菜单里悬停 / 按下的项序号（0..=n）
+    pub(crate) hover_ctx: Option<usize>,
+    pub(crate) pressed_ctx: Option<usize>,
+    /// 1..5 导航项（全部歌曲 / 歌手 / 专辑 / 我喜欢 / 最近播放），6 = 设置，0 = 无
     pub(crate) hover_nav: u8,
     /// 0 none, 1 play, 2 prev, 3 next, 4 play-all pill, 5 list toggle,
     /// 6 view mode, 7 sort, 8 theme, 9 immersive, 10..12 window buttons,
     /// 13 caption, 14 bar artwork, 17 like, 20 add-folder, 22 rescan,
-    /// 25 transport mode switch, 26 search field
+    /// 25 transport mode switch, 26 search field, 28 folder fold, 29 locate,
+    /// 30 album back
     pub(crate) hover_btn: u8,
     /// paths of liked tracks - hearts and persistence both read this
     pub(crate) liked: HashSet<String>,
+    /// 显式播放队列快照：play_all 时整体覆盖，切视图/清空搜索都不会改变它。
+    /// 弹窗与队列页都读这里，所以「搜索新歌手 → 播放全部」会替换旧队列。
+    pub(crate) queue: Vec<usize>,
     /// shuffled play order, built when shuffle is switched on
     pub(crate) shuffle: Vec<usize>,
     pub(crate) shuffle_pos: usize,
@@ -154,17 +222,37 @@ pub(crate) struct State {
     /// text in the search box, and the query actually applied to the results
     pub(crate) search_input: String,
     pub(crate) search_query: String,
+    /// 搜索命中表：命中一次就存下来，绘制/命中/滚轮都读这份，
+    /// 不再每次 mousemove 都对全库重做 `to_lowercase` + 排序。
+    pub(crate) search_hits: Vec<usize>,
     /// hovered slot of the A-Z rail
     pub(crate) hover_letter: Option<usize>,
     /// row picked with a single click; double click plays it
     pub(crate) selected: Option<usize>,
+    /// 关闭确认对话框是否打开
+    pub(crate) close_ask: bool,
+    /// 对话框里「记住我的选择」的勾选状态
+    pub(crate) close_remember: bool,
+    /// 多选集合（track 下标）。空 = 不在多选态，此时行为与单选完全一致。
+    pub(crate) sel: BTreeSet<usize>,
+    /// Shift 连选的锚点（上一次点击的曲目）
+    pub(crate) sel_anchor: Option<usize>,
     /// (track, timestamp) of the previous click, for manual double-click timing
     pub(crate) last_click: Option<(usize, u64)>,
     /// dragging the volume thumb: UI follows every move, the mixer is throttled
     pub(crate) vol_drag: bool,
+    /// 正在拖进度条：绘制读 `prog_prev` 预览，松手才真正 seek
+    pub(crate) prog_drag: bool,
+    /// 拖动期间的预览位置（0..1）；None = 没在拖，时间显示跟真实进度走
+    pub(crate) prog_prev: Option<f32>,
+    /// 列表视口高度（内容坐标）。由绘制帧从 `Layout` 写入，
+    /// `ensure_visible` 不再用 `Layout::new(1280, 800)` 这种假窗口去猜。
+    pub(crate) list_view_h: f32,
     /// button under the pressed left button, for the "click registered" feedback
     pub(crate) pressed_btn: u8,
     pub(crate) pressed_row: Option<usize>,
+    /// 按下的宫格卡（槽位下标，不是专辑下标）
+    pub(crate) pressed_card: Option<usize>,
     pub(crate) pressed_nav: u8,
     pub(crate) pressed_folder: Option<usize>,
     /// everything that has to survive a restart
@@ -183,8 +271,18 @@ pub(crate) struct State {
     /// (timestamp in ms, line) of the current track; only the active line is used
     pub(crate) lrc: Vec<(u64, String)>,
     pub(crate) lrc_idx: i32,
+    /// 右下角播放队列弹窗
+    pub(crate) queue_open: bool,
+    pub(crate) queue_scroll: f32,
+    pub(crate) queue_scroll_t: f32,
+    pub(crate) queue_hover: Option<usize>,
+    pub(crate) queue_pressed: Option<usize>,
+    /// 弹窗里单击选中的行；双击才播放
+    pub(crate) queue_selected: Option<usize>,
+    /// 队列行拖拽重排：按下时记源行，移动时记落点（0..=len，>from 表示插到它后面）
+    pub(crate) queue_drag: Option<usize>,
+    pub(crate) queue_drop: usize,
 }
-
 
 /// Parent directory of a track path, as the folder views key on it.
 pub(crate) fn dir_of(path: &str) -> String {
@@ -193,7 +291,6 @@ pub(crate) fn dir_of(path: &str) -> String {
         .map(|d| d.to_string_lossy().to_string())
         .unwrap_or_default()
 }
-
 
 /// Grouping key for an album name: case, surrounding spaces, full-width
 /// punctuation and repeated blanks all collapse, so "Jay " / "jay" / "ＪＡＹ（Deluxe）"
@@ -226,7 +323,6 @@ pub(crate) fn norm_album(name: &str) -> String {
         trimmed.to_string()
     }
 }
-
 
 pub(crate) fn rebuild_albums(s: &mut State) {
     s.albums.clear();
@@ -273,7 +369,6 @@ pub(crate) fn rebuild_albums(s: &mut State) {
     s.cover_gen += 1;
 }
 
-
 impl State {
     pub(crate) fn is_liked(&self, ti: usize) -> bool {
         match self.tracks.get(ti) {
@@ -282,9 +377,6 @@ impl State {
         }
     }
 
-    pub(crate) fn is_current_liked(&self) -> bool {
-        self.current.map(|i| self.is_liked(i)).unwrap_or(false)
-    }
 
     /// Toggle the heart and write the config, so it is still there next start.
     pub(crate) fn toggle_like(&mut self, ti: usize) -> bool {
@@ -308,37 +400,177 @@ impl State {
     /// rows of the active view.
     pub(crate) fn visible_tracks(&self) -> Vec<usize> {
         if !self.search_query.trim().is_empty() {
-            return self.search_results();
+            return self.search_results().to_vec();
         }
         if self.view == View::Settings {
             return Vec::new();
         }
-        if self.order.is_empty() {
+        if self.view == View::Albums {
+            // 专辑总览的「播放全部」按专辑顺序把曲目摊平
+            return self.album_order.iter()
+                .filter_map(|&ai| self.albums.get(ai))
+                .flat_map(|a| a.tracks.iter().copied())
+                .collect();
+        }
+        if !self.order.is_empty() {
+            return self.order.clone();
+        }
+        // 只有"整个本地音乐"才回退成全库；我喜欢/文件夹筛选为空就是空
+        if self.view == View::Library && self.folder_filter.is_none() {
             (0..self.tracks.len()).collect()
         } else {
-            self.order.clone()
+            Vec::new()
         }
     }
 
     /// True while the shuffled queue still describes the visible set.
-    pub(crate) fn shuffle_matches(&self) -> bool {
-        let list = self.visible_tracks();
-        if list.len() != self.shuffle.len() {
-            return false;
-        }
-        let set: HashSet<usize> = list.into_iter().collect();
-        self.shuffle.iter().all(|t| set.contains(t))
-    }
-
     /// What the transport walks: exactly the rows the user can see.
     pub(crate) fn queue_source(&self) -> Vec<usize> {
         self.visible_tracks()
     }
 
-    /// Reshuffle the visible list. The current track is pulled to the front so
-    /// flipping the mode on never jumps somewhere unrelated.
+    /// 播放队列唯一数据源：只有用户显式加入的歌。
+    /// 返回切片，避免每次绘制 / 命中都 clone 一遍队列。
+    pub(crate) fn queue_display(&self) -> &[usize] {
+        &self.queue
+    }
+
+    pub(crate) fn queue_view(&self) -> Vec<usize> {
+        if !self.queue.is_empty() {
+            return self.queue.clone();
+        }
+        self.queue_source()
+    }
+
+    /// 把队列第 `from` 行搬到落点 `to`（0..=len，等于 from+1 视为原地）。
+    /// `shuffle` 是队列的同一批下标，必须跟着移动，否则切歌顺序会和弹窗显示对不上。
+    pub(crate) fn move_queue(&mut self, from: usize, to: usize) {
+        let n = self.queue.len();
+        if from >= n { return; }
+        let to = to.min(n);
+        if to == from || to == from + 1 { return; }
+        let ins = if to > from { to - 1 } else { to };
+        let item = self.queue.remove(from);
+        self.queue.insert(ins, item);
+        if self.shuffle.len() == n {
+            let it = self.shuffle.remove(from);
+            self.shuffle.insert(ins, it);
+        }
+        // 行号全变了，旧的"单击选中"没有意义
+        self.queue_selected = None;
+    }
+
+    /// 下一首播放：把 `ti` 插到当前曲目之后，不动队列里其它顺序。
+    // ---- 多选 ---------------------------------------------------------
+
+    /// 当前页可见的曲目顺序（搜索结果页用搜索结果，其余用行表）。
+    pub(crate) fn visible_track_seq(&self) -> Vec<usize> {
+        if !self.search_query.trim().is_empty() {
+            return self.search_results().to_vec();
+        }
+        self.rows.iter().filter_map(|r| match r {
+            Row::Track(ti) => Some(*ti),
+            Row::Header(_) => None,
+        }).collect()
+    }
+
+    pub(crate) fn sel_clear(&mut self) {
+        self.sel.clear();
+        self.sel_anchor = None;
+    }
+
+    pub(crate) fn sel_toggle(&mut self, ti: usize) {
+        if !self.sel.remove(&ti) {
+            self.sel.insert(ti);
+        }
+        self.sel_anchor = Some(ti);
+    }
+
+    /// Shift 连选：锚点到目标之间的**可见顺序**整段加入选区。
+    pub(crate) fn sel_range_to(&mut self, ti: usize) {
+        let seq = self.visible_track_seq();
+        let to = seq.iter().position(|&x| x == ti);
+        let from = self.sel_anchor.and_then(|a| seq.iter().position(|&x| x == a));
+        match (from, to) {
+            (Some(a), Some(b)) => {
+                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                for &x in &seq[lo..=hi] { self.sel.insert(x); }
+            }
+            _ => {
+                self.sel.insert(ti);
+                self.sel_anchor = Some(ti);
+            }
+        }
+    }
+
+    /// 选区按**视觉顺序**返回，批量入队后顺序与列表一致。
+    pub(crate) fn sel_tracks(&self) -> Vec<usize> {
+        let seq = self.visible_track_seq();
+        let mut v: Vec<usize> = seq.into_iter().filter(|x| self.sel.contains(x)).collect();
+        // 选区里可能还有不在当前页的曲目（切换视图后），补在后面
+        for &x in &self.sel {
+            if !v.contains(&x) { v.push(x); }
+        }
+        v
+    }
+
+    pub(crate) fn sel_count(&self) -> usize { self.sel.len() }
+
+    /// 多选浮动条只在"曲目列表型"页面出现：宫格、队列弹窗、设置与三个总览页都不给。
+    pub(crate) fn sel_bar_visible(&self) -> bool {
+        if self.sel.is_empty() { return false; }
+        if self.uses_grid() { return false; }
+        !matches!(self.view, View::Settings | View::Playlists | View::Artists | View::Albums | View::Queue)
+    }
+
+    /// 队列为空时退化成"从这一首开始"（等价于单曲队列）。
+    pub(crate) fn insert_next(&mut self, ti: usize) {
+        if self.queue.is_empty() {
+            self.queue = vec![ti];
+            self.shuffle.clear();
+            self.shuffle_pos = 0;
+            return;
+        }
+        if self.queue.len() < 2 && self.queue[0] == ti {
+            return;
+        }
+        let at = self.current
+            .and_then(|c| self.queue.iter().position(|&x| x == c))
+            .map(|p| p + 1)
+            .unwrap_or(0);
+        // 已经紧挨着当前曲目就不用再插一次
+        if self.queue.get(at) == Some(&ti) { return; }
+        self.queue.retain(|&x| x != ti);
+        let at = at.min(self.queue.len());
+        self.queue.insert(at, ti);
+        self.queue_selected = None;
+    }
+
+    pub(crate) fn queue_max_scroll(&self, l: &Layout) -> f32 {        (self.queue_display().len() as f32 * l.queue_row_h() - l.queue_list_h()).max(0.0)
+    }
+
+    pub(crate) fn wheel_queue(&mut self, dy: f32, max: f32) {
+        self.queue_scroll_t = (self.queue_scroll_t + dy).clamp(0.0, max);
+        self.scroll_hold = 12;
+    }
+
+    /// 队列里当前曲目之后还剩几首；页脚用。
+    pub(crate) fn queue_remaining(&self) -> usize {
+        let q = self.queue_display();
+        self.current
+            .and_then(|c| q.iter().position(|&x| x == c))
+            .map(|p| q.len().saturating_sub(p + 1))
+            .unwrap_or(q.len())
+    }
+
+    /// Reshuffle the **queue**, not the visible list: the queue is what the user
+    /// asked to play, and switching views must not silently replace it (playing
+    /// 32 首搜索结果, then browsing 全部歌曲, used to turn the queue into 241 首).
+    /// The current track is pulled to the front so flipping the mode on never
+    /// jumps somewhere unrelated.
     pub(crate) fn rebuild_shuffle(&mut self) {
-        let mut v = shuffled(self.queue_source());
+        let base = if self.queue.is_empty() { self.queue_source() } else { self.queue.clone() };
+        let mut v = shuffled(base);
         if v.len() > 1 {
             if let Some(cur) = self.current {
                 if let Some(p) = v.iter().position(|&x| x == cur) {
@@ -346,40 +578,52 @@ impl State {
                 }
             }
         }
+        self.queue = v.clone();
         self.shuffle = v;
         self.shuffle_pos = 0;
     }
 
-    /// Play-all: build the queue for what is on screen and return its head.
-    /// Unlike rebuild_shuffle this must NOT pull the current track forward -
-    /// the whole point is to start from the top of a fresh order.
+    /// Play-all: 用当前屏幕上的列表**整体覆盖**待播队列再从头播放。
+    /// 搜索新歌手后点播放全部，旧队列必须被清掉，不能残留在后面。
     pub(crate) fn play_all(&mut self) -> Option<usize> {
         let v = self.visible_tracks();
         if v.is_empty() {
             return None;
         }
         if self.play_mode == PlayMode::Shuffle {
-            self.shuffle = shuffled(v);
-            self.shuffle_pos = 0;
-            self.shuffle.first().copied()
+            let q = shuffled(v);
+            self.queue = q.clone();
+            self.shuffle = q;
         } else {
+            self.queue = v;
             self.shuffle.clear();
-            self.shuffle_pos = 0;
-            v.first().copied()
         }
+        self.shuffle_pos = 0;
+        self.queue.first().copied()
     }
 
     pub(crate) fn toggle_play_mode(&mut self) {
-        self.play_mode = match self.play_mode {
-            PlayMode::Shuffle => PlayMode::Sequential,
-            PlayMode::Sequential => PlayMode::Shuffle,
-        };
-        if self.play_mode == PlayMode::Shuffle {
-            self.rebuild_shuffle();
-        } else {
-            // back to list order: the queue would only confuse the sync
-            self.shuffle.clear();
-            self.shuffle_pos = 0;
+        self.set_play_mode(self.play_mode.next());
+    }
+
+    /// 直接选中某个模式：重复选中同一模式不重置队列
+    pub(crate) fn set_play_mode(&mut self, mode: PlayMode) {
+        if self.play_mode == mode {
+            return;
+        }
+        self.play_mode = mode;
+        match self.play_mode {
+            PlayMode::Shuffle => self.rebuild_shuffle(),
+            PlayMode::Single => {
+                // 单曲循环只改切歌行为，队列顺序不动
+                self.shuffle.clear();
+                self.shuffle_pos = 0;
+            }
+            PlayMode::Loop => {
+                // 列表循环只改切歌行为：队列是用户选的歌，不能因为切换模式被整库顶掉
+                self.shuffle.clear();
+                self.shuffle_pos = 0;
+            }
         }
     }
 
@@ -408,17 +652,16 @@ impl State {
         }
     }
 
-    /// Every path that changes the query ends here, so the queue can never be
-    /// left describing a list that is no longer on screen.
+    /// Every path that changes the query ends here. 搜索只改"看到什么"，
+    /// 不改"待播什么"——队列归用户，换搜索词后队列保持原样。
     pub(crate) fn apply_search(&mut self, q: String) {
         if q == self.search_query {
             return;
         }
         self.search_query = q;
+        self.rebuild_search();
         self.scroll_list = 0.0;
-        if self.play_mode == PlayMode::Shuffle {
-            self.rebuild_shuffle();
-        }
+        self.scroll_list_t = 0.0;
     }
 
     /// Sidebar click: restrict the library (or every list) to one folder.
@@ -432,6 +675,8 @@ impl State {
         self.folder_filter = dir;
         self.scroll_grid = 0.0;
         self.scroll_list = 0.0;
+        self.scroll_grid_t = 0.0;
+        self.scroll_list_t = 0.0;
         // the queue belonged to the old set; the next shuffle rebuilds it
         self.shuffle.clear();
         self.shuffle_pos = 0;
@@ -452,10 +697,16 @@ impl State {
     }
 
     /// Search always crosses folders - that is the point of it.
-    pub(crate) fn search_results(&self) -> Vec<usize> {
+    /// 命中表由 `rebuild_search` 维护，这里只读。
+    pub(crate) fn search_results(&self) -> &[usize] {
+        &self.search_hits
+    }
+
+    fn rebuild_search(&mut self) {
         let q = self.search_query.trim().to_lowercase();
         if q.is_empty() {
-            return Vec::new();
+            self.search_hits.clear();
+            return;
         }
         let mut v: Vec<usize> = (0..self.tracks.len())
             .filter(|&i| {
@@ -466,19 +717,236 @@ impl State {
             })
             .collect();
         let tr = &self.tracks;
-        v.sort_by(|&a, &b| tr[a].title.to_lowercase().cmp(&tr[b].title.to_lowercase()));
-        v
+        // 缓存键：以前比较函数里每次都 to_lowercase，n log n 次分配
+        v.sort_by_cached_key(|&i| tr[i].title.to_lowercase());
+        self.search_hits = v;
+    }
+
+    /// `!visible_tracks().is_empty()` 的零分配版本。表头「播放全部」的可点状态
+    /// 和空态判断每帧都要问一次，原来那版每次 clone 一个全量 Vec。
+    pub(crate) fn has_visible(&self) -> bool {
+        if !self.search_query.trim().is_empty() {
+            // 搜索页不画这个键；0 结果时按下等于空播，无害
+            return !self.tracks.is_empty();
+        }
+        if self.view == View::Settings { return false; }
+        // 歌单总览 / 选择页没有"播放全部"：前者不是曲目列表，后者只会加歌
+        if matches!(self.view, View::Playlists | View::PlaylistAdd(_)) { return false; }
+        // 歌手总览的行是歌手，不是可播放的曲目
+        if self.view == View::Artists { return false; }
+        if self.view == View::Albums { return !self.album_order.is_empty(); }
+        if !self.order.is_empty() { return true; }
+        self.view == View::Library && self.folder_filter.is_none() && !self.tracks.is_empty()
+    }
+
+    // ------------------------------------------------------------------
+    // 自建歌单：增（新建 / 加歌）、删（删单 / 移出单曲）、改（重命名）、查（浏览 / 搜索）
+    // ------------------------------------------------------------------
+
+    pub(crate) fn playlist_name(&self, pi: usize) -> &str {
+        self.cfg.playlists.get(pi).map(|p| p.name.as_str()).unwrap_or("")
+    }
+
+    /// 新建一个空歌单并返回下标；名字自动避开重名
+    pub(crate) fn new_playlist(&mut self) -> usize {
+        let mut n = self.cfg.playlists.len() + 1;
+        let name = loop {
+            let cand = format!("我的歌单 {}", n);
+            if !self.cfg.playlists.iter().any(|p| p.name == cand) { break cand; }
+            n += 1;
+        };
+        self.cfg.playlists.push(crate::config::Playlist { name, tracks: Vec::new() });
+        let pi = self.cfg.playlists.len() - 1;
+        self.cfg.save();
+        pi
+    }
+
+    pub(crate) fn delete_playlist(&mut self, pi: usize) {
+        if pi >= self.cfg.playlists.len() { return; }
+        self.cfg.playlists.remove(pi);
+        self.cfg.save();
+        // 视图正停在被删的歌单上时退回总览；后面的下标整体前移
+        match self.view {
+            View::Playlist(x) if x == pi => self.view = View::Playlists,
+            View::Playlist(x) if x > pi => self.view = View::Playlist(x - 1),
+            View::PlaylistAdd(x) if x == pi => self.view = View::Playlists,
+            View::PlaylistAdd(x) if x > pi => self.view = View::PlaylistAdd(x - 1),
+            _ => {}
+        }
+        self.hover_pl = None;
+        self.refresh_order();
+    }
+
+    pub(crate) fn rename_playlist(&mut self, pi: usize, name: &str) {
+        let name = name.trim();
+        if name.is_empty() || pi >= self.cfg.playlists.len() { return; }
+        if self.cfg.playlists[pi].name == name { return; }
+        self.cfg.playlists[pi].name = name.to_string();
+        self.cfg.save();
+    }
+
+    /// 这首歌是否已在歌单里（命中「添加歌曲」页的 ＋ / ✓ 图标）
+    pub(crate) fn in_playlist(&self, pi: usize, ti: usize) -> bool {
+        let Some(t) = self.tracks.get(ti) else { return false };
+        self.cfg.playlists.get(pi).map_or(false, |p| p.tracks.iter().any(|x| x == &t.path))
+    }
+
+    /// 「添加歌曲」页点行尾图标：不在就加入、已在就移出
+    pub(crate) fn toggle_playlist(&mut self, pi: usize, ti: usize) {
+        let Some(path) = self.tracks.get(ti).map(|t| t.path.clone()) else { return };
+        let Some(pl) = self.cfg.playlists.get_mut(pi) else { return };
+        match pl.tracks.iter().position(|x| x == &path) {
+            Some(pos) => { pl.tracks.remove(pos); }
+            None => { pl.tracks.push(path); }
+        }
+        self.cfg.save();
+        // 歌单页正在显示它，行要立刻增删
+        if matches!(self.view, View::Playlist(x) if x == pi) {
+            self.refresh_order();
+        }
+    }
+
+    /// 歌单页点行尾 ×：只移出，不切换
+    pub(crate) fn remove_from_playlist(&mut self, pi: usize, ti: usize) {
+        let Some(path) = self.tracks.get(ti).map(|t| t.path.clone()) else { return };
+        let Some(pl) = self.cfg.playlists.get_mut(pi) else { return };
+        if let Some(pos) = pl.tracks.iter().position(|x| x == &path) {
+            pl.tracks.remove(pos);
+            self.cfg.save();
+            self.refresh_order();
+        }
+    }
+
+    /// 排序桶：先按 A-Z 桶（中文走拼音首字母），桶内再按整串小写比较。    /// 列表顺序与右侧索引栏用**同一把尺子**，点 K 跳过去时前后都是 K 组，
+    /// 而不是"字母栏按拼音、列表按 Unicode"两套顺序各走各的。
+    fn sort_bucket(key: SortKey, t: &Track) -> (char, String) {
+        match key {
+            SortKey::Title => (first_letter(&t.title), t.title.to_lowercase()),
+            // 歌手排序按**归一化**名字：合唱「王力宏&章子怡」并入「王力宏」，
+            // 否则同一个歌手会被拆成两组、A-Z 也会跳错位置
+            SortKey::Artist => { let n = norm_artist(&t.artist); (first_letter(&n), n.to_lowercase()) }
+        }
     }
 
     /// A-Z bucket of a track under the active sort key.
     pub(crate) fn letter_of(&self, ti: usize) -> char {
         let t = &self.tracks[ti];
-        let key = match self.sort {
-            SortKey::Artist => &t.artist,
-            SortKey::Album => &t.album,
-            _ => &t.title,
-        };
-        first_letter(key)
+        match self.sort {
+            SortKey::Artist => first_letter(&norm_artist(&t.artist)),
+            SortKey::Title => first_letter(&t.title),
+        }
+    }
+
+    /// 重建列表行：歌手排序时插入分组标题，其余排序是平铺歌曲行。
+    /// `row_y` 存每行起始 y，所有滚动/命中/跳转都以它为准，不再假设行高恒定。
+    pub(crate) fn rebuild_rows(&mut self) {
+        use crate::layout::{HEADER_H, ROW_H};
+        self.rows.clear();
+        self.row_y.clear();
+        self.artist_groups.clear();
+        let mut y = 0.0f32;
+
+        let grouped = self.sort == SortKey::Artist
+            && !self.uses_grid()
+            // 歌手详情页里所有行都是同一个歌手，再插分组头没有意义
+            && !matches!(self.view, View::Albums | View::Settings | View::Artist(_)
+                                  | View::Playlists | View::Playlist(_) | View::PlaylistAdd(_));
+
+        if grouped {
+            let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+            for &ti in &self.order {
+                let name = norm_artist(&self.tracks[ti].artist);
+                match groups.last_mut() {
+                    Some((n, v)) if n == &name => v.push(ti),
+                    _ => groups.push((name, vec![ti])),
+                }
+            }
+            for (name, list) in groups {
+                let gi = self.artist_groups.len();
+                self.artist_groups.push((name, list.len()));
+                self.rows.push(Row::Header(gi));
+                self.row_y.push(y);
+                y += HEADER_H;
+                for ti in list {
+                    self.rows.push(Row::Track(ti));
+                    self.row_y.push(y);
+                    y += ROW_H;
+                }
+            }
+        } else {
+            for (i, &ti) in self.order.iter().enumerate() {
+                self.rows.push(Row::Track(ti));
+                self.row_y.push(i as f32 * ROW_H);
+                y = (i as f32 + 1.0) * ROW_H;
+            }
+        }
+        self.rows_h = y;
+    }
+
+    /// 行下标的起始 y（内容坐标）
+    pub(crate) fn row_top(&self, i: usize) -> f32 {
+        self.row_y.get(i).copied().unwrap_or(0.0)
+    }
+
+    /// 内容坐标 y 落在哪一行（二分；标题行也算一行）
+    pub(crate) fn row_at(&self, y: f32) -> usize {
+        match self.row_y.binary_search_by(|v| {
+            v.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal)
+        }) {
+            Ok(i) => i,
+            Err(0) => 0,
+            Err(i) => i - 1,
+        }
+    }
+
+    /// 当前曲目在列表里的行下标（分组标题会让行下标 ≠ order 下标）
+    pub(crate) fn row_of_track(&self, ti: usize) -> Option<usize> {
+        self.rows.iter().position(|r| matches!(r, Row::Track(x) if *x == ti))
+    }
+
+    /// 把某首曲子的行滚进视口（上下各留 8px）。视口高度用绘制帧写下的
+    /// `list_view_h`，行位置用 `row_y` —— 歌手排序有 34px 分组标题行，
+    /// 不能再按「下标 × 行高」算（旧 play_at 用假窗口 1280×800 算，跳行会错位）。
+    pub(crate) fn ensure_visible(&mut self, ti: usize) {
+        let Some(row) = self.row_of_track(ti) else { return };
+        let top = self.row_top(row);
+        let h = self.row_y.get(row + 1).copied()
+            .map(|n| n - top)
+            .unwrap_or_else(|| (self.rows_h - top).max(ROW_H));
+        let vh = if self.list_view_h > 1.0 { self.list_view_h } else { 600.0 };
+        let mut v = self.scroll_list;
+        if top < v {
+            v = top - 8.0;
+        } else if top + h > v + vh {
+            v = top + h - vh + 8.0;
+        }
+        v = v.max(0.0);
+        if v != self.scroll_list {
+            self.scroll_list = v;
+            self.scroll_list_t = v;
+        }
+    }
+
+    /// 行下标 → 曲目下标（分组标题行返回 None）
+    pub(crate) fn track_at_row(&self, row: usize) -> Option<usize> {
+        match self.rows.get(row) {
+            Some(Row::Track(ti)) => Some(*ti),
+            _ => None,
+        }
+    }
+
+    /// 该字母在列表里对应的第一行（歌手排序时优先返回分组标题行）
+    pub(crate) fn row_of_letter(&self, c: char) -> Option<usize> {
+        self.rows.iter().position(|r| match r {
+            Row::Header(gi) => first_letter(&self.artist_groups[*gi].0) == c,
+            Row::Track(ti) => self.letter_of(*ti) == c,
+        })
+    }
+
+    /// 行 `row` 之前有多少首歌（用于显示序号，跳过分组标题）
+    pub(crate) fn track_no_before(&self, row: usize) -> usize {
+        self.rows[..row.min(self.rows.len())]
+            .iter().filter(|r| matches!(r, Row::Track(_))).count()
     }
 
     pub(crate) fn album_letter(&self, ai: usize) -> char {
@@ -487,10 +955,39 @@ impl State {
         first_letter(key)
     }
 
+    /// A-Z 栏的可用性：跟着 `order` / `album_order` 走，视图一变就重算。
+    fn rebuild_az(&mut self) {
+        let mut avail = [false; 27];
+        // 歌单页不提供 A-Z 跳转（顺序是用户自己排的，按字母跳会打乱阅读）；
+        // 歌手总览的行也不是歌曲，A-Z 会错位到歌手名上，一律关掉
+        if matches!(self.view, View::Playlists | View::Playlist(_) | View::PlaylistAdd(_)
+                                | View::Artists | View::Artist(_)
+                                | View::Settings | View::Queue) {
+            self.az = avail;
+            return;
+        }
+        if self.view == View::Albums {
+            for i in 0..self.album_order.len() {
+                avail[letter_slot(self.album_letter(self.album_order[i]))] = true;
+            }
+        } else {
+            for i in 0..self.order.len() {
+                avail[letter_slot(self.letter_of(self.order[i]))] = true;
+            }
+        }
+        self.az = avail;
+    }
+
+    /// 侧栏文件夹分组的只读视图。数据由 `rebuild_folders` 在 `refresh_order` 里备好，
+    /// 绘制与命中都读这一份，不再各算一遍。
+    pub(crate) fn folder_groups(&self) -> &[(String, String, Vec<usize>)] {
+        &self.folders
+    }
+
     /// Group the library by parent directory - straight from the in-memory
     /// track list, no second index to keep in sync.
     /// Returns (full dir, display name, track indices) sorted by folder name.
-    pub(crate) fn folder_groups(&self) -> Vec<(String, String, Vec<usize>)> {
+    fn rebuild_folders(&mut self) {
         let mut slot: HashMap<String, usize> = HashMap::new();
         let mut groups: Vec<(String, String, Vec<usize>)> = Vec::new();
         for (i, t) in self.tracks.iter().enumerate() {
@@ -518,19 +1015,14 @@ impl State {
         let key = self.sort;
         let tr = &self.tracks;
         for g in groups.iter_mut() {
-            g.2.sort_by(|&a, &b| {
-                let (ta, tb) = (&tr[a], &tr[b]);
-                let primary = match key {
-                    SortKey::Title => ta.title.to_lowercase().cmp(&tb.title.to_lowercase()),
-                    SortKey::Artist => ta.artist.to_lowercase().cmp(&tb.artist.to_lowercase()),
-                    SortKey::Album => ta.album.to_lowercase().cmp(&tb.album.to_lowercase()),
-                    SortKey::Duration => ta.duration.cmp(&tb.duration),
-                };
-                primary.then_with(|| ta.title.to_lowercase().cmp(&tb.title.to_lowercase()))
+            g.2.sort_by_cached_key(|&i| {
+                let t = &tr[i];
+                let (bucket, text) = Self::sort_bucket(key, t);
+                (bucket, text, t.title.to_lowercase())
             });
         }
         groups.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
-        groups
+        self.folders = groups;
     }
 
     pub(crate) fn album_of_current(&self) -> Option<usize> {
@@ -539,6 +1031,8 @@ impl State {
 
     /// Rebuild the row order for the current view, applying the sort key.
     pub(crate) fn refresh_order(&mut self) {
+        // 先重建歌手表：`View::Artist(i)` 要用它的下标取名字
+        self.rebuild_artists();
         let mut v: Vec<usize> = match self.view {
             View::Library => match &self.folder_filter {
                 Some(dir) => (0..self.tracks.len())
@@ -547,33 +1041,82 @@ impl State {
                 None => (0..self.tracks.len()).collect(),
             },
             View::AllSongs => (0..self.tracks.len()).collect(),
+            // 歌手总览的行是"歌手"，由下面的 self.artists 驱动，不是歌曲行
+            View::Artists => Vec::new(),
+            View::Artist(ai) => {
+                let who = self.artists.get(ai).map(|(n, _)| n.clone());
+                match who {
+                    Some(name) => (0..self.tracks.len())
+                        .filter(|&i| norm_artist(&self.tracks[i].artist) == name)
+                        .collect(),
+                    None => Vec::new(),
+                }
+            }
             View::Recent => self.recent.clone(),
+            View::Liked => (0..self.tracks.len())
+                .filter(|&i| self.liked.contains(&self.tracks[i].path))
+                .collect(),
+            // 专辑总览的行由 album_order 决定，这里没有"歌曲行"
+            View::Albums => Vec::new(),
+            // 队列页显示真实待播顺序，不能再按排序键重排，否则和"下一首"不一致
+            View::Queue => self.queue.clone(),
+            // 歌单总览没有"歌曲行"；添加页列出整个曲库（整行点一下就能加）
+            View::Playlists => Vec::new(),
+            View::PlaylistAdd(_) => (0..self.tracks.len()).collect(),
+            // 歌单按用户添加顺序显示，不排序：排序会打乱用户自己排好的顺序
+            View::Playlist(pi) => {
+                let paths = self.cfg.playlists.get(pi).map(|p| p.tracks.clone())
+                    .unwrap_or_default();
+                let index: std::collections::HashMap<&str, usize> = self.tracks
+                    .iter().enumerate().map(|(i, t)| (t.path.as_str(), i)).collect();
+                paths.iter().filter_map(|p| index.get(p.as_str()).copied()).collect()
+            }
             View::Album(ai) => self.albums.get(ai).map(|a| a.tracks.clone()).unwrap_or_default(),
             View::Settings => Vec::new(),
         };
-        let key = self.sort;
-        let tr = &self.tracks;
-        v.sort_by(|&a, &b| {
-            let (ta, tb) = (&tr[a], &tr[b]);
-            let primary = match key {
-                SortKey::Title => ta.title.to_lowercase().cmp(&tb.title.to_lowercase()),
-                SortKey::Artist => ta.artist.to_lowercase().cmp(&tb.artist.to_lowercase()),
-                SortKey::Album => ta.album.to_lowercase().cmp(&tb.album.to_lowercase()),
-                SortKey::Duration => ta.duration.cmp(&tb.duration),
-            };
-            primary.then_with(|| ta.title.to_lowercase().cmp(&tb.title.to_lowercase()))
-        });
+        // 队列顺序即待播顺序；歌单顺序是用户自己排的；歌手详情由歌手名决定。三者都不参与排序
+        if self.view != View::Queue
+            && !matches!(self.view, View::Playlist(_) | View::Artist(_))
+        {
+            let key = self.sort;
+            let tr = &self.tracks;
+            v.sort_by_cached_key(|&i| {
+                let t = &tr[i];
+                let (bucket, text) = Self::sort_bucket(key, t);
+                (bucket, text, t.title.to_lowercase())
+            });
+        }
         self.order = v;
+        self.rebuild_rows();
+        self.grid_dirty = true;
         self.hover_row = None;
         self.rebuild_album_order();
-        // snapshot, not a reshuffle-per-play: only when the membership changed
-        if self.play_mode == PlayMode::Shuffle && !self.shuffle_matches() {
-            self.rebuild_shuffle();
-        }
+        self.rebuild_az();
+        self.rebuild_folders();
+        // 曲库重扫/视图切换都会改到命中集合，这里统一重算一次
+        self.rebuild_search();
+        // 队列只由「从某个列表开始播放」决定；切视图 / 换排序 / 改搜索都不动它
     }
 
-    pub(crate) fn rebuild_album_order(&mut self) {
-        let mut v: Vec<usize> = (0..self.albums.len()).collect();
+    /// 歌手总览：(显示名, 曲目数)。按 `norm_artist` 归并（「A feat. B」「A & B」都算 A），
+    /// 排序和列表同尺（首字母桶 + 小写名），所以顺序与 A-Z 栏一致。
+    fn rebuild_artists(&mut self) {
+        use std::collections::HashMap;
+        let mut idx: HashMap<String, (String, usize)> = HashMap::new();
+        for t in &self.tracks {
+            let e = idx.entry(norm_artist(&t.artist))
+                .or_insert_with(|| {
+                    let d = t.artist.trim();
+                    (if d.is_empty() { "未知歌手".to_string() } else { d.to_string() }, 0)
+                });
+            e.1 += 1;
+        }
+        let mut v: Vec<(String, usize)> = idx.into_values().collect();
+        v.sort_by_cached_key(|(name, _)| (first_letter(name), name.to_lowercase()));
+        self.artists = v;
+    }
+
+    pub(crate) fn rebuild_album_order(&mut self) {        let mut v: Vec<usize> = (0..self.albums.len()).collect();
         if let Some(dir) = &self.folder_filter {
             v.retain(|&ai| {
                 self.albums[ai]
@@ -583,19 +1126,15 @@ impl State {
             });
         }
         let key = self.sort;
-        let (al, tr) = (&self.albums, &self.tracks);
+        let al = &self.albums;
         v.sort_by(|&a, &b| {
             let (aa, ab) = (&al[a], &al[b]);
             match key {
-                SortKey::Artist => aa.artist.to_lowercase().cmp(&ab.artist.to_lowercase())
+                SortKey::Artist => norm_artist(&aa.artist).to_lowercase()
+                    .cmp(&norm_artist(&ab.artist).to_lowercase())
                     .then_with(|| aa.name.to_lowercase().cmp(&ab.name.to_lowercase())),
-                SortKey::Duration => {
-                    let da: u32 = aa.tracks.iter().map(|&t| tr[t].duration).sum();
-                    let db: u32 = ab.tracks.iter().map(|&t| tr[t].duration).sum();
-                    da.cmp(&db).then_with(|| aa.name.cmp(&ab.name))
-                }
-                // title / album both read naturally as album name
-                _ => aa.name.to_lowercase().cmp(&ab.name.to_lowercase()),
+                // 按歌曲名排序时，专辑总览仍按专辑名排（读起来才自然）
+                SortKey::Title => aa.name.to_lowercase().cmp(&ab.name.to_lowercase()),
             }
         });
         self.album_order = v;
@@ -606,15 +1145,29 @@ impl State {
             self.sort = k;
             self.refresh_order();
         }
+        // 队列页排序必须改快照本身，保证显示顺序 == 待播顺序
+        if self.view == View::Queue && !self.queue.is_empty() {
+            let key = self.sort;
+            let tr = &self.tracks;
+            self.queue.sort_by_cached_key(|&i| {
+                let t = &tr[i];
+                let (bucket, text) = Self::sort_bucket(key, t);
+                (bucket, text, t.title.to_lowercase())
+            });
+            self.refresh_order();
+        }
         self.menu_open = false;
     }
 
     pub(crate) fn set_mode(&mut self, m: Mode) {
         if self.mode != m {
             self.mode = m;
+            self.grid_dirty = true;
             // the two surfaces have their own offsets; one of them is now stale
             self.scroll_grid = 0.0;
             self.scroll_list = 0.0;
+            self.scroll_grid_t = 0.0;
+            self.scroll_list_t = 0.0;
             self.cfg.view_mode = match m {
                 Mode::Grid => "grid".to_string(),
                 Mode::List => "list".to_string(),
@@ -624,37 +1177,261 @@ impl State {
         }
     }
 
-    /// The rows the table should show for the current view.
-    pub(crate) fn table_rows(&self) -> &Vec<usize> {
-        &self.order
-    }
 
     pub(crate) fn set_view(&mut self, v: View) {
         if self.view != v {
             // the folder filter belongs to 本地音乐; the other lists are global.
             // Album pages keep it so going "back" returns to the same folder.
-            if matches!(v, View::AllSongs | View::Recent) {
+            if matches!(v, View::AllSongs | View::Artists | View::Recent
+                          | View::Liked | View::Albums | View::Queue | View::Playlists
+                          | View::Playlist(_) | View::PlaylistAdd(_)) {
                 self.folder_filter = None;
+            }
+            // 进入全部歌曲 / 本地音乐时恢复默认「歌曲名」。
+            // 歌手页不再强制排序——用户可以在右侧菜单随时切到「歌曲名」。
+            if matches!(v, View::AllSongs | View::Library) {
+                self.sort = SortKey::Title;
             }
             self.view = v;
             self.hover_card = None;
+            self.selected = None;
+            // 换页即丢弃选区：跨页残留会让人误以为"还有别的歌被选中"
+            self.sel_clear();
+            // 换视图从顶部开始，和主流播放器一致；也让旧偏移不会留在新列表上
+            self.scroll_grid = 0.0;
+            self.scroll_list = 0.0;
+            self.scroll_grid_t = 0.0;
+            self.scroll_list_t = 0.0;
             self.refresh_order();
         }
     }
 
-    /// Height of the grid *as drawn* - the filtered album order, not the whole
-    /// library, or the wheel would scroll into empty space.
+    /// 宫格画歌曲还是专辑：只有「专辑」入口是专辑卡，其余（本地音乐 / 全部歌曲 /
+    /// 最近播放 / 我喜欢 / 文件夹筛选）都是歌曲卡。
+    pub(crate) fn grid_kind(&self) -> GridKind {
+        if self.view == View::Albums { GridKind::Albums } else { GridKind::Tracks }
+    }
+
+    /// 当前视图是否用宫格渲染。单张专辑页永远是列表，设置页两种都不是。
+    pub(crate) fn uses_grid(&self) -> bool {
+        self.mode == Mode::Grid
+            && !matches!(self.view, View::Album(_) | View::Settings
+                                  | View::Artists | View::Artist(_)
+                                  | View::Playlists | View::Playlist(_) | View::PlaylistAdd(_))
+    }
+
+    /// 宫格里有多少张卡；绘制、命中、滚动上限共用这一个数。
+    pub(crate) fn grid_len(&self) -> usize {
+        match self.grid_kind() {
+            GridKind::Albums => self.album_order.len(),
+            GridKind::Tracks => self.order.len(),
+        }
+    }
+
+    /// 宫格卡片显示的封面所属专辑。
+    pub(crate) fn grid_cover_of(&self, slot: usize) -> Option<usize> {
+        match self.grid_kind() {
+            GridKind::Albums => self.album_order.get(slot).copied(),
+            GridKind::Tracks => self.order.get(slot)
+                .and_then(|&ti| self.tracks.get(ti))
+                .map(|t| t.album_idx),
+        }
+    }
+
+    /// Height of the grid *as drawn* - the visible cards, not the whole library,
+    /// or the wheel would scroll into empty space. The trailing padding keeps the
+    /// last row's caption clear of the player bar.
     pub(crate) fn grid_content_h(&self, l: &Layout) -> f32 {
-        let n = self.album_order.len();
+        // 打过表就以表为准（含分组标题占位与顶部余量），四个消费者不会各算一套
+        if !self.grid_slot_y.is_empty() { return self.grid_total_h + 14.0; }
+        let n = self.grid_len();
         if n == 0 { return 0.0; }
         let rows = (n + l.cols - 1) / l.cols;
-        rows as f32 * l.card_h + (rows as f32 - 1.0) * l.gap_y
+        rows as f32 * (l.card_h + l.gap_y) - l.gap_y + 14.0
+    }
+
+    /// 宫格的分组键：歌手排序时按**归一化歌手名**分组，与列表的组标题完全一致。
+    fn grid_key(&self, slot: usize) -> String {
+        match self.grid_kind() {
+            GridKind::Albums => self.album_order.get(slot)
+                .and_then(|&ai| self.albums.get(ai))
+                .map(|a| crate::state::norm_artist(&a.artist))
+                .unwrap_or_default(),
+            GridKind::Tracks => self.order.get(slot)
+                .and_then(|&ti| self.tracks.get(ti))
+                .map(|t| crate::state::norm_artist(&t.artist))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// 重建宫格的纵向排布：歌手排序时每个组前面插一条 34px 标题带，
+    /// 组内卡片按行排、组间强制换行。结果存进 `grid_slot_y` / `grid_head_y`，
+    /// 绘制、命中、滚动上限、封面预取全部读这份数据，四者永不脱节。
+    ///
+    /// 只在「数据变了 / 列宽变了 / 切换视图」时真正计算，其余帧是空操作。
+    pub(crate) fn rebuild_grid(&mut self, l: &Layout) {
+        let n = self.grid_len();
+        let grouped = self.sort == SortKey::Artist && n > 0;
+        if !self.grid_dirty && self.grid_cols == l.cols
+            && (self.grid_card_w - l.card_w).abs() < 0.5
+            && self.grid_slot_y.len() == n {
+            return;
+        }
+        self.grid_dirty = false;
+        self.grid_cols = l.cols;
+        self.grid_card_w = l.card_w;
+        self.grid_groups.clear();
+        self.grid_slot_x.clear();
+        self.grid_slot_y.clear();
+        self.grid_head_y.clear();
+        let x0 = l.grid_x();
+        let step_x = l.card_w + l.gap_x;
+        // 顶边留 8px：卡片阴影向上溢出 6px，贴着裁剪顶边会被切掉一截，看起来像"贴住标题"
+        const TOP_PAD: f32 = 8.0;
+
+        if !grouped {
+            for slot in 0..n {
+                let r = slot / l.cols;
+                let c = slot % l.cols;
+                self.grid_slot_x.push(x0 + c as f32 * step_x);
+                self.grid_slot_y.push(TOP_PAD + r as f32 * (l.card_h + l.gap_y));
+            }
+            let rows = (n + l.cols - 1) / l.cols;
+            self.grid_total_h = if rows == 0 { TOP_PAD }
+                else { TOP_PAD + rows as f32 * (l.card_h + l.gap_y) - l.gap_y };
+            return;
+        }
+
+        let mut y = TOP_PAD;
+        let mut slot = 0usize;
+        while slot < n {
+            let name = self.grid_key(slot);
+            let start = slot;
+            while slot < n && self.grid_key(slot) == name { slot += 1; }
+            let len = slot - start;
+            // 组与组之间多留一点：上一组卡片的标题文字不能贴到本组的标题带上
+            if !self.grid_groups.is_empty() { y += 10.0; }
+            self.grid_groups.push((name, start, len));
+            self.grid_head_y.push(y);
+            // 标题带之后留 12px 再放卡片，否则第一排封面直接压住标题下的分割线
+            y += crate::layout::HEADER_H + 12.0;
+            let rows = (len + l.cols - 1) / l.cols;
+            for r in 0..rows {
+                let in_row = len.min((r + 1) * l.cols) - r * l.cols;
+                for c in 0..in_row {
+                    self.grid_slot_x.push(x0 + c as f32 * step_x);
+                    self.grid_slot_y.push(y);
+                }
+                y += l.card_h + l.gap_y;
+            }
+        }
+        self.grid_total_h = (y - l.gap_y).max(0.0);
+    }
+
+    /// 卡片左上角（内容坐标，未减滚动）
+    pub(crate) fn grid_card_x(&self, slot: usize) -> f32 {
+        self.grid_slot_x.get(slot).copied().unwrap_or(0.0)
+    }
+
+    /// 卡片在内容坐标系里的 y（含分组标题占位）。未打表时回退到均匀行高。
+    pub(crate) fn grid_card_y(&self, slot: usize) -> f32 {
+        self.grid_slot_y.get(slot).copied().unwrap_or(0.0)
+    }
+
+    /// 每帧推进一步缓动；返回 true 表示动画还没停，ticker 要继续叫醒。
+    /// 只用位置追目标这一种插值，内存里没有轨迹，也没有分配。
+    pub(crate) fn step_anim(&mut self) -> bool {
+        let mut busy = false;
+
+        let d = self.scroll_grid_t - self.scroll_grid;
+        if d.abs() > 0.35 {
+            self.scroll_grid += d * 0.32;
+            busy = true;
+        } else {
+            self.scroll_grid = self.scroll_grid_t;
+        }
+
+        let d = self.scroll_list_t - self.scroll_list;
+        if d.abs() > 0.35 {
+            self.scroll_list += d * 0.32;
+            busy = true;
+        } else {
+            self.scroll_list = self.scroll_list_t;
+        }
+
+        let d = self.queue_scroll_t - self.queue_scroll;
+        if d.abs() > 0.35 {
+            self.queue_scroll += d * 0.32;
+            busy = true;
+        } else {
+            self.queue_scroll = self.queue_scroll_t;
+        }
+
+        // 沉浸页歌词滚动：以前在 draw_immersive 里直接改 State（绘制不能写状态），
+        // 现在统一在每帧推进里算。不在沉浸页时直接对齐目标，进场不会从 0 滑过去。
+        let lyr_target = -(self.lrc_idx.max(0) as f32) * crate::layout::LYR_SLOT;
+        if !self.immersive {
+            self.lrc_y = lyr_target;
+        } else {
+            let d = lyr_target - self.lrc_y;
+            if d.abs() > 0.4 {
+                self.lrc_y += d * 0.15;
+                busy = true;
+            } else {
+                self.lrc_y = lyr_target;
+            }
+        }
+
+        // 滚动条：滚动时立刻亮相，停手 12 帧后淡出
+        if self.scroll_hold > 0 {
+            self.scroll_hold -= 1;
+            self.scroll_fade = 1.0;
+            busy = true;
+        } else if self.scroll_fade > 0.0 {
+            self.scroll_fade = (self.scroll_fade - 0.07).max(0.0);
+            busy = true;
+        }
+        busy
+    }
+
+    /// 滚轮只动目标值，画面由 step_anim 追上去，手感不生硬。
+    pub(crate) fn wheel_grid(&mut self, dy: f32, max: f32) {
+        self.scroll_grid_t = (self.scroll_grid_t + dy).clamp(0.0, max);
+        self.scroll_hold = 12;
+    }
+
+    pub(crate) fn wheel_list(&mut self, dy: f32, max: f32) {
+        self.scroll_list_t = (self.scroll_list_t + dy).clamp(0.0, max);
+        self.scroll_hold = 12;
+    }
+
+    /// 跳转类动作（A-Z、定位当前）：位置和目标一起给，瞬移不拖影。
+    pub(crate) fn jump_grid(&mut self, v: f32, max: f32) {
+        self.scroll_grid_t = v.clamp(0.0, max);
+        self.scroll_grid = self.scroll_grid_t;
+        self.scroll_hold = 12;
+    }
+
+    pub(crate) fn jump_list(&mut self, v: f32, max: f32) {
+        self.scroll_list_t = v.clamp(0.0, max);
+        self.scroll_list = self.scroll_list_t;
+        self.scroll_hold = 12;
     }
 
     /// The one number paint / hit test / wheel all use.
     pub(crate) fn grid_max_scroll(&self, l: &Layout) -> f32 {
         (self.grid_content_h(l) - l.grid_view_h()).max(0.0)
     }
+
+    /// 封面缓存上限（张）。每张 160×160×4 = 100KB。
+    /// 宫格一屏 6 列 × 2 行 = 12 张，留 4 张给下一行 → 16 × 100KB = 1.6MB，
+    /// 滚动时下半屏已经备好图；退出宫格后（want ≤ 2）会整批清掉，列表态只留 100KB。
+    const COVER_CACHE_MAX: usize = 16;
+    /// 同时解码的任务数。**必须是 1**：一张 1500px 原图解码瞬时 ≈ 8MB，
+    /// 并发 2 就已经吃掉 16MB，峰值直接击穿预算。
+    const COVER_PENDING_MAX: usize = 1;
+    /// 单张封面的字节上限。原图再大也不会进内存（`GdipLoadImageFromStream` 会整张解出来）
+    const COVER_BYTES_MAX: u32 = 6_000_000;
 
     /// Drain finished decodes, request missing cards, and drop everything that
     /// scrolled out of the viewport - the only place cover memory is created
@@ -674,24 +1451,57 @@ impl State {
                 self.covers.insert(done.album, c);
             }
         }
-        for &ai in &self.want {
-            if self.covers.contains_key(&ai) || self.pending.contains(&ai)
-                || self.failed.contains(&ai) { continue; }
-            let Some(ti) = self.albums.get(ai).and_then(|a| a.tracks.first()).copied() else { continue };
-            let t = &self.tracks[ti];
-            if t.cover_len == 0 || t.cover_len > 20_000_000 { continue; }
-            self.pending.insert(ai);
-            let _ = tx.send(CoverJob {
-                album: ai, path: t.path.clone(), offset: t.cover_offset,
-                len: t.cover_len, gen: self.cover_gen,
-            });
+
+        // 列表视图的 want 只有「当前专辑」一张：此时把宫格留下的缓存全部清掉，
+        // 稳态内存从 1.2MB 掉到 0.1MB。这不是每帧 churn——want 不变时这里是空操作。
+        if self.want.len() <= 2 {
+            let stale: Vec<usize> = self.covers.keys().copied()
+                .filter(|k| !self.want.contains(k)).collect();
+            for k in stale {
+                if let Some(mut c) = self.covers.remove(&k) { unsafe { c.dispose(); } }
+            }
         }
-        let gone: Vec<usize> = self.covers.keys().copied()
-            .filter(|k| !self.want.contains(k)).collect();
-        for k in gone {
+
+        // 超出上限：从最老的、不在 want 里的开始淘汰
+        if self.covers.len() > Self::COVER_CACHE_MAX {
+            let mut outside: Vec<(usize, usize)> = self.covers.iter()
+                .filter(|(k, _)| !self.want.contains(k))
+                .map(|(k, c)| (*k, c.id))
+                .collect();
+            outside.sort_by_key(|&(_, id)| id);
+            let excess = self.covers.len() - Self::COVER_CACHE_MAX;
+            for (k, _) in outside.into_iter().take(excess) {
+                if let Some(mut c) = self.covers.remove(&k) { unsafe { c.dispose(); } }
+            }
+        }
+
+        // 只在有空位时派活。`COVER_PENDING_MAX` 固定为 1：多一张并发就多一份解码峰值。
+        if self.pending.len() < Self::COVER_PENDING_MAX {
+            for &ai in &self.want {
+                if self.pending.len() >= Self::COVER_PENDING_MAX { break; }
+                if self.covers.contains_key(&ai) || self.pending.contains(&ai)
+                    || self.failed.contains(&ai) { continue; }
+                let Some(ti) = self.albums.get(ai).and_then(|a| a.tracks.first()).copied() else { continue };
+                let t = &self.tracks[ti];
+                if t.cover_len == 0 || t.cover_len > Self::COVER_BYTES_MAX { continue; }
+                self.pending.insert(ai);
+                let _ = tx.send(CoverJob {
+                    album: ai, path: t.path.clone(), offset: t.cover_offset,
+                    len: t.cover_len, gen: self.cover_gen,
+                });
+            }
+        }
+    }
+
+    /// 最小化进入紧凑模式：只留「当前专辑」一张封面（100KB），其余全丢。
+    /// 曲库、队列、配置一概不动——那些是恢复播放与界面所必需的。
+    pub(crate) fn compact_covers(&mut self) {
+        let keep = self.album_of_current();
+        let stale: Vec<usize> = self.covers.keys().copied().filter(|k| Some(*k) != keep).collect();
+        for k in stale {
             if let Some(mut c) = self.covers.remove(&k) { unsafe { c.dispose(); } }
         }
-        self.pending.retain(|k| self.want.contains(k));
+        self.pending.clear();
     }
 
     pub(crate) fn dispose_all(&mut self) {
@@ -699,7 +1509,6 @@ impl State {
         self.pending.clear();
     }
 }
-
 
 /// seed for the one shuffle per session; no rand crate in the tree
 pub(crate) fn shuffle_seed() -> u64 {
@@ -710,7 +1519,6 @@ pub(crate) fn shuffle_seed() -> u64 {
         .unwrap_or(0x2545_F491_4F6C_DD1D);
     ns ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
-
 
 /// Fisher-Yates over a copy; no rand crate in the tree.
 pub(crate) fn shuffled(mut v: Vec<usize>) -> Vec<usize> {
@@ -725,7 +1533,6 @@ pub(crate) fn shuffled(mut v: Vec<usize>) -> Vec<usize> {
     v
 }
 
-
 pub(crate) fn xorshift64(mut x: u64) -> u64 {
     x ^= x << 13;
     x ^= x >> 7;
@@ -733,19 +1540,101 @@ pub(crate) fn xorshift64(mut x: u64) -> u64 {
     x
 }
 
+/// 归一化歌手名：合唱只取第一位主唱。
+/// 「王力宏&章子怡」「王力宏、章子怡」「A feat. B」都归到「王力宏」「A」，
+/// 这样同一个歌手在列表里只有一组，A-Z 也不会被拆散。
+pub(crate) fn norm_artist(a: &str) -> String {
+    let mut out = String::new();
+    for c in a.trim().chars() {
+        if matches!(c, '&' | '、' | ',' | '，' | '/' | ';' | '；' | '·') { break; }
+        out.push(c);
+    }
+    let b = out.as_bytes();
+    let mut i = 0;
+    while i + 4 <= b.len() {
+        if b[i] == b' ' && (b[i + 1] | 32) == b'f' && (b[i + 2] | 32) == b'e'
+            && (b[i + 3] | 32) == b'a' {
+            out.truncate(i);
+            break;
+        }
+        i += 1;
+    }
+    let out = out.trim();
+    if out.is_empty() { "未知艺术家".to_string() } else { out.to_string() }
+}
 
-/// A-Z bucket for the index rail. Anything that does not start with a latin
-/// letter lands in '#' so Chinese titles still have a home.
+/// A-Z bucket for the index rail. Latin letters are used as-is, CJK goes through
+/// the GB2312 pinyin table (`pinyin::initial_of`), and leading punctuation is
+/// skipped so 《开不了口》 still lands under K instead of '#'.
 pub(crate) fn first_letter(s: &str) -> char {
     for c in s.chars() {
         if c.is_whitespace() {
             continue;
         }
-        let u = c.to_ascii_uppercase();
-        if u.is_ascii_alphabetic() {
-            return u;
+        if c.is_ascii_alphabetic() {
+            return c.to_ascii_uppercase();
         }
-        return '#';
+        if c.is_ascii_digit() {
+            return '#';
+        }
+        if ('\u{4e00}'..='\u{9fff}').contains(&c) {
+            return crate::pinyin::initial_of(c);
+        }
+        // 标点 / 括号 / 表情：跳过去看下一个字
     }
     '#'
+}
+
+/// 首字母 → A-Z 栏的下标（A..Z = 0..25，其余一律进 `#`）。
+fn letter_slot(c: char) -> usize {
+    match c {
+        'A'..='Z' => (c as u8 - b'A') as usize,
+        _ => 26,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 合唱只保留第一位主唱：这是"同一歌手被拆成两组"的根因，必须钉住。
+    #[test]
+    fn norm_artist_keeps_primary_of_duet() {
+        assert_eq!(norm_artist("王力宏&章子怡"), "王力宏");
+        assert_eq!(norm_artist("王力宏、章子怡"), "王力宏");
+        assert_eq!(norm_artist("王力宏 / 章子怡"), "王力宏");
+        assert_eq!(norm_artist("王力宏 · 章子怡"), "王力宏");
+        assert_eq!(norm_artist("A feat. B"), "A");
+        assert_eq!(norm_artist("A FEAT B"), "A");
+    }
+
+    #[test]
+    fn norm_artist_keeps_plain_and_falls_back() {
+        assert_eq!(norm_artist("周杰伦"), "周杰伦");
+        assert_eq!(norm_artist("  marshmello  "), "marshmello");
+        assert_eq!(norm_artist(""), "未知艺术家");
+        assert_eq!(norm_artist("   "), "未知艺术家");
+        // 只有分隔符时也应落到兜底，而不是空串
+        assert_eq!(norm_artist("&"), "未知艺术家");
+    }
+
+    /// A-Z 桶必须忽略前导标点，否则《开不了口》会落到 '#'。
+    #[test]
+    fn first_letter_skips_leading_punctuation() {
+        assert_eq!(first_letter("Alone"), 'A');
+        assert_eq!(first_letter("《Alone》"), 'A');
+        assert_eq!(first_letter("（Alone）"), 'A');
+        // 同一首歌带不带书名号必须落在同一个桶
+        assert_eq!(first_letter("开不了口"), first_letter("《开不了口》"));
+        // 中文走拼音首字母：与首个汉字的桶一致
+        assert_eq!(first_letter("安静"), first_letter("安"));
+    }
+
+    #[test]
+    fn letter_slot_maps_non_letters_to_hash() {
+        assert_eq!(letter_slot('A'), 0);
+        assert_eq!(letter_slot('Z'), 25);
+        assert_eq!(letter_slot('#'), 26);
+        assert_eq!(letter_slot('爱'), 26);
+    }
 }

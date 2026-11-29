@@ -1,71 +1,25 @@
 //! 控制层：扫描/重扫/选目录、播放与上一首下一首、队列辅助。
-#![allow(unused_imports)]
-
-use native_windows_gui as nwg;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::collections::HashSet;
 use std::path::Path;
 use std::ptr;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
-
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use symphonia::core::audio::{AudioBufferRef, Signal};
-use symphonia::core::codecs::DecoderOptions;
-use symphonia::core::formats::FormatOptions;
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
+use std::sync::atomic::Ordering;
 use winapi::ctypes::c_void;
-use winapi::shared::minwindef::{LPARAM, LRESULT, UINT, WPARAM};
-use winapi::shared::windef::{HBRUSH, HDC, HGDIOBJ, HBITMAP, HWND, POINT, RECT, SIZE};
-use winapi::um::heapapi::{GetProcessHeap, HeapCompact};
-use winapi::um::libloaderapi::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use winapi::um::shellapi::DragAcceptFiles;
-use winapi::um::unknwnbase::IUnknown;
-use winapi::um::winbase::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use winapi::um::winuser::{ReleaseCapture, SetCapture, ShowWindow};
-use winapi::um::wingdi::{BitBlt, CreateDIBSection, CreateCompatibleDC, CreateFontW, DeleteDC,
-    CreateSolidBrush, DeleteObject, GetTextExtentPoint32W, SelectObject, SetBkMode,
-    SetStretchBltMode, StretchBlt, COLORONCOLOR, SetBkColor,
-    SetTextColor, BITMAPINFO, BI_RGB, DIB_RGB_COLORS, SRCCOPY, TextOutW};
-use winapi::um::winuser::{CallWindowProcW, GetClientRect, GetCursorPos, GetMonitorInfoW,
-    GetSystemMetrics, GetWindowRect, MonitorFromWindow, PostMessageW, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
-    InvalidateRect, IsIconic, IsZoomed, FillRect, LoadImageW, ScreenToClient, SendMessageW,
-    SetClassLongPtrW, SetWindowLongPtrW, GetWindowLongPtrW, SetWindowPos, GCLP_HBRBACKGROUND,
-    GCLP_HICON, GCLP_HICONSM, GWLP_WNDPROC,
-    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN,
-    SM_CXSMICON, SM_CYSCREEN, SM_CYICON, SM_CYSMICON, SWP_NOACTIVATE, SWP_NOZORDER,
-    SWP_NOMOVE, SWP_NOSIZE, WM_SETICON, WS_EX_ACCEPTFILES, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTCAPTION,
-    SetTimer, KillTimer, WM_TIMER, WM_KEYDOWN, WM_SETFONT, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_CTLCOLORSTATIC, CreateWindowExW, GetWindowTextW, SetWindowTextW, SetFocus, GetFocus,
-    WS_CHILD, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN, ES_LEFT, ES_AUTOHSCROLL,
-    ES_NOHIDESEL,
-    TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE, WM_MOUSEMOVE, WM_MOUSELEAVE, WM_ACTIVATE,
-    WA_INACTIVE, WM_SIZE, SIZE_MINIMIZED, HWND_TOP, GetDoubleClickTime,
-    HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS,
-    SW_MINIMIZE, SW_MAXIMIZE, WM_CLOSE, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_NCPAINT,
-    WM_NCLBUTTONDOWN, WS_CAPTION, GWL_STYLE, GWL_EXSTYLE, WS_EX_CLIENTEDGE,
-    WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_EX_DLGMODALFRAME};
+use winapi::shared::windef::{HWND, RECT};
+use winapi::um::libloaderapi::{GetProcAddress, LoadLibraryW};
+use winapi::um::winuser::{GetWindowRect, InvalidateRect};
 use crate::config;
 use crate::audio::Audio;
-use crate::flac::scan_flac;
+use crate::flac::{is_supported, scan_track};
 use crate::layout::Layout;
 use crate::lyrics::load_lrc;
-use crate::state::{Mode, State, View, rebuild_albums};
+use crate::state::{PlayMode, State, View, rebuild_albums};
 
-
-/// Depth-first walk over a music folder. DirEntry::file_type does not follow
+/// Depth-first walk over a music folder (all formats symphonia can decode). DirEntry::file_type does not follow
 /// reparse points, so a junction pointing back up the tree cannot loop us; the
 /// depth cap is the second belt for very deep libraries.
-pub(crate) fn collect_flac(dir: &Path, out: &mut Vec<String>, depth: u32) {
+pub(crate) fn collect_audio(dir: &Path, out: &mut Vec<String>, depth: u32) {
     if depth > 16 {
         return;
     }
@@ -74,44 +28,72 @@ pub(crate) fn collect_flac(dir: &Path, out: &mut Vec<String>, depth: u32) {
         let p = e.path();
         let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
         if is_dir {
-            collect_flac(&p, out, depth + 1);
+            collect_audio(&p, out, depth + 1);
             continue;
         }
-        let is_flac = p
-            .extension()
-            .and_then(|x| x.to_str())
-            .map(|x| x.eq_ignore_ascii_case("flac"))
-            .unwrap_or(false);
-        if is_flac {
-            out.push(p.to_string_lossy().to_string());
+        // 任何 symphonia 能解的格式都收：flac / mp3 / m4a / aac / wav / ogg
+        let p_str = p.to_string_lossy();
+        if is_supported(&p_str) {
+            out.push(p_str.to_string());
         }
     }
 }
-
 
 pub(crate) fn add_paths(state: &Rc<RefCell<State>>, paths: &[String]) -> usize {
     let mut added = 0;
     let mut s = state.borrow_mut();
     // rescanning a folder must not duplicate the rows that are already there
     let mut known: HashSet<String> = s.tracks.iter().map(|t| t.path.clone()).collect();
+    // 扫描指纹缓存：只在本次调用期间驻留，函数返回即释放，稳态内存为 0
+    let mut cache = crate::scan_cache::load();
+    let mut cache_dirty = false;
     for p in paths {
         let path = Path::new(p);
         let mut files: Vec<String> = Vec::new();
         if path.is_dir() {
             // recursive: sub-folders are where most libraries actually live
-            collect_flac(path, &mut files, 0);
+            collect_audio(path, &mut files, 0);
             files.sort();
-        } else if p.to_ascii_lowercase().ends_with(".flac") {
+        } else if is_supported(p) {
             files.push(p.clone());
         }
         for f in files {
             if known.contains(&f) { continue; }
-            if let Some(t) = scan_flac(&f) {
+            let fp = crate::scan_cache::fingerprint(&f);
+            // 指纹一致 = 文件没动过：直接用上次解析的元数据，不再打开音频
+            let hit = fp.and_then(|(sz, mt)| {
+                cache.get(&f)
+                    .filter(|e| e.size == sz && e.mtime == mt)
+                    .map(|e| e.to_track(&f))
+            });
+            let t = match hit {
+                Some(t) => Some(t),
+                None => {
+                    let parsed = scan_track(&f);
+                    if let (Some(tr), Some((sz, mt))) = (parsed.as_ref(), fp) {
+                        cache.insert(f.clone(), crate::scan_cache::Entry::from_track(tr, sz, mt));
+                        cache_dirty = true;
+                    }
+                    parsed
+                }
+            };
+            if let Some(t) = t {
                 known.insert(f);
                 s.tracks.push(t);
                 added += 1;
             }
         }
+    }
+    // 首次运行（缓存里还没有这些歌）时顺手补齐，第二次启动就能全命中
+    if cache_dirty {
+        for t in &s.tracks {
+            if cache.contains_key(&t.path) { continue; }
+            if let Some((sz, mt)) = crate::scan_cache::fingerprint(&t.path) {
+                cache.insert(t.path.clone(),
+                    crate::scan_cache::Entry::from_track(t, sz, mt));
+            }
+        }
+        crate::scan_cache::save(&cache, &known);
     }
     if added > 0 {
         rebuild_albums(&mut s);
@@ -119,7 +101,6 @@ pub(crate) fn add_paths(state: &Rc<RefCell<State>>, paths: &[String]) -> usize {
     }
     added
 }
-
 
 // ---------------------------------------------------------------------------
 // Folder picker
@@ -140,18 +121,15 @@ pub(crate) struct BrowseInfoW {
     pub(crate) i_image: i32,
 }
 
-
 pub(crate) const BIF_RETURNONLYFSDIRS: u32 = 0x0000_0001;
 
 pub(crate) const BIF_EDITBOX: u32 = 0x0000_0010;
-
 
 pub(crate) fn wide(s: &str) -> Vec<u16> {
     let mut v: Vec<u16> = s.encode_utf16().collect();
     v.push(0);
     v
 }
-
 
 pub(crate) unsafe fn pick_folder(owner: HWND) -> Option<String> {
     let shell = LoadLibraryW(wide("shell32.dll").as_ptr());
@@ -207,7 +185,6 @@ pub(crate) unsafe fn pick_folder(owner: HWND) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len]))
 }
 
-
 /// Pick a folder, remember it, scan it, and show the result. `owner` is only
 /// the dialog parent; repaints must go to the canvas, which covers the client.
 pub(crate) fn add_folder(state: &Rc<RefCell<State>>, owner: HWND, canvas: HWND) {
@@ -226,7 +203,6 @@ pub(crate) fn add_folder(state: &Rc<RefCell<State>>, owner: HWND, canvas: HWND) 
     unsafe { InvalidateRect(canvas, ptr::null(), 0); }
 }
 
-
 pub(crate) fn rescan_library(state: &Rc<RefCell<State>>, canvas: HWND) {
     let folders = state.borrow().cfg.folders.clone();
     if folders.is_empty() {
@@ -235,7 +211,6 @@ pub(crate) fn rescan_library(state: &Rc<RefCell<State>>, canvas: HWND) {
     add_paths(state, &folders);
     unsafe { InvalidateRect(canvas, ptr::null(), 0); }
 }
-
 
 /// Drop the whole index and rebuild it from the configured folders. Album
 /// indices are the key of the cover cache, so everything has to go together.
@@ -257,6 +232,8 @@ pub(crate) fn reload_library(state: &Rc<RefCell<State>>, audio: &Audio, canvas: 
         s.lrc_idx = -1;
         s.scroll_grid = 0.0;
         s.scroll_list = 0.0;
+        s.scroll_grid_t = 0.0;
+        s.scroll_list_t = 0.0;
         s.hover_folder = None;
         s.hover_row = None;
         s.hover_card = None;
@@ -273,10 +250,16 @@ pub(crate) fn reload_library(state: &Rc<RefCell<State>>, audio: &Audio, canvas: 
     unsafe { InvalidateRect(canvas, ptr::null(), 0); }
 }
 
-
 pub(crate) fn play_at(state: &Rc<RefCell<State>>, audio: &Audio, idx: usize) {
     let mut s = state.borrow_mut();
     if idx >= s.tracks.len() { return; }
+    // 队列只跟着「从哪个列表开始播放」走：点到的歌已经在队列里（自动续播、
+    // 上一首/下一首、在队列页点行）就不动它；点的是队列外的歌，才按当前列表重建。
+    // 以前用 queue_key != context_key 判断，导致切视图后下一首自动播放就把队列
+    // 换成了新视图的整库（搜索 32 首 → 点全部歌曲 → 队列变 241 首）。
+    if !s.queue.contains(&idx) {
+        s.play_all();
+    }
     s.current = Some(idx);
     s.sync_shuffle_pos(idx);
     // most-recent-first, capped so the list stays small
@@ -284,26 +267,26 @@ pub(crate) fn play_at(state: &Rc<RefCell<State>>, audio: &Audio, idx: usize) {
     s.recent.insert(0, idx);
     s.recent.truncate(40);
     let path = s.tracks[idx].path.clone();
+    // 托盘悬浮提示跟着当前曲目走（切歌即更新，不必等用户hover）
+    let tip = {
+        let t = &s.tracks[idx];
+        if t.artist.is_empty() { t.title.clone() }
+        else { format!("{} - {}", t.artist, t.title) }
+    };
     s.lrc = load_lrc(&path);
     s.lrc_idx = -1;
     if s.view == View::Recent { s.refresh_order(); }
-    // keep the playing row inside the list viewport
-    if let Some(pos) = s.order.iter().position(|&x| x == idx) {
-        let l = Layout::new(1280.0, 800.0);
-        let vis = (l.main_h - l.head_h) / l.row_h;
-        let top = s.scroll_list / l.row_h;
-        if pos as f32 >= top + vis || (pos as f32) < top {
-            s.scroll_list = (pos as f32 - vis * 0.5).max(0.0) * l.row_h;
-        }
-    }
+    // 把当前行滚进视口：用真实视口高度 + 分组行位置，不再按假窗口 1280×800 猜
+    s.ensure_visible(idx);
     drop(s);
+    // 先递增 gen（让旧曲目的解码立刻退出），再清时钟/缓冲，避免新曲目从旧进度开始
     audio.shared.gen.fetch_add(1, Ordering::Relaxed);
-    audio.shared.track_start.store(audio.shared.frames_out.load(Ordering::Relaxed), Ordering::Relaxed);
+    audio.shared.reset_for_track();
     audio.shared.cv.notify_all();
     audio.shared.playing.store(true, Ordering::Relaxed);
     let _ = audio.tx.send(path);
-}
-
+    unsafe { crate::tray::set_tip(crate::l_hwnd(), &tip); }
+    }
 
 pub(crate) fn now_ms() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -313,14 +296,19 @@ pub(crate) fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-
 /// next / previous track: the shuffled queue when shuffle is on, otherwise the
 /// visible rows in order - never the whole library behind a folder filter.
 pub(crate) fn step_track(s: &mut State, forward: bool) -> Option<usize> {
+    // 单曲循环：上一首/下一首都重播当前曲
+    if s.play_mode == PlayMode::Single {
+        return s.current;
+    }
     if let Some(i) = s.shuffle_step(forward) {
         return Some(i);
     }
-    let list = s.visible_tracks();
+    // 有显式队列快照就按它走：点过「播放全部」之后，下一首不该因为
+    // 搜索被清空或视图切换而跳回别的列表
+    let list = if s.queue.is_empty() { s.visible_tracks() } else { s.queue.clone() };
     let n = list.len();
     if n == 0 {
         return None;
@@ -328,17 +316,14 @@ pub(crate) fn step_track(s: &mut State, forward: bool) -> Option<usize> {
     let pos = s.current.and_then(|c| list.iter().position(|&x| x == c));
     let next = match pos {
         Some(p) => {
-            if forward {
-                (p + 1) % n
-            } else {
-                (p + n - 1) % n
-            }
+            let i = if forward { p + 1 } else { p + n - 1 };
+            // 三种模式都是回环：列表循环到尾部回到第一首继续播
+            i % n
         }
         None => 0,
     };
     Some(list[next])
 }
-
 
 pub(crate) unsafe fn window_box(h: HWND) -> Option<config::WindowBox> {
     let mut r: RECT = std::mem::zeroed();
@@ -348,18 +333,22 @@ pub(crate) unsafe fn window_box(h: HWND) -> Option<config::WindowBox> {
     Some(config::WindowBox { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top })
 }
 
-
 pub(crate) fn want_set(s: &State, l: &Layout) -> Vec<usize> {
     let mut w: Vec<usize> = Vec::with_capacity(24);
     if let Some(ai) = s.album_of_current() { w.push(ai); }
     if let View::Album(ai) = s.view { w.push(ai); }
-    if s.view == View::Library && s.mode == Mode::Grid {
-        let top = l.grid_y() - 160.0;
-        let bot = l.grid_y() + l.grid_view_h() + 160.0;
-        for (slot, &ai) in s.album_order.iter().enumerate() {
-            let (_, y) = l.card_pos(slot, s.scroll_grid);
-            if y + l.card_h > top && y < bot { w.push(ai); }
+    if s.uses_grid() {
+        let top = -160.0;
+        let bot = l.grid_view_h() + 160.0;
+        for slot in 0..s.grid_len() {
+            let y = s.grid_card_y(slot) - s.scroll_grid;
+            if y + l.card_h > top && y < bot {
+                if let Some(ai) = s.grid_cover_of(slot) { w.push(ai); }
+            }
         }
     }
+    // 所有列表（歌曲表 / 搜索结果 / 专辑总览）都不再画封面，
+    // 因此非宫格视图的 `want` 只剩「当前播放的专辑」一张 → 稳态封面内存 ~100KB。
     w
 }
+

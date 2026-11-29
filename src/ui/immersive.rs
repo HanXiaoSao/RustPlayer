@@ -1,66 +1,17 @@
 //! 沉浸播放页：模糊背景缓存与歌词滚动。
-#![allow(unused_imports)]
-
-use native_windows_gui as nwg;
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
 use std::ptr;
-use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
-
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use symphonia::core::audio::{AudioBufferRef, Signal};
-use symphonia::core::codecs::DecoderOptions;
-use symphonia::core::formats::FormatOptions;
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
+use std::sync::atomic::Ordering;
 use winapi::ctypes::c_void;
-use winapi::shared::minwindef::{LPARAM, LRESULT, UINT, WPARAM};
-use winapi::shared::windef::{HBRUSH, HDC, HGDIOBJ, HBITMAP, HWND, POINT, RECT, SIZE};
-use winapi::um::heapapi::{GetProcessHeap, HeapCompact};
-use winapi::um::libloaderapi::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use winapi::um::shellapi::DragAcceptFiles;
-use winapi::um::unknwnbase::IUnknown;
-use winapi::um::winbase::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use winapi::um::winuser::{ReleaseCapture, SetCapture, ShowWindow};
-use winapi::um::wingdi::{BitBlt, CreateDIBSection, CreateCompatibleDC, CreateFontW, DeleteDC,
-    CreateSolidBrush, DeleteObject, GetTextExtentPoint32W, SelectObject, SetBkMode,
-    SetStretchBltMode, StretchBlt, COLORONCOLOR, SetBkColor,
-    SetTextColor, BITMAPINFO, BI_RGB, DIB_RGB_COLORS, SRCCOPY, TextOutW};
-use winapi::um::winuser::{CallWindowProcW, GetClientRect, GetCursorPos, GetMonitorInfoW,
-    GetSystemMetrics, GetWindowRect, MonitorFromWindow, PostMessageW, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
-    InvalidateRect, IsIconic, IsZoomed, FillRect, LoadImageW, ScreenToClient, SendMessageW,
-    SetClassLongPtrW, SetWindowLongPtrW, GetWindowLongPtrW, SetWindowPos, GCLP_HBRBACKGROUND,
-    GCLP_HICON, GCLP_HICONSM, GWLP_WNDPROC,
-    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN,
-    SM_CXSMICON, SM_CYSCREEN, SM_CYICON, SM_CYSMICON, SWP_NOACTIVATE, SWP_NOZORDER,
-    SWP_NOMOVE, SWP_NOSIZE, WM_SETICON, WS_EX_ACCEPTFILES, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTCAPTION,
-    SetTimer, KillTimer, WM_TIMER, WM_KEYDOWN, WM_SETFONT, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_CTLCOLORSTATIC, CreateWindowExW, GetWindowTextW, SetWindowTextW, SetFocus, GetFocus,
-    WS_CHILD, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN, ES_LEFT, ES_AUTOHSCROLL,
-    ES_NOHIDESEL,
-    TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE, WM_MOUSEMOVE, WM_MOUSELEAVE, WM_ACTIVATE,
-    WA_INACTIVE, WM_SIZE, SIZE_MINIMIZED, HWND_TOP, GetDoubleClickTime,
-    HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS,
-    SW_MINIMIZE, SW_MAXIMIZE, WM_CLOSE, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_NCPAINT,
-    WM_NCLBUTTONDOWN, WS_CAPTION, GWL_STYLE, GWL_EXSTYLE, WS_EX_CLIENTEDGE,
-    WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_EX_DLGMODALFRAME};
+use winapi::shared::windef::{HDC, HGDIOBJ, HBITMAP};
+use winapi::um::wingdi::{CreateDIBSection, CreateCompatibleDC, DeleteDC, DeleteObject, SelectObject, SetStretchBltMode, StretchBlt, COLORONCOLOR, BITMAPINFO, BI_RGB, DIB_RGB_COLORS, SRCCOPY};
 use crate::audio::Audio;
 use crate::render::cover::Cover;
-use crate::render::gfx::{COVER_PX, GdipCreateFromHDC, GdipDeleteGraphics, GdipDrawImageRectRect, GdipSetInterpolationMode, draw_cover, ellipsize, fill_rect_gdi, fill_round, glyph_pause, glyph_play, glyph_skip, soft_shadow, text, text_right, text_w};
-use crate::layout::{Layout, TITLE_H};
+use crate::render::elevate::{elevate, Level};
+use crate::render::gfx::{COVER_PX, GdipCreateFromHDC, GdipCreatePen1, GdipDeleteGraphics, GdipDeletePen, GdipDrawImageRectRect, GdipDrawLine, GdipSetInterpolationMode, ellipsize, fill_rect_gdi, fill_round, glyph_pause, glyph_play, glyph_skip, text, text_right, text_w};
+use crate::layout::{Layout, LYR_SLOT, TITLE_H};
 use crate::state::State;
-use crate::theme::{argb, blend, c_dim, c_mute, c_page, c_text, c_text2, g_accent, g_text, ga, hov, rgb, th};
-
+use crate::theme::{argb, blend, control_fill, c_dim, c_mute, c_page, c_text, c_text2, g_accent, g_text, ga, hov, rgb, th};
+use crate::ui::Hit;
 
 // ---------------------------------------------------------------------------
 // Immersive background: the cover at 1/4 resolution, box-blurred three times
@@ -81,7 +32,6 @@ impl Default for ImmBg {
         Self { dc: ptr::null_mut(), bmp: ptr::null_mut(), old: ptr::null_mut(), w: 0, h: 0, key: 0 }
     }
 }
-
 
 pub(crate) fn box_blur(src: &[u32], dst: &mut [u32], w: usize, h: usize, r: i32, horizontal: bool) {
     let n = (r * 2 + 1) as u32;
@@ -119,7 +69,6 @@ pub(crate) fn box_blur(src: &[u32], dst: &mut [u32], w: usize, h: usize, r: i32,
     }
 }
 
-
 impl ImmBg {
     pub(crate) unsafe fn release(&mut self) {
         if !self.dc.is_null() {
@@ -155,9 +104,12 @@ impl ImmBg {
             let mut g: *mut c_void = ptr::null_mut();
             if GdipCreateFromHDC(dc, &mut g) == 0 && !g.is_null() {
                 GdipSetInterpolationMode(g, 7);
-                GdipDrawImageRectRect(g, c.img, 0.0, 0.0, w as f32, h as f32,
-                    0.0, 0.0, COVER_PX as f32, COVER_PX as f32, 2,
-                    ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+                let src = c.img;
+                if !src.is_null() {
+                    GdipDrawImageRectRect(g, src, 0.0, 0.0, w as f32, h as f32,
+                        0.0, 0.0, COVER_PX as f32, COVER_PX as f32, 2,
+                        ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+                }
                 GdipDeleteGraphics(g);
             }
         } else {
@@ -184,22 +136,55 @@ impl ImmBg {
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // Immersive now-playing page
 // ---------------------------------------------------------------------------
-pub(crate) const LYR_SLOT: f32 = 46.0;
-
-
-pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut State, a: &Audio,
+pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &State, a: &Audio,
                          l: &Layout, imm: &mut ImmBg) {
     let (w, h) = (l.w, l.h);
     let cover = s.album_of_current().and_then(|ai| s.covers.get(&ai));
-    imm.ensure(bb, (w * 0.25) as i32, (h * 0.25) as i32, cover);
+    // 1/6 分辨率：模糊底图本来就看不出细节，省 0.3MB
+    imm.ensure(bb, (w / 6.0) as i32, (h / 6.0) as i32, cover);
     imm.paint(bb, w as i32, h as i32);
     // scrim: the blur must never fight the text
     fill_round(g, 0.0, 0.0, w, h, 0.0,
                argb(th().scrim, th().scrim_rgb.0, th().scrim_rgb.1, th().scrim_rgb.2));
+
+    // ---- 页内控件：左上「返回」、右下「收起」 --------------------------
+    // 标题栏那三个键在沉浸页整体隐藏，退出入口收敛到这两个（风格与标题栏一致）
+    let bb = l.imm_back_btn();
+    let bhot = s.hover_btn == 47;
+    let bpress = s.pressed_btn == 47;
+    if bhot || bpress {
+        fill_round(g, bb.left as f32, bb.top as f32, (bb.right - bb.left) as f32,
+                   (bb.bottom - bb.top) as f32, 8.0, control_fill(bhot, bpress));
+    }
+    let (bcx, bcy) = ((bb.left + bb.right) as f32 * 0.5, (bb.top + bb.bottom) as f32 * 0.5);
+    let bcol = if bhot { g_text() } else { ga(215, th().text) };
+    let mut bpen: *mut c_void = ptr::null_mut();
+    if GdipCreatePen1(bcol, 1.6, 2, &mut bpen) == 0 && !bpen.is_null() {
+        GdipDrawLine(g, bpen, bcx - 5.0, bcy - 3.0, bcx, bcy + 2.5);
+        GdipDrawLine(g, bpen, bcx, bcy + 2.5, bcx + 5.0, bcy - 3.0);
+        GdipDeletePen(bpen);
+    }
+
+    let cb = l.imm_corner_btn();
+    let chot = s.hover_btn == 9;
+    let cpress = s.pressed_btn == 9;
+    if chot || cpress {
+        fill_round(g, cb.left as f32, cb.top as f32, (cb.right - cb.left) as f32,
+                   (cb.bottom - cb.top) as f32, 8.0, control_fill(chot, cpress));
+    }
+    let (ccx, ccy) = ((cb.left + cb.right) as f32 * 0.5, (cb.top + cb.bottom) as f32 * 0.5);
+    let ccol = if chot { g_text() } else { ga(215, th().text) };
+    let mut cpen: *mut c_void = ptr::null_mut();
+    if GdipCreatePen1(ccol, 1.6, 2, &mut cpen) == 0 && !cpen.is_null() {
+        // 收起：向下箭头落在托盘底座上（与标题栏同一套线条）
+        GdipDrawLine(g, cpen, ccx - 4.5, ccy - 3.0, ccx, ccy + 2.5);
+        GdipDrawLine(g, cpen, ccx, ccy + 2.5, ccx + 4.5, ccy - 3.0);
+        GdipDrawLine(g, cpen, ccx - 6.0, ccy + 5.5, ccx + 6.0, ccy + 5.5);
+        GdipDeletePen(cpen);
+    }
 
     // ---- left column -----------------------------------------------------
     let cs = (h * 0.40).min(w * 0.24).clamp(170.0, 330.0);
@@ -207,9 +192,9 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut S
     let stack = cs + 210.0;
     let top = ((h - stack) * 0.5).max(70.0);
 
-    soft_shadow(g, cx - cs * 0.5, top + 8.0, cs, cs, 12.0, 46.0, 26, 6);
+    elevate(g, cx - cs * 0.5, top, cs, cs, 14.0, Level::Raised);
     if let Some(c) = cover {
-        draw_cover(g, c.img, cx - cs * 0.5, top, cs, 14.0);
+        c.paint(g, cx - cs * 0.5, top, cs, 14.0);
     } else {
         fill_round(g, cx - cs * 0.5, top, cs, cs, 10.0, hov(th().cover_ph));
     }
@@ -229,10 +214,12 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut S
     }
 
     // progress
-    let done = a.shared.frames_out.load(Ordering::Relaxed)
-        .saturating_sub(a.shared.track_start.load(Ordering::Relaxed));
-    let elapsed = (done / 88_200) as u32;
     let total = s.current.and_then(|i| s.tracks.get(i)).map(|t| t.duration).unwrap_or(0);
+    // 与底栏同一口径；拖动时显示预览，松手才 seek
+    let elapsed = match s.prog_prev {
+        Some(p) if s.prog_drag => (p * total as f32) as u32,
+        _ => (a.shared.elapsed_ms() / 1000) as u32,
+    };
     let pct = if total > 0 { (elapsed as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
     let pw = (cs * 1.15).min(w * 0.30);
     let px = cx - pw * 0.5;
@@ -273,16 +260,7 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut S
         return;
     }
 
-    let target = -(s.lrc_idx.max(0) as f32) * LYR_SLOT;
-    let delta = target - s.lrc_y;
-    if delta.abs() > 0.4 {
-        s.lrc_y += delta * 0.15;
-        s.anim = true;
-    } else {
-        s.lrc_y = target;
-        s.anim = false;
-    }
-
+    // s.lrc_y 由 `State::step_anim` 每帧推进（绘制层只读，见 AGENTS §2.6）
     let top_i = (((TITLE_H - mid_y - s.lrc_y) / LYR_SLOT).floor() as i32).max(0);
     let bot_i = (((h - mid_y - s.lrc_y) / LYR_SLOT).ceil() as i32)
         .min(s.lrc.len() as i32 - 1);
@@ -307,5 +285,50 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut S
         };
         text(hdc, line, (lx + lw * 0.5 - tw * 0.5) as i32, (y - px_size as f32 * 0.6) as i32,
              col, px_size, weight);
+    }
+}
+
+/// 沉浸页的命中区。几何必须和上面 `draw_immersive` 完全一致（同一份 cs/cx/top/py/tcy），
+/// 返回的 btn：1 播放/暂停、2 上一首、3 下一首、38 进度条、39 某句歌词（行号在 `hit.row`）。
+/// 以前标题条的 `if s.immersive { return true }` 把整页点击吞掉了，这里补回来。
+pub(crate) fn hit(s: &State, w: f32, h: f32, x: f32, y: f32, hit: &mut Hit) {
+    // 左上「返回」与右下「收起」优先级最高：几何与 `Layout::imm_back_btn` / `imm_corner_btn` 一致
+    if x >= 16.0 && x < 50.0 && y >= 10.0 && y < 40.0 {
+        hit.btn = 47;
+        return;
+    }
+    if x >= w - 50.0 && x < w - 16.0 && y >= h - 46.0 && y < h - 16.0 {
+        hit.btn = 9;
+        return;
+    }
+    let cs = (h * 0.40).min(w * 0.24).clamp(170.0, 330.0);
+    let cx = w * 0.26;
+    let stack = cs + 210.0;
+    let top = ((h - stack) * 0.5).max(70.0);
+    let ty = top + cs + 26.0;
+    let pw = (cs * 1.15).min(w * 0.30);
+    let px = cx - pw * 0.5;
+    let py = ty + 68.0;
+    let tcy = py + 46.0;
+
+    // 3px 的进度条太细，命中带上下各放宽到 12px
+    if x >= px - 8.0 && x <= px + pw + 8.0 && y >= py - 12.0 && y <= py + 12.0 {
+        hit.btn = 38;
+        if pw > 0.0 { hit.prog = Some(((x - px) / pw).clamp(0.0, 1.0)); }
+        return;
+    }
+    let dist = |ax: f32, ay: f32| ((x - ax) * (x - ax) + (y - ay) * (y - ay)).sqrt();
+    if dist(cx, tcy) < 28.0 { hit.btn = 1; return; }
+    if dist(cx - 74.0, tcy) < 24.0 { hit.btn = 2; return; }
+    if dist(cx + 74.0, tcy) < 24.0 { hit.btn = 3; return; }
+
+    // 歌词列：点哪句跳到哪句
+    if !s.lrc.is_empty() && x >= w * 0.50 - 16.0 {
+        let mid_y = h * 0.50;
+        let i = ((y - mid_y - s.lrc_y) / LYR_SLOT).round() as i32;
+        if i >= 0 && (i as usize) < s.lrc.len() {
+            hit.btn = 39;
+            hit.row = Some(i as usize);
+        }
     }
 }

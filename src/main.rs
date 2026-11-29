@@ -1,102 +1,37 @@
 //! 入口：GDI+ 启动、窗口与 WNDPROC、搜索框子控件、事件循环。
 //! 绘制委托给 `render` / `ui`，业务委托给 `app`，状态在 `state`。
-#![allow(unused_imports)]
-
 pub(crate) mod app;
 pub(crate) mod audio;
 mod config;
+pub(crate) mod mem;
 pub(crate) mod flac;
 pub(crate) mod layout;
 pub(crate) mod lyrics;
+pub(crate) mod pinyin;
 pub(crate) mod render;
+pub(crate) mod scan_cache;
 pub(crate) mod state;
 pub(crate) mod theme;
+pub(crate) mod tray;
 pub(crate) mod ui;
-
-
 use native_windows_gui as nwg;
-
 use std::cell::RefCell;
-
 use std::collections::{HashMap, HashSet};
-
-use std::fs::File;
-
-use std::io::{Read, Seek, SeekFrom};
-
 use std::path::Path;
-
 use std::ptr;
-
 use std::rc::Rc;
-
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-
-use std::sync::mpsc::{channel, Receiver, Sender};
-
-use std::sync::{Arc, Condvar, Mutex};
-
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
 use std::thread;
-
-
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-
-use symphonia::core::audio::{AudioBufferRef, Signal};
-
-use symphonia::core::codecs::DecoderOptions;
-
-use symphonia::core::formats::FormatOptions;
-
-use symphonia::core::io::MediaSourceStream;
-
-use symphonia::core::meta::MetadataOptions;
-
-use symphonia::core::probe::Hint;
-
 use winapi::ctypes::c_void;
-
 use winapi::shared::minwindef::{LPARAM, LRESULT, UINT, WPARAM};
-
-use winapi::shared::windef::{HBRUSH, HDC, HGDIOBJ, HBITMAP, HWND, POINT, RECT, SIZE};
-
-use winapi::um::heapapi::{GetProcessHeap, HeapCompact};
-
+use winapi::shared::windef::{HBRUSH, HDC, HGDIOBJ, HWND, POINT, RECT};
 use winapi::um::libloaderapi::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-
 use winapi::um::shellapi::DragAcceptFiles;
-
-use winapi::um::unknwnbase::IUnknown;
-
-use winapi::um::winbase::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-
 use winapi::um::winuser::{ReleaseCapture, SetCapture, ShowWindow};
-
-use winapi::um::wingdi::{BitBlt, CreateDIBSection, CreateCompatibleDC, CreateFontW, DeleteDC,
-    CreateSolidBrush, DeleteObject, GetTextExtentPoint32W, SelectObject, SetBkMode,
-    SetStretchBltMode, StretchBlt, COLORONCOLOR, SetBkColor,
-    SetTextColor, BITMAPINFO, BI_RGB, DIB_RGB_COLORS, SRCCOPY, TextOutW};
-
-use winapi::um::winuser::{CallWindowProcW, GetClientRect, GetCursorPos, GetMonitorInfoW,
-    GetSystemMetrics, GetWindowRect, MonitorFromWindow, PostMessageW, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
-    InvalidateRect, IsIconic, IsZoomed, FillRect, LoadImageW, ScreenToClient, SendMessageW,
-    SetClassLongPtrW, SetWindowLongPtrW, GetWindowLongPtrW, SetWindowPos, GCLP_HBRBACKGROUND,
-    GCLP_HICON, GCLP_HICONSM, GWLP_WNDPROC,
-    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN,
-    SM_CXSMICON, SM_CYSCREEN, SM_CYICON, SM_CYSMICON, SWP_NOACTIVATE, SWP_NOZORDER,
-    SWP_NOMOVE, SWP_NOSIZE, WM_SETICON, WS_EX_ACCEPTFILES, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTCAPTION,
-    SetTimer, KillTimer, WM_TIMER, WM_KEYDOWN, WM_SETFONT, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_CTLCOLORSTATIC, CreateWindowExW, GetWindowTextW, SetWindowTextW, SetFocus, GetFocus,
-    WS_CHILD, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN, ES_LEFT, ES_AUTOHSCROLL,
-    ES_NOHIDESEL,
-    TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE, WM_MOUSEMOVE, WM_MOUSELEAVE, WM_ACTIVATE,
-    WA_INACTIVE, WM_SIZE, SIZE_MINIMIZED, HWND_TOP, GetDoubleClickTime,
-    HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS,
-    SW_MINIMIZE, SW_MAXIMIZE, WM_CLOSE, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_NCPAINT,
-    WM_NCLBUTTONDOWN, WS_CAPTION, GWL_STYLE, GWL_EXSTYLE, WS_EX_CLIENTEDGE,
-    WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_EX_DLGMODALFRAME};
-
+use winapi::um::wingdi::{BitBlt, CreateSolidBrush, DeleteObject, SetBkColor, SetTextColor, SRCCOPY};
+use winapi::um::winuser::{CallWindowProcW, GetClientRect, GetCursorPos, GetMonitorInfoW, GetSystemMetrics, MonitorFromWindow, PostMessageW, MONITORINFO, MONITOR_DEFAULTTONEAREST, InvalidateRect, IsIconic, IsZoomed, FillRect, LoadImageW, ScreenToClient, SendMessageW, SetClassLongPtrW, SetWindowLongPtrW, GetWindowLongPtrW, SetWindowPos, GCLP_HBRBACKGROUND, GCLP_HICON, GCLP_HICONSM, GWLP_WNDPROC, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CYSCREEN, SM_CYICON, SM_CYSMICON, SWP_NOACTIVATE, SWP_NOZORDER, SWP_NOMOVE, SWP_NOSIZE, WM_SETICON, WS_EX_ACCEPTFILES, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTCAPTION, SetTimer, KillTimer, WM_TIMER, WM_KEYDOWN, WM_SETFONT, WM_COMMAND, WM_CTLCOLOREDIT, WM_SETFOCUS, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_CTLCOLORSTATIC, CreateWindowExW, GetWindowTextW, SetWindowTextW, SetFocus, GetFocus, WS_CHILD, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN, ES_LEFT, ES_AUTOHSCROLL, ES_NOHIDESEL, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE, WM_MOUSEMOVE, WM_MOUSELEAVE, WM_RBUTTONDOWN, WM_ACTIVATE, WA_INACTIVE, WM_SIZE, SIZE_MINIMIZED, HWND_TOP, GetDoubleClickTime, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS, SW_MAXIMIZE, WM_CLOSE, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCPAINT, WM_NCLBUTTONDOWN, WS_CAPTION, GWL_STYLE, GWL_EXSTYLE, WS_EX_CLIENTEDGE, WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_EX_DLGMODALFRAME, GetKeyState, VK_CONTROL, VK_SHIFT};
 
 // ---------------------------------------------------------------------------
 // Frameless window plumbing
@@ -110,15 +45,14 @@ use crate::app::{add_folder, add_paths, now_ms, play_at, reload_library, rescan_
 use crate::audio::start_audio;
 use crate::render::cover::{CoverDone, CoverJob, cover_worker};
 use crate::render::gfx::{GdipCreateFromHDC, GdipDeleteGraphics, GdiplusShutdown, GdiplusStartup, GpStartupInput, font_for};
-use crate::layout::Layout;
+use crate::layout::{Layout, LYR_SLOT};
 use crate::lyrics::lyric_index;
 use crate::render::{BackBuffer, client_size, paint_all, paint_panels};
-use crate::state::{Mode, PlayMode, SortKey, State, View};
+use crate::state::{GridKind, Mode, PlayMode, SortKey, State, View};
 use crate::theme::{c_page, c_text, is_dark, rgb, search_bg, set_dark};
 use crate::ui::content::{az_jump, locate_current};
-use crate::ui::immersive::{ImmBg, LYR_SLOT};
+use crate::ui::immersive::ImmBg;
 use crate::ui::hit_test;
-use crate::ui::player_bar::Chrome;
 
 static mut VOL_LAST_MS: u64 = 0;
 
@@ -132,7 +66,6 @@ static mut CANVAS_HWND: usize = 0;
 static SEARCH_FIRE: AtomicBool = AtomicBool::new(false);
 
 const SEARCH_TIMER: usize = 11;
-
 
 /// The search field is a real Win32 EDIT child: it owns the caret, the selection,
 /// the clipboard and the IME, which is the only way typing reliably works for a
@@ -149,6 +82,19 @@ static mut EDIT_BRUSH_COLOR: u32 = 0;
 /// Wrapped in a Mutex for interior mutability: a `static mut` here would force
 /// a `&mut` to a static, which is UB under the 2024 rules.
 static EDIT_PENDING: Mutex<Option<String>> = Mutex::new(None);
+/// 右键点击的客户区坐标，由 `canvas_proc` 写、paint 消费（和 EDIT_PENDING 同一套路：
+/// 原始 wndproc 里不能借 State，只能先记下来）。
+static RIGHT_CLICK: Mutex<Option<(i32, i32)>> = Mutex::new(None);
+/// 弹窗队列行的双击判定：(槽位, 时间戳)，和主列表一样用系统双击时间
+static QUEUE_LAST_CLICK: Mutex<Option<(usize, u64)>> = Mutex::new(None);
+
+/// 歌单改名：借用搜索框那个真的 EDIT 子窗口（它有 caret / 选区 / 输入法）。
+/// 改名前把搜索词备份到这里，结束后原样还回去。
+static RENAME_ACTIVE: AtomicBool = AtomicBool::new(false);
+static RENAME_TEXT: Mutex<Option<String>> = Mutex::new(None);
+/// 0 = 没发生，1 = 提交，2 = 取消
+static RENAME_DONE: AtomicU8 = AtomicU8::new(0);
+static EDIT_SAVED: Mutex<Option<String>> = Mutex::new(None);
 
 static mut EDIT_SHOWN: bool = true;
 
@@ -156,8 +102,10 @@ static mut EDIT_SHOWN: bool = true;
 static HOVER_LEAVE: AtomicBool = AtomicBool::new(false);
 
 /// true while the pointer sits on the search EDIT, whose moves the canvas never sees
-static mut EDIT_HOVER: bool = false;
+pub(crate) static mut EDIT_HOVER: bool = false;
 
+/// 指针在原生 EDIT 内部按下：canvas 收不到这一对消息，按下态要自己记
+pub(crate) static mut EDIT_PRESSED: bool = false;
 
 const EM_SETCUEBANNER: u32 = 0x1501;
 
@@ -167,9 +115,7 @@ pub(crate) fn l_hwnd() -> HWND { unsafe { MAIN_HWND as HWND } }
 
 static mut OLD_CANVAS_PROC: usize = 0;
 
-
 const RESIZE_BAND: i32 = 6;
-
 
 unsafe fn edit_brush() -> HBRUSH {
     let col = rgb(search_bg());
@@ -183,7 +129,6 @@ unsafe fn edit_brush() -> HBRUSH {
     EDIT_BRUSH as HBRUSH
 }
 
-
 /// Ask for the one-shot WM_MOUSELEAVE. The contract is per-call: every
 /// WM_MOUSEMOVE has to re-arm it or the notice never arrives again.
 unsafe fn track_leave(hwnd: HWND) {
@@ -196,7 +141,6 @@ unsafe fn track_leave(hwnd: HWND) {
     TrackMouseEvent(&mut t);
 }
 
-
 /// Hover lives in the app state, which the window procs cannot reach safely.
 /// Park a flag and let the next paint clear it.
 unsafe fn hover_left() {
@@ -207,10 +151,22 @@ unsafe fn hover_left() {
     }
 }
 
+/// The search capsule draws its own focus ring. Focus and hover live in the
+/// native EDIT child, so the canvas has to be told to repaint when they change.
+unsafe fn edit_chrome_dirty() {
+    let cv = CANVAS_HWND as HWND;
+    if !cv.is_null() {
+        InvalidateRect(cv, ptr::null(), 0);
+    }
+}
 
 unsafe fn edit_place(l: &Layout) {
     let e = EDIT_HWND as HWND;
     if e.is_null() {
+        return;
+    }
+    // 改名期间 EDIT 摆在歌单标题上，别被 resize / 重绘搬回搜索框
+    if RENAME_ACTIVE.load(Ordering::Relaxed) {
         return;
     }
     let b = l.search_box();
@@ -220,7 +176,6 @@ unsafe fn edit_place(l: &Layout) {
                  (b.right - b.left) - 38, (b.bottom - b.top) - 6,
                  SWP_NOACTIVATE);
 }
-
 
 pub(crate) unsafe fn edit_set_text(t: &str) {
     let e = EDIT_HWND as HWND;
@@ -242,6 +197,15 @@ fn edit_pending_take() -> Option<String> {
     g.take()
 }
 
+/// 弹窗队列行：返回 true 表示这一击构成双击（同一行、系统双击时间内）
+fn queue_row_is_double(slot: usize) -> bool {
+    let now = now_ms();
+    let window = unsafe { GetDoubleClickTime() } as u64;
+    let mut g = QUEUE_LAST_CLICK.lock().unwrap_or_else(|e| e.into_inner());
+    let dbl = (*g).map_or(false, |(s, ms)| s == slot && now.saturating_sub(ms) <= window);
+    *g = if dbl { None } else { Some((slot, now)) };
+    dbl
+}
 
 unsafe fn edit_text() -> String {
     let e = EDIT_HWND as HWND;
@@ -256,7 +220,6 @@ unsafe fn edit_text() -> String {
     String::from_utf16_lossy(&buf[..n as usize])
 }
 
-
 unsafe fn edit_show(on: bool) {
     let e = EDIT_HWND as HWND;
     if e.is_null() || EDIT_SHOWN == on {
@@ -265,7 +228,6 @@ unsafe fn edit_show(on: bool) {
     EDIT_SHOWN = on;
     ShowWindow(e, if on { 5 } else { 0 }); // SW_SHOW / SW_HIDE
 }
-
 
 /// ESC clears the field, Enter just leaves it - both are the edit control's own
 /// key events, so the field has to be subclassed to see them.
@@ -277,21 +239,67 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARAM)
         if !EDIT_HOVER {
             EDIT_HOVER = true;
             hover_left();
+            edit_chrome_dirty();
         }
     }
     if msg == WM_MOUSELEAVE {
-        EDIT_HOVER = false;
+        if EDIT_HOVER || EDIT_PRESSED {
+            EDIT_HOVER = false;
+            EDIT_PRESSED = false;
+            edit_chrome_dirty();
+        }
         return 0;
+    }
+    // focus / press feedback is painted by the canvas, not by the native EDIT
+    if msg == WM_SETFOCUS || msg == WM_KILLFOCUS {
+        edit_chrome_dirty();
+    }
+    if msg == WM_LBUTTONDOWN {
+        EDIT_PRESSED = true;
+        edit_chrome_dirty();
+    }
+    if msg == WM_KILLFOCUS && RENAME_ACTIVE.load(Ordering::Relaxed)
+        && RENAME_DONE.load(Ordering::Relaxed) == 0 {
+        // 点了别处：改名当提交处理（和主流播放器一致，不偷偷丢掉输入）
+        let t = edit_text();
+        *RENAME_TEXT.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
+        RENAME_DONE.store(1, Ordering::Relaxed);
+        let cv = CANVAS_HWND as HWND;
+        if !cv.is_null() {
+            InvalidateRect(cv, ptr::null(), 0);
+        }
+    }
+    if msg == WM_LBUTTONUP {
+        if EDIT_PRESSED {
+            EDIT_PRESSED = false;
+            edit_chrome_dirty();
+        }
     }
     if msg == WM_KEYDOWN {
         match w as i32 {
             0x1B => {
+                if RENAME_ACTIVE.load(Ordering::Relaxed) {
+                    // 改名中按 Esc = 放弃，不改名
+                    RENAME_DONE.store(2, Ordering::Relaxed);
+                    SetFocus(MAIN_HWND as HWND);
+                    let cv = CANVAS_HWND as HWND;
+                    if !cv.is_null() { InvalidateRect(cv, ptr::null(), 0); }
+                    return 0;
+                }
                 let empty = wide("");
                 SetWindowTextW(hwnd, empty.as_ptr());
                 SetFocus(MAIN_HWND as HWND);
                 return 0;
             }
             0x0D => {
+                if RENAME_ACTIVE.load(Ordering::Relaxed) {
+                    // 回车 = 提交；把 EDIT 里的名字交给下一个 paint
+                    let t = edit_text();
+                    *RENAME_TEXT.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
+                    RENAME_DONE.store(1, Ordering::Relaxed);
+                    let cv = CANVAS_HWND as HWND;
+                    if !cv.is_null() { InvalidateRect(cv, ptr::null(), 0); }
+                }
                 SetFocus(MAIN_HWND as HWND);
                 return 0;
             }
@@ -305,7 +313,6 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARAM)
         std::mem::transmute(OLD_EDIT_PROC);
     CallWindowProcW(Some(old), hwnd, msg, w, l)
 }
-
 
 unsafe fn create_search_edit(parent: HWND) {
     if EDIT_HWND != 0 {
@@ -330,8 +337,12 @@ unsafe fn create_search_edit(parent: HWND) {
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
-
 unsafe extern "system" fn frame_proc(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARAM) -> LRESULT {
+    // 托盘 / 媒体键 / 「关闭到托盘」都先在这里截住：窗口过程拿不到 State，
+    // 只把动作记进 tray::PENDING，再用 Notice 唤醒事件循环统一执行。
+    if let Some(ret) = crate::tray::handle_message(hwnd, msg, w, l) {
+        return ret;
+    }
     match msg {
         WM_NCCALCSIZE if w != 0 => {
             let p = l as *mut NCCALCSIZE_PARAMS;
@@ -442,7 +453,6 @@ unsafe extern "system" fn frame_proc(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARAM
     }
 }
 
-
 /// The canvas covers the whole client, so it has to hand the edge band back to
 /// the parent, otherwise the resize borders would never be hit.
 unsafe extern "system" fn canvas_proc(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -452,6 +462,14 @@ unsafe extern "system" fn canvas_proc(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARA
     }
     if msg == WM_MOUSELEAVE {
         hover_left();
+        return 0;
+    }
+    if msg == WM_RBUTTONDOWN {
+        // 记下坐标，让 paint 去决定弹不弹菜单（那里才有 State）
+        let mut pt = POINT { x: (l & 0xFFFF) as i16 as i32, y: ((l >> 16) & 0xFFFF) as i16 as i32 };
+        ScreenToClient(hwnd, &mut pt);
+        *RIGHT_CLICK.lock().unwrap_or_else(|e| e.into_inner()) = Some((pt.x, pt.y));
+        InvalidateRect(hwnd, std::ptr::null(), 0);
         return 0;
     }
     if msg == WM_ERASEBKGND {
@@ -474,7 +492,6 @@ unsafe extern "system" fn canvas_proc(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARA
         std::mem::transmute(OLD_CANVAS_PROC);
     CallWindowProcW(Some(old), hwnd, msg, w, l)
 }
-
 
 /// Strip the caption, keep the frame, and hook both window procs.
 unsafe fn make_frameless(wh: HWND, canvas: HWND) {
@@ -509,7 +526,6 @@ unsafe fn make_frameless(wh: HWND, canvas: HWND) {
     set_dwm_border(wh);
 }
 
-
 /// Windows 11 paints a 1 px frame around any window that still owns
 /// WS_THICKFRAME (which we keep for the drop shadow). Ask DWM to use the page
 /// colour so the line disappears. Pre-22000 ignores the attribute.
@@ -529,13 +545,11 @@ unsafe fn set_dwm_border(hwnd: HWND) {
     set_attr(hwnd, DWMWA_BORDER_COLOR, &color as *const u32 as *const c_void, 4);
 }
 
-
 // ---------------------------------------------------------------------------
 // Stage 4: window icon taken from the embedded PE resource
 // ---------------------------------------------------------------------------
 /// Resource id assigned by build.rs (`1 ICON "assets/icon.ico"`).
 const ICON_RESOURCE_ID: usize = 1;
-
 
 /// Attach the embedded icon as ICON_BIG (taskbar, Alt-Tab) and ICON_SMALL
 /// (title bar). Asking LoadImageW for the exact system-metric size makes
@@ -560,8 +574,64 @@ unsafe fn install_window_icon(hwnd: HWND) {
     }
 }
 
+/// 声明进程支持高分屏，否则 Windows 会先把窗口渲染到低分辨率位图再拉伸，
+/// 文字/图标/封面全部发糊。Per-Monitor V2 是本进程级的一次性设置；老系统
+/// 没有该导出时退回 Win8.1 的 SetProcessDPIAware。动态取符号，不加 Cargo feature。
+unsafe fn enable_dpi_awareness() {
+    let user32 = LoadLibraryW(wide("user32.dll").as_ptr());
+    if user32.is_null() {
+        return;
+    }
+    let p = GetProcAddress(user32, b"SetProcessDpiAwarenessContext\0".as_ptr() as *const i8);
+    if !p.is_null() {
+        // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = ((DPI_AWARENESS)-4)
+        let set_ctx: unsafe extern "system" fn(isize) -> i32 = std::mem::transmute(p);
+        if set_ctx(-4) != 0 {
+            return;
+        }
+    }
+    let p = GetProcAddress(user32, b"SetProcessDPIAware\0".as_ptr() as *const i8);
+    if !p.is_null() {
+        let set: unsafe extern "system" fn() -> i32 = std::mem::transmute(p);
+        set();
+    }
+}
+
+/// 崩溃落盘：把 panic 信息与 backtrace 追加到 `%APPDATA%/RustPlayer/crash.log`。
+///
+/// 自绘窗口崩在 USER32/GDI 里时，控制台什么都没有（上次 0xC000041D 只能靠猜）。
+/// hook 内部一律 `let _ =`，绝不能在崩溃路径上再 panic。
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        use std::io::Write as _;
+        let dir = config::Config::dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("crash.log");
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let loc = info.location()
+            .map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_else(|| "?".to_string());
+        let body = format!(
+            "==== {stamp} @ {loc} ====\n{msg}\nthread: {th:?}\n\n{bt}\n\n",
+            msg = info.payload().downcast_ref::<&str>().copied()
+                .map(|s| s.to_string())
+                .or_else(|| info.payload().downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "<非字符串 panic>".to_string()),
+            th = std::thread::current().name().unwrap_or("main"),
+            bt = std::backtrace::Backtrace::force_capture(),
+        );
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = f.write_all(body.as_bytes());
+        }
+    }));
+}
 
 fn main() {
+    install_panic_hook();
+    unsafe { enable_dpi_awareness(); }
     let input = GpStartupInput { version: 1, debug_event_callback: ptr::null_mut(),
         suppress_background_thread: 0, suppress_external_codecs: 0 };
     let mut token = 0usize;
@@ -583,26 +653,42 @@ fn main() {
     thread::spawn(move || cover_worker(job_rx, done_tx));
 
     let state = Rc::new(RefCell::new(State {
-        tracks: Vec::new(), albums: Vec::new(), current: None,
+        tracks: Vec::new(), albums: Vec::new(), artists: Vec::new(), folders: Vec::new(), current: None,
         view: View::Library, order: Vec::new(), recent: Vec::new(),
+        rows: Vec::new(), row_y: Vec::new(), rows_h: 0.0, artist_groups: Vec::new(),
+        grid_groups: Vec::new(), grid_slot_x: Vec::new(), grid_slot_y: Vec::new(),
+        grid_head_y: Vec::new(),
+        grid_total_h: 0.0, grid_cols: 0, grid_card_w: 0.0, grid_dirty: true,
+        album_origin: View::Library,
         mode: if cfg.view_mode == "grid" { Mode::Grid } else { Mode::List },
         sort: SortKey::Title, menu_open: false, hover_menu: None,
         hover_folder: None, hover_nav_folder: None,
         album_order: Vec::new(),
+        az: [false; 27],
         scroll_grid: 0.0, scroll_list: 0.0,
+        scroll_grid_t: 0.0, scroll_list_t: 0.0,
+        scroll_fade: 0.0, scroll_hold: 0,
         hover_card: None, hover_row: None, hover_nav: 0, hover_btn: 0,
+        hover_pl: None, renaming: None, ctx: None, hover_ctx: None, pressed_ctx: None,
         liked: cfg.liked.iter().cloned().collect(),
-        shuffle: Vec::new(), shuffle_pos: 0, play_mode: PlayMode::Sequential,
+        queue: Vec::new(), shuffle: Vec::new(), shuffle_pos: 0,
+        play_mode: PlayMode::from_str(&cfg.play_mode),
         folder_filter: None,
-        search_input: String::new(), search_query: String::new(),
+        search_input: String::new(), search_query: String::new(), search_hits: Vec::new(),
         hover_letter: None, selected: None, last_click: None,
-        vol_drag: false, pressed_btn: 0, pressed_row: None,
+        close_ask: false, close_remember: false,
+        sel: std::collections::BTreeSet::new(), sel_anchor: None,
+        vol_drag: false, pressed_btn: 0, pressed_row: None, pressed_card: None,
         pressed_nav: 0, pressed_folder: None,
+        prog_drag: false, prog_prev: None, list_view_h: 0.0,
         cfg,
         covers: HashMap::new(), pending: HashSet::new(), failed: HashSet::new(),
         want: Vec::new(),
         cover_gen: 1, cover_seq: 1, lrc: Vec::new(), lrc_idx: -1,
         immersive: false, lrc_y: 0.0, anim: false,
+        queue_open: false, queue_scroll: 0.0, queue_scroll_t: 0.0,
+        queue_hover: None, queue_pressed: None, queue_selected: None,
+        queue_drag: None, queue_drop: 0,
     }));
     // Usage: RustPlayer.exe <folder-or-flac> [start_index]
     let mut paths: Vec<String> = Vec::new();
@@ -632,6 +718,13 @@ fn main() {
         install_window_icon(wh);
     }
     unsafe { DragAcceptFiles(wh, 1); }
+    // 托盘 + 全局媒体键。Notice 的发送端存在 thread_local 里，窗口过程用它唤醒事件循环。
+    let mut tray_notice = nwg::Notice::default();
+    if nwg::Notice::builder().parent(&window).build(&mut tray_notice).is_ok() {
+        tray::set_notice(tray_notice.sender());
+    }
+    // 托盘建不起来时点 × 会正常退出（而不是藏起来找不到）
+    let _ = unsafe { tray::init(wh) };
     let (w, h) = client_size(wh);
     unsafe {
         SetWindowPos(ch, ptr::null_mut(), 0, 0, w as i32, h as i32,
@@ -642,8 +735,8 @@ fn main() {
 
     let pending = Arc::new(AtomicUsize::new(0));
     let anim = Arc::new(AtomicBool::new(false));
-    // Ticker: the bar only needs 5 Hz, and covers only need a nudge while some
-    // are still decoding. Nothing wakes up when paused with a full grid.
+    // Ticker: 播放时每拍刷底栏（40ms 一跳，肉眼连续），滚动/歌词动画时 16ms 整窗，
+    // 其余情况只在有封面还在解码时叫醒主区。暂停且没有待解码封面就彻底睡。
     {
         let sh = audio.shared.clone();
         let win = wh as usize;
@@ -651,21 +744,18 @@ fn main() {
         let pend = pending.clone();
         let anim_t = anim.clone();
         thread::spawn(move || {
-            let mut last_sec = usize::MAX;
-            let mut beat = 0u32;
+            let mut last_ms = u64::MAX;
             loop {
                 let busy = anim_t.load(Ordering::Relaxed);
                 thread::sleep(std::time::Duration::from_millis(if busy { 16 } else { 40 }));
+                if unsafe { IsIconic(win as HWND) } != 0 { continue; }
                 if busy {
-                    if unsafe { IsIconic(win as HWND) } == 0 {
-                        unsafe { InvalidateRect(cv as HWND, ptr::null(), 0); }
-                    }
+                    unsafe { InvalidateRect(cv as HWND, ptr::null(), 0); }
                     continue;
                 }
                 let waiting = pend.load(Ordering::Relaxed) > 0;
                 let playing = sh.playing.load(Ordering::Relaxed);
                 if !waiting && !playing { continue; }
-                if unsafe { IsIconic(win as HWND) } != 0 { continue; }
                 let (cw, chh) = client_size(win as HWND);
                 let l = Layout::new(cw as f32, chh as f32);
                 if waiting {
@@ -673,12 +763,10 @@ fn main() {
                     unsafe { InvalidateRect(cv as HWND, &r, 0); }
                 }
                 if !playing { continue; }
-                beat += 1;
-                let done = sh.frames_out.load(Ordering::Relaxed)
-                    .saturating_sub(sh.track_start.load(Ordering::Relaxed));
-                let sec = done / 88_200;
-                if sec != last_sec || beat % 5 == 0 {
-                    last_sec = sec;
+                // 只脏底栏（84px 高），整帧 25Hz 是后台播放时空转的根源
+                let ms = sh.elapsed_ms();
+                if ms != last_ms {
+                    last_ms = ms;
                     let r = l.bar_panel();
                     unsafe { InvalidateRect(cv as HWND, &r, 0); }
                 }
@@ -724,8 +812,6 @@ fn main() {
     let cb_audio = audio.clone();
     let back = Rc::new(RefCell::new(BackBuffer::default()));
     let cb_back = back.clone();
-    let chrome = Rc::new(RefCell::new(Chrome::default()));
-    let cb_chrome = chrome.clone();
     let imm = Rc::new(RefCell::new(ImmBg::default()));
     let cb_imm = imm.clone();
     let cb_anim = anim.clone();
@@ -738,6 +824,20 @@ fn main() {
             nwg::Event::OnPaint if handle == canvas_handle => {
                 let paint = data.on_paint();
                 let ps = paint.begin_paint();
+                // 最小化 / 隐藏到托盘时坚决不画：否则任何一次误触发的 Invalidate 都会
+                // 立刻重建 5MB 后备缓冲，把紧凑模式释放的内存又占回去。
+                if unsafe { IsIconic(wh) } != 0 || tray::is_hidden() {
+                    paint.end_paint(&ps);
+                    return;
+                }
+                // 曲目放完自动续播。必须趁没有 RefCell 借用的时刻做（play_at 内部要 borrow_mut），
+                // 判据是「已播时间 >= 总长」而不是解码线程读到 EOF —— 后者会提前切掉曲尾。
+                if cb_audio.shared.finished() {
+                    let next = { step_track(&mut cb_state.borrow_mut(), true) };
+                    if let Some(i) = next {
+                        play_at(&cb_state, &cb_audio, i);
+                    }
+                }
                 let (cw, chh) = client_size(ch);
                 let l = Layout::new(cw as f32, chh as f32);
                 unsafe {
@@ -750,6 +850,24 @@ fn main() {
                         return;
                     }
                     let mut s = cb_state.borrow_mut();
+                    // 列表视口高度交给 State，`ensure_visible` 用它把当前行滚进视野
+                    s.list_view_h = l.list_view_h(s.view);
+                    // 右键：落在歌曲行上就弹菜单，落在别处就收起
+                    if let Some((rx, ry)) = RIGHT_CLICK.lock()
+                        .unwrap_or_else(|e| e.into_inner()).take()
+                    {
+                        let (x, y) = (rx as f32, ry as f32);
+                        s.ctx = None;
+                        s.menu_open = false;
+                        let h = hit_test(&s, &l, x, y);
+                        if let Some(r) = h.row {
+                            if let Some(ti) = s.track_at_row(r) {
+                                s.ctx = Some((ti, x, y));
+                            }
+                        }
+                        s.hover_row = None;
+                        s.hover_ctx = None;
+                    }
                     // the cursor left the window: drop every hover, then paint
                     // one full frame so nothing stays lit
                     let stale = HOVER_LEAVE.swap(false, Ordering::Relaxed);
@@ -764,11 +882,34 @@ fn main() {
                         s.hover_letter = None;
                         s.pressed_btn = 0;
                         s.pressed_row = None;
+                        s.pressed_card = None;
                         s.pressed_nav = 0;
                         s.pressed_folder = None;
+                        s.queue_pressed = None;
+                        s.queue_hover = None;
+                    }
+                    // 改名结束（回车 / Esc / 失焦）：先落盘名字，再把 EDIT 还给搜索框
+                    let done = RENAME_DONE.swap(0, Ordering::Relaxed);
+                    if done != 0 {
+                        let pi = s.renaming.take();
+                        if done == 1 {
+                            if let (Some(pi), Some(t)) =
+                                (pi, RENAME_TEXT.lock().unwrap_or_else(|e| e.into_inner()).take())
+                            {
+                                s.rename_playlist(pi, t.trim());
+                            }
+                        }
+                        RENAME_ACTIVE.store(false, Ordering::Relaxed);
+                        let saved = EDIT_SAVED.lock()
+                            .unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
+                        edit_set_text(&saved);
+                        edit_place(&l);
                     }
                     if let Some(t) = edit_pending_take() {
-                        if t != s.search_input {
+                        // 改名期间 EDIT 里是歌单名，不能当搜索词吃进去
+                        if RENAME_ACTIVE.load(Ordering::Relaxed) {
+                            // 丢弃
+                        } else if t != s.search_input {
                             s.search_input = t;
                             if s.search_input.is_empty() {
                                 s.apply_search(String::new());
@@ -785,29 +926,34 @@ fn main() {
                         s.apply_search(q);
                     }
                     if !s.lrc.is_empty() {
-                        let done = cb_audio.shared.frames_out.load(Ordering::Relaxed)
-                            .saturating_sub(cb_audio.shared.track_start.load(Ordering::Relaxed));
-                        let ms = (done as u64) * 1000 / 44_100;
-                        s.lrc_idx = lyric_index(&s.lrc, ms);
+                        // 与底栏同一口径（已播毫秒）。原先按 /44_100 算，在 44.1k 下
+                        // 恰好是 2 倍速，歌词整体提前一倍。
+                        s.lrc_idx = lyric_index(&s.lrc, cb_audio.shared.elapsed_ms());
                     }
 
+                    // 先推进缓动，这一帧用的就是新位置；返回 true 说明还要继续叫醒 ticker
+                    let busy = s.step_anim();
+
+                    // 宫格排版要先算好：绘制 / 命中 / 封面预取读的是同一份
+                    s.rebuild_grid(&l);
                     // what this frame wants on screen, then sync the cache
                     s.want = want_set(&s, &l);
                     s.sync_covers(&cb_done, &cb_jobs);
                     cb_pending.store(s.pending.len(), Ordering::Relaxed);
 
-                    cb_anim.store(s.anim, Ordering::Relaxed);
-                    let mut chm = cb_chrome.borrow_mut();
+                    cb_anim.store(s.anim || busy, Ordering::Relaxed);
                     let mut imm = cb_imm.borrow_mut();
                     let d = &ps.rcPaint;
-                    let full = recreated || stale || s.menu_open
+                    // 队列弹窗跨底栏与内容区，增量分区重绘会留下残影，打开时走整帧。
+                    // 关闭确认框同理：遮罩覆盖全窗，局部重绘会把它擦掉一半。
+                    let full = recreated || stale || s.menu_open || s.queue_open || s.close_ask
                         || (d.left <= 0 && d.top <= 0
                             && d.right >= cw as i32 && d.bottom >= chh as i32);
                     if full {
-                        paint_all(g, bb.dc, bb.dc, &mut s, &cb_audio, &l, &mut chm, &mut imm);
+                        paint_all(g, bb.dc, bb.dc, &mut s, &cb_audio, &l, &mut imm);
                         BitBlt(ps.hdc, 0, 0, cw as i32, chh as i32, bb.dc, 0, 0, SRCCOPY);
                     } else {
-                        let r = paint_panels(g, bb.dc, bb.dc, &mut s, &cb_audio, &l, &mut chm, &mut imm, d);
+                        let r = paint_panels(g, bb.dc, bb.dc, &mut s, &cb_audio, &l, &mut imm, d);
                         if r.right > r.left && r.bottom > r.top {
                             BitBlt(ps.hdc, r.left, r.top, r.right - r.left, r.bottom - r.top,
                                    bb.dc, r.left, r.top, SRCCOPY);
@@ -824,26 +970,53 @@ fn main() {
                 let l = Layout::new(cw as f32, chh as f32);
                 let step = d as f32 / 120.0;
                 let mut s = cb_state.borrow_mut();
+                // 队列弹窗打开且指针在其上时，滚轮只滚队列
+                if s.queue_open {
+                    let mut pt: POINT = unsafe { std::mem::zeroed() };
+                    unsafe { GetCursorPos(&mut pt); ScreenToClient(ch, &mut pt); }
+                    if crate::ui::queue::inside(&l, pt.x as f32, pt.y as f32) {
+                        let n = s.queue_view().len();
+                        let max = (n as f32 * l.queue_row_h() - l.queue_list_h()).max(0.0);
+                        s.wheel_queue(-step * 48.0, max);
+                        drop(s);
+                        unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                        return;
+                    }
+                }
                 let searching = !s.search_query.is_empty();
                 if searching {
                     let n = s.search_results().len();
                     let max = (n as f32 * l.row_h - l.list_view_h(View::Library)).max(0.0);
-                    s.scroll_list = (s.scroll_list - step * 64.0).clamp(0.0, max);
+                    s.wheel_list(-step * 64.0, max);
                 } else if s.view == View::Settings {
-                    // nothing to scroll on the settings page
-                } else if s.view == View::Library {
-                    // The library can show either surface; advance both offsets so
-                    // whichever one is on screen follows the wheel. The idle one
-                    // costs nothing and is clamped to its own content anyway.
+                    // 文件夹多了要能滚：以前 `take(8)` 之后多出来的静默不可达
+                    let n = s.cfg.folders.len();
+                    let max = l.settings_max_scroll(n);
+                    s.wheel_list(-step * 64.0, max);
+                } else if s.uses_grid() {
+                    // 装到目标值上，画面由 step_anim 追过去：跟手但不生硬
                     let gmax = s.grid_max_scroll(&l);
-                    s.scroll_grid = (s.scroll_grid - step * 90.0).clamp(0.0, gmax);
-                    let lmax = (s.order.len() as f32 * l.row_h
-                        - l.list_view_h(View::Library)).max(0.0);
-                    s.scroll_list = (s.scroll_list - step * 64.0).clamp(0.0, lmax);
+                    s.wheel_grid(-step * 78.0, gmax);
+                } else if s.view == View::Playlists {
+                    // 歌单总览：一行 56px，行高与 pl_row_h 同一出口
+                    let n = s.cfg.playlists.len();
+                    let max = l.pl_max_scroll(n);
+                    s.wheel_list(-step * 64.0, max);
+                } else if s.view == View::Albums {
+                    // 专辑总览的列表走 album_order，order 在这里是空的；
+                    // 用 order 算上限会得到 0，滚轮就像坏了
+                    let content = s.album_order.len() as f32 * l.row_h;
+                    let max = (content - l.list_view_h(View::Albums)).max(0.0);
+                    s.wheel_list(-step * 64.0, max);
                 } else {
-                    let content = s.order.len() as f32 * l.row_h;
+                    // 队列页滚动上限也走 queue_display()，与专用绘制/命中一致
+                    let content = if s.view == View::Queue {
+                        s.queue_display().len() as f32 * l.row_h
+                    } else {
+                        s.rows_h
+                    };
                     let max = (content - l.list_view_h(s.view)).max(0.0);
-                    s.scroll_list = (s.scroll_list - step * 64.0).clamp(0.0, max);
+                    s.wheel_list(-step * 64.0, max);
                 }
                 drop(s);
                 let r = l.main_panel();
@@ -858,6 +1031,36 @@ fn main() {
                 {
                     // dragging the volume: paint every move, hit the mixer at 30 ms
                     let mut s = cb_state.borrow_mut();
+                    if s.prog_drag {
+                        let (px, _, pw, _) = l.progress();
+                        let p = if pw > 4.0 { ((x - px) / pw).clamp(0.0, 1.0) } else { 0.0 };
+                        s.prog_prev = Some(p);
+                        let total = s.current.and_then(|i| s.tracks.get(i)).map(|t| t.duration).unwrap_or(0);
+                        // 歌词跟着预览走，拖到哪句就显示哪句
+                        let ms = (p * total as f32) as u64 * 1000;
+                        let idx = lyric_index(&s.lrc, ms);
+                        s.lrc_idx = idx;
+                        drop(s);
+                        unsafe { InvalidateRect(ch, &l.bar_panel(), 0); }
+                        return;
+                    }
+                    if s.queue_drag.is_some() {
+                        // 队列行拖拽：只更新落点，松手才真正重排
+                        let n = s.queue_display().len();
+                        let top = l.queue_list_top();
+                        let row_h = l.queue_row_h();
+                        let max = s.queue_max_scroll(&l);
+                        let scroll = s.queue_scroll.clamp(0.0, max);
+                        let t = (((y - top + scroll) / row_h).round() as i32)
+                            .clamp(0, n as i32) as usize;
+                        let changed = s.queue_drop != t;
+                        s.queue_drop = t;
+                        drop(s);
+                        if changed {
+                            unsafe { InvalidateRect(ch, &l.queue_rect(), 0); }
+                        }
+                        return;
+                    }
                     if s.vol_drag {
                         let (vx, _, vw, _) = l.volume();
                         let v = ((x - vx) / vw).clamp(0.0, 1.0);
@@ -876,14 +1079,26 @@ fn main() {
                 let mut s = cb_state.borrow_mut();
                 let h = hit_test(&s, &l, x, y);
                 let menu_hover = if s.menu_open { h.menu } else { None };
+                // 右键菜单开着时只跟踪菜单项，底下的行不再高亮
+                let ctx_hover = match crate::ui::ctx::hit(&s, &l, x, y) {
+                    Some(crate::ui::ctx::CtxHit::Item(i)) => Some(i),
+                    _ => None,
+                };
+                // 歌单总览的行 hover 存在 hover_pl（行号含义与歌曲行不同）
+                let pl_hover = if s.view == View::Playlists { h.row } else { None };
                 let changed = s.hover_nav != h.nav || s.hover_btn != h.btn
                     || s.hover_card != h.card || s.hover_row != h.row
                     || s.hover_menu != menu_hover || s.hover_folder != h.folder
-                    || s.hover_nav_folder != h.nav_folder || s.hover_letter != h.letter;
+                    || s.hover_nav_folder != h.nav_folder || s.hover_letter != h.letter
+                    || s.hover_pl != pl_hover || s.hover_ctx != ctx_hover
+                    || s.queue_hover != h.queue_row;
+                s.queue_hover = h.queue_row;
+                s.hover_ctx = ctx_hover;
                 s.hover_nav = h.nav;
                 s.hover_btn = h.btn;
                 s.hover_card = h.card;
                 s.hover_row = h.row;
+                s.hover_pl = pl_hover;
                 s.hover_menu = menu_hover;
                 s.hover_folder = h.folder;
                 s.hover_nav_folder = h.nav_folder;
@@ -903,6 +1118,8 @@ fn main() {
                 let l = Layout::new(cw as f32, chh as f32);
                 let mut pt: POINT = unsafe { std::mem::zeroed() };
                 unsafe { GetCursorPos(&mut pt); ScreenToClient(ch, &mut pt); }
+                // 菜单开着时不进入任何拖拽（音量/进度/队列行），点哪都交给松手那一步
+                if cb_state.borrow().ctx.is_some() { return; }
                 {
                     // volume strip: grab the thumb and follow the pointer
                     let (vx, vy, vw, vh) = l.volume();
@@ -924,17 +1141,45 @@ fn main() {
                         return;
                     }
                 }
-                let (drag, pressed) = {
+                // 底栏进度条：按下即进入拖拽。拖动期间只更新预览位置，松手才真的 seek。
+                {
+                    let (px, py, pw, ph) = l.progress();
+                    let (x, y) = (pt.x as f32, pt.y as f32);
+                    let dragging = { let s = cb_state.borrow(); !s.immersive && s.current.is_some() };
+                    if dragging && pw > 4.0
+                        && x >= px - 8.0 && x <= px + pw + 8.0
+                        && y >= py - 12.0 && y <= py + ph + 12.0 {
+                        let p = ((x - px) / pw).clamp(0.0, 1.0);
+                        {
+                            let mut s = cb_state.borrow_mut();
+                            s.prog_drag = true;
+                            s.prog_prev = Some(p);
+                        }
+                        unsafe {
+                            SetCapture(ch);
+                            InvalidateRect(ch, &l.bar_panel(), 0);
+                        }
+                        return;
+                    }
+                }
+                let (drag, pressed, dragged_row) = {
                     let mut s = cb_state.borrow_mut();
                     let h = hit_test(&s, &l, pt.x as f32, pt.y as f32);
                     if h.btn == 13 {
-                        (true, 0u8)
+                        (true, 0u8, None)
                     } else {
                         s.pressed_btn = h.btn;
                         s.pressed_row = h.row;
+                        s.pressed_card = h.card;
                         s.pressed_nav = h.nav;
                         s.pressed_folder = h.folder;
-                        (false, h.btn)
+                        s.queue_pressed = h.queue_row;
+                        // 按在队列行上就进入"可拖"状态；没移动 = 单击，落点等于原位、重排是空操作
+                        if let Some(i) = h.queue_row {
+                            s.queue_drag = Some(i);
+                            s.queue_drop = i;
+                        }
+                        (false, h.btn, h.queue_row)
                     }
                 };
                 if drag {
@@ -942,9 +1187,14 @@ fn main() {
                         ReleaseCapture();
                         SendMessageW(wh, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
                     }
-                } else if pressed != 0 {
-                    // show the press before the action fires on button-up
-                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                } else {
+                    if dragged_row.is_some() {
+                        unsafe { SetCapture(ch); }
+                    }
+                    if pressed != 0 {
+                        // show the press before the action fires on button-up
+                        unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                    }
                 }
             }
             nwg::Event::OnMousePress(nwg::MousePressEvent::MousePressLeftUp)
@@ -954,6 +1204,26 @@ fn main() {
                 let mut pt: POINT = unsafe { std::mem::zeroed() };
                 unsafe { GetCursorPos(&mut pt); ScreenToClient(ch, &mut pt); }
                 let (x, y) = (pt.x as f32, pt.y as f32);
+                {
+                    // 松手才 seek：拖动过程中不解码，避免每像素都重开一次 FLAC
+                    let dragging = { cb_state.borrow().prog_drag };
+                    if dragging {
+                        let (total, p) = {
+                            let mut s = cb_state.borrow_mut();
+                            s.prog_drag = false;
+                            let total = s.current.and_then(|i| s.tracks.get(i)).map(|t| t.duration).unwrap_or(0);
+                            (total, s.prog_prev.take().unwrap_or(0.0))
+                        };
+                        if total > 0 {
+                            cb_audio.shared.seek((p * total as f32) as u64 * 1000);
+                        }
+                        unsafe {
+                            ReleaseCapture();
+                            InvalidateRect(ch, &l.bar_panel(), 0);
+                        }
+                        return;
+                    }
+                }
                 {
                     let mut s = cb_state.borrow_mut();
                     if s.vol_drag {
@@ -972,13 +1242,36 @@ fn main() {
                     }
                 }
                 {
+                    // 队列拖拽松手：重排 + 清状态；原地松手等于单击，继续走下面的选中/双击逻辑
                     let mut s = cb_state.borrow_mut();
-                    if s.pressed_btn != 0 || s.pressed_row.is_some()
-                        || s.pressed_nav != 0 || s.pressed_folder.is_some() {
+                    if let Some(from) = s.queue_drag {
+                        let to = s.queue_drop;
+                        let moved = to != from && to != from + 1;
+                        s.queue_drag = None;
+                        s.queue_pressed = None;
+                        if moved {
+                            s.move_queue(from, to);
+                        }
+                        drop(s);
+                        unsafe {
+                            ReleaseCapture();
+                            InvalidateRect(ch, &l.queue_rect(), 0);
+                        }
+                        if moved {
+                            return;
+                        }                    }
+                }
+                {
+                    let mut s = cb_state.borrow_mut();
+                    if s.pressed_btn != 0 || s.pressed_row.is_some() || s.pressed_card.is_some()
+                        || s.pressed_nav != 0 || s.pressed_folder.is_some()
+                        || s.queue_pressed.is_some() {
                         s.pressed_btn = 0;
                         s.pressed_row = None;
+                        s.pressed_card = None;
                         s.pressed_nav = 0;
                         s.pressed_folder = None;
+                        s.queue_pressed = None;
                         unsafe { InvalidateRect(ch, ptr::null(), 0); }
                     }
                 }
@@ -987,6 +1280,44 @@ fn main() {
                 let mut redraw_main = false;
                 let mut redraw_bar = false;
                 let mut redraw_side = false;
+                // 需要放歌的动作记在这里，等借来的 State 还回去之后再播
+                let mut play_now: Option<usize> = None;
+
+                // 右键菜单：命中在 hit_test 最前面，所以这里必须先于所有控件判断
+                if s.ctx.is_some() {
+                    let ti = s.ctx.map(|c| c.0);
+                    match h.btn {
+                        50 => {
+                            s.ctx = None;
+                            s.hover_ctx = None;
+                            drop(s);
+                            if let Some(ti) = ti {
+                                play_at(&cb_state, &cb_audio, ti);
+                            }
+                            unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                            return;
+                        }
+                        51 => {
+                            if let Some(ti) = ti { s.insert_next(ti); }
+                        }
+                        52 => {
+                            if let Some(ti) = ti { s.toggle_like(ti); }
+                        }
+                        53 => {
+                            if let Some(ti) = ti {
+                                let t = s.tracks.get(ti).map(|t| t.title.clone()).unwrap_or_default();
+                                unsafe { crate::ui::ctx::copy_text(&t); }
+                            }
+                        }
+                        _ => {}
+                    }
+                    s.ctx = None;
+                    s.hover_ctx = None;
+                    s.pressed_ctx = None;
+                    drop(s);
+                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                    return;
+                }
 
                 if h.btn == 26 {
                     // the field is a real control; give it the keyboard
@@ -1006,6 +1337,28 @@ fn main() {
                         SetFocus(wh);
                         InvalidateRect(ch, ptr::null(), 0);
                     }
+                }
+
+                // 沉浸页：点进度条按比例跳，点歌词行跳到该句
+                if s.immersive && (h.btn == 38 || h.btn == 39) {
+                    let total = s.current.and_then(|i| s.tracks.get(i)).map(|t| t.duration).unwrap_or(0);
+                    let ms = if h.btn == 39 {
+                        h.row.and_then(|i| s.lrc.get(i)).map(|(t, _)| *t)
+                    } else {
+                        h.prog.filter(|_| total > 0)
+                            .map(|p| (p * total as f32) as u64 * 1000)
+                    };
+                    if let Some(ms) = ms {
+                        let idx = lyric_index(&s.lrc, ms);
+                        s.lrc_idx = idx;
+                        // 歌词列立即对齐到该句，而不是从上一次的位置慢慢滚过去
+                        s.lrc_y = -(idx.max(0) as f32) * LYR_SLOT;
+                        s.anim = false;
+                    }
+                    drop(s);
+                    if let Some(ms) = ms { cb_audio.shared.seek(ms); }
+                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                    return;
                 }
 
                 if h.btn == 8 {
@@ -1029,8 +1382,10 @@ fn main() {
                     unsafe { InvalidateRect(ch, ptr::null(), 0); }
                     return;
                 }
-                if h.btn == 9 || h.btn == 14 {
+                if h.btn == 9 || h.btn == 14 || h.btn == 37 {
+                    // 9/14 标题栏与封面，37 底栏纯净按钮：都切沉浸歌词页
                     s.immersive = if h.btn == 14 { true } else { !s.immersive };
+                    if s.immersive { s.queue_open = false; }
                     if s.immersive {
                         s.lrc_y = -(s.lrc_idx.max(0) as f32) * LYR_SLOT;
                     }
@@ -1040,16 +1395,83 @@ fn main() {
                     unsafe { InvalidateRect(ch, ptr::null(), 0); }
                     return;
                 }
+                if (56..=58).contains(&h.btn) {
+                    // 设置页「关闭窗口时」：0 询问 / 1 最小化到托盘 / 2 直接退出
+                    let want = (h.btn - 56) as u8;
+                    if s.cfg.close_action != want {
+                        s.cfg.close_action = want;
+                        s.cfg.save();
+                    }
+                    drop(s);
+                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                    return;
+                }
+                if (70..=73).contains(&h.btn) {
+                    // 关闭确认框：最小化到托盘 / 退出 / 勾选"记住" / 点外部取消
+                    match h.btn {
+                        70 => {
+                            if s.close_remember { s.cfg.close_action = 1; s.cfg.save(); }
+                            s.close_ask = false;
+                            drop(s);
+                            unsafe { PostMessageW(wh, tray::WM_HIDE_TRAY, 0, 0); }
+                        }
+                        71 => {
+                            if s.close_remember { s.cfg.close_action = 2; s.cfg.save(); }
+                            s.close_ask = false;
+                            drop(s);
+                            unsafe {
+                                tray::allow_quit();
+                                PostMessageW(wh, WM_CLOSE, 0, 0);
+                            }
+                        }
+                        73 => {
+                            // 点卡片外 = 取消：弹窗必须永远能关掉
+                            s.close_ask = false;
+                            drop(s);
+                            unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                        }
+                        _ => {
+                            s.close_remember = !s.close_remember;
+                            drop(s);
+                            unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                        }
+                    }
+                    return;
+                }
+                if h.btn == 47 {
+                    // 沉浸页左上向下箭头：退出沉浸，回到进入前的页面
+                    s.immersive = false;
+                    s.hover_btn = 0;
+                    drop(s);
+                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                    return;
+                }
                 if (10..=12).contains(&h.btn) {
+                    let action = h.btn;
+                    let pref = s.cfg.close_action;
+                    // 关闭且还没记住选择 → 弹确认框
+                    if action == 12 && pref == 0 {
+                        s.close_ask = true;
+                        s.close_remember = false;
+                        s.hover_btn = 0;
+                        drop(s);
+                        unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                        return;
+                    }
+                    // 最小化 = 隐藏到托盘（与主流播放器一致）；关闭按记住的选择走
+                    let hide = action == 10 || (action == 12 && pref == 1);
+                    s.hover_btn = 0;
                     drop(s);
                     unsafe {
-                        match h.btn {
-                            10 => { ShowWindow(wh, SW_MINIMIZE); }
-                            11 => {
-                                if IsZoomed(wh) != 0 { ShowWindow(wh, 9); }
-                                else { ShowWindow(wh, 3); }
-                            }
-                            _ => { PostMessageW(wh, WM_CLOSE, 0, 0); }
+                        if action == 11 {
+                            if IsZoomed(wh) != 0 { ShowWindow(wh, 9); }
+                            else { ShowWindow(wh, 3); }
+                            InvalidateRect(ch, ptr::null(), 0);
+                        } else if hide {
+                            PostMessageW(wh, tray::WM_HIDE_TRAY, 0, 0);
+                        } else {
+                            tray::allow_quit();
+                            PostMessageW(wh, WM_CLOSE, 0, 0);
                         }
                     }
                     return;
@@ -1074,19 +1496,8 @@ fn main() {
                     reload_library(&cb_state, &cb_audio, ch);
                     return;
                 }
-                if h.btn == 17 {
-                    if let Some(cur) = s.current {
-                        s.toggle_like(cur);
-                    }
-                    // the row hearts live in the main panel, so repaint both
-                    drop(s);
-                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
-                    return;
-                }
                 if let Some(li) = h.letter {
-                    let grid = s.view == View::Library && s.mode == Mode::Grid;
-                    let view = s.view;
-                    az_jump(&mut s, &l, view, grid, li);
+                    az_jump(&mut s, &l, li);
                     redraw_main = true;
                 } else if h.btn == 28 {
                     s.cfg.folders_open = !s.cfg.folders_open;
@@ -1110,10 +1521,28 @@ fn main() {
                     }
                     redraw_main = true;
                     redraw_side = true;
-                } else if h.btn == 25 {
-                    // mode switch only: never interrupts what is playing
-                    s.toggle_play_mode();
-                    redraw_main = true;
+                } else if (60..=63).contains(&h.btn) {
+                    // 多选浮动条：下一首播放 / 加入队列 / 收藏 / 取消
+                    let tracks = s.sel_tracks();
+                    match h.btn {
+                        60 => {
+                            // 倒序插入，最终顺序与列表一致（每一首都被插到 current 之后）
+                            for &t in tracks.iter().rev() { s.insert_next(t); }
+                        }
+                        61 => {
+                            for &t in &tracks {
+                                if !s.queue.contains(&t) { s.queue.push(t); }
+                            }
+                        }
+                        62 => {
+                            for &t in &tracks {
+                                if !s.is_liked(t) { s.toggle_like(t); }
+                            }
+                        }
+                        _ => {}
+                    }
+                    s.sel_clear();
+                    redraw_main = true; redraw_side = true; redraw_bar = true;
                 } else if h.btn == 27 {
                     // play-all for the visible list, in the mode shown on screen
                     let first = s.play_all();
@@ -1139,25 +1568,129 @@ fn main() {
                     let m = if s.mode == Mode::Grid { Mode::List } else { Mode::Grid };
                     s.set_mode(m);
                     redraw_main = true;
-                } else if h.nav == 4 {
-                    s.clear_search(); s.set_view(View::Settings);
+                } else if h.btn == 30 {
+                    // 专辑页返回：回到进来时的那个列表（本地音乐/专辑/我喜欢…）
+                    let back = s.album_origin;
+                    s.set_view(back);
                     redraw_main = true; redraw_side = true;
+                } else if h.nav == 6 {
+                    s.clear_search();
+                    s.set_view(View::Playlists);
+                    s.scroll_list = 0.0; s.scroll_list_t = 0.0;
+                    redraw_main = true; redraw_side = true;
+                } else if h.nav == 8 {
+                    s.clear_search(); s.set_view(View::Settings);
+                    // 设置页的文件夹列表是自己的滚动区，进来从头看
+                    s.scroll_list = 0.0; s.scroll_list_t = 0.0;
+                    redraw_main = true; redraw_side = true;
+                } else if h.nav == 7 {
+                    // 侧栏「播放队列」= 独立整页。数据与右下角弹窗同源（queue_display），
+                    // 但界面保留；进页面时收起弹窗，避免两层队列叠在一起。
+                    // 队列与视图解耦后，这里清不清搜索词都不影响待播顺序
+                    s.queue_open = false;
+                    s.set_view(View::Queue);
+                    redraw_main = true; redraw_bar = true; redraw_side = true;
                 }
                 else if h.nav == 1 {
-                    // 本地音乐 is "home": drop the folder filter as well
+                    // 侧栏第一项：全部歌曲，同时清掉文件夹筛选
                     s.clear_search();
                     s.set_folder_filter(None);
-                    s.set_view(View::Library);
+                    s.set_view(View::AllSongs);
                     redraw_main = true;
                     redraw_side = true;
                 }
                 else if h.nav == 2 {
-                    s.clear_search(); s.set_view(View::Recent);
+                    s.clear_search(); s.set_view(View::Artists);
                     redraw_main = true; redraw_side = true;
                 }
                 else if h.nav == 3 {
-                    s.clear_search(); s.set_view(View::AllSongs);
+                    s.clear_search(); s.set_view(View::Albums);
                     redraw_main = true; redraw_side = true;
+                }
+                else if h.nav == 4 {
+                    s.clear_search(); s.set_view(View::Liked);
+                    redraw_main = true; redraw_side = true;
+                }
+                else if h.nav == 5 {
+                    s.clear_search(); s.set_view(View::Recent);
+                    redraw_main = true; redraw_side = true;
+                }
+                else if h.btn >= 40 && h.btn <= 46 {
+                    // 歌单：40 新建 / 41 播放全部 / 42 添加歌曲 / 43 重命名
+                    //       44 删除歌单 / 45 完成添加 / 46 返回总览
+                    match h.btn {
+                        40 => {
+                            let pi = s.new_playlist();
+                            s.set_view(View::Playlist(pi));
+                            s.scroll_list = 0.0;
+                            s.scroll_list_t = 0.0;
+                        }
+                        41 => {
+                            let first = s.play_all();
+                            drop(s);
+                            if let Some(ti) = first {
+                                play_at(&cb_state, &cb_audio, ti);
+                            }
+                            unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                            return;
+                        }
+                        42 => {
+                            if let View::Playlist(pi) = s.view {
+                                s.set_view(View::PlaylistAdd(pi));
+                                s.scroll_list = 0.0;
+                                s.scroll_list_t = 0.0;
+                            }
+                        }
+                        43 => {
+                            if let View::Playlist(pi) = s.view {
+                                let name = s.playlist_name(pi).to_string();
+                                s.renaming = Some(pi);
+                                unsafe {
+                                    let saved = edit_text();
+                                    *EDIT_SAVED.lock()
+                                        .unwrap_or_else(|e| e.into_inner()) = Some(saved);
+                                    let e = EDIT_HWND as HWND;
+                                    if !e.is_null() {
+                                        // 借用真的 EDIT：输入法 / 选区 / 粘贴全都现成
+                                        let b = l.pl_title_box();
+                                        SendMessageW(e, WM_SETFONT, font_for(18, 700), 1);
+                                        SetWindowPos(e, HWND_TOP, b.left + 14, b.top + 5,
+                                                     (b.right - b.left) - 28, 26, SWP_NOACTIVATE);
+                                        edit_set_text(&name);
+                                        edit_show(true);
+                                        SetFocus(e);
+                                        SendMessageW(e, 0x00B1, 0, -1); // EM_SETSEL：全选
+                                        RENAME_DONE.store(0, Ordering::Relaxed);
+                                        RENAME_ACTIVE.store(true, Ordering::Relaxed);
+                                    }
+                                }
+                            }
+                        }
+                        44 => {
+                            if let Some(pi) = s.hover_pl {
+                                s.delete_playlist(pi);
+                            }
+                        }
+                        45 => {
+                            if let View::PlaylistAdd(pi) = s.view {
+                                s.set_view(View::Playlist(pi));
+                            }
+                        }
+                        46 => {
+                            if matches!(s.view, View::Playlist(_) | View::PlaylistAdd(_)) {
+                                s.set_view(View::Playlists);
+                                s.scroll_list = 0.0;
+                                s.scroll_list_t = 0.0;
+                            } else if matches!(s.view, View::Artist(_)) {
+                                s.set_view(View::Artists);
+                                s.scroll_list = 0.0;
+                                s.scroll_list_t = 0.0;
+                            }
+                        }
+                        _ => {}
+                    }
+                    redraw_main = true;
+                    redraw_side = true;
                 }
                 else if h.btn == 1 {
                     let p = !cb_audio.shared.playing.load(Ordering::Relaxed);
@@ -1181,38 +1714,133 @@ fn main() {
                         }
                     }
                 } else if h.btn == 5 {
-                    match s.album_of_current() {
-                        Some(ai) if s.view != View::Album(ai) => s.set_view(View::Album(ai)),
-                        _ => s.set_view(View::Library),
+                    // 右下角列表按钮：打开 / 关闭播放队列弹窗
+                    s.queue_open = !s.queue_open;
+                    s.queue_scroll = 0.0;
+                    s.queue_scroll_t = 0.0;
+                    redraw_main = true; redraw_bar = true;
+                } else if h.btn == 34 || h.btn == 33 {
+                    // 点弹窗外或点关闭：只收起弹窗
+                    s.queue_open = false;
+                    redraw_main = true; redraw_bar = true;
+                } else if h.btn == 36 {
+                    // 底栏：单按钮循环切换，记住状态
+                    s.toggle_play_mode();
+                    s.cfg.play_mode = s.play_mode.as_str().to_string();
+                    s.cfg.save();
+                    s.queue_scroll = 0.0;
+                    s.queue_scroll_t = 0.0;
+                    redraw_main = true; redraw_bar = true; redraw_side = true;
+                } else if let Some(qi) = h.queue_row {
+                    // 单击只选中高亮，双击才播放（和主列表一致）
+                    if queue_row_is_double(qi) {
+                        let list = s.queue_display();
+                        if let Some(&ti) = list.get(qi) {
+                            s.sync_shuffle_pos(ti);
+                            drop(s);
+                            play_at(&cb_state, &cb_audio, ti);
+                            unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                            return;
+                        }
+                    } else {
+                        s.queue_selected = Some(qi);
+                        redraw_main = true;
                     }
-                    redraw_main = true;
                 } else {
                     let (vx, vy, vw, vh) = l.volume();
-                    let bx = l.main_x + 12.0;
-                    let by = l.main_y + 26.0;
-                    if x >= vx - 20.0 && x <= vx + vw + 10.0 && y >= vy - 12.0 && y <= vy + vh + 12.0 {
+                    if x >= vx - 14.0 && x <= vx + vw + 10.0 && y >= vy - 12.0 && y <= vy + vh + 12.0 {
                         let vol = ((x - vx) / vw).clamp(0.0, 1.0);
                         cb_audio.shared.set_volume(vol);
                         s.cfg.volume = vol;
                         s.cfg.save();
                         redraw_bar = true;
                     } else if let Some(ci) = h.card {
-                        s.set_view(View::Album(ci));
+                        // 卡片/行的槽位下标按当前内容源解释：专辑卡进专辑页，
+                        // 歌曲卡直接播（宫格里 hover 就有播放键，点了就该响）
+                        match s.grid_kind() {
+                            GridKind::Albums => {
+                                if let Some(&ai) = s.album_order.get(ci) {
+                                    s.album_origin = s.view;
+                                    s.set_view(View::Album(ai));
+                                }
+                            }
+                            GridKind::Tracks => {
+                                if let Some(ti) = s.order.get(ci).copied() {
+                                    s.sync_shuffle_pos(ti);
+                                    play_now = Some(ti);
+                                }
+                            }
+                        }
                         redraw_main = true;
                     } else if let Some(hi) = h.heart {
-                        let target = if s.search_query.is_empty() {
-                            s.order.get(hi).copied()
+                        // 歌单详情：行尾叉 = 移出；添加页：行尾 ＋/✓ = 加入 / 移出
+                        if let View::Playlist(pi) = s.view {
+                            if let Some(ti) = s.track_at_row(hi) {
+                                s.remove_from_playlist(pi, ti);
+                            }
+                            redraw_main = true;
+                        } else if let View::PlaylistAdd(pi) = s.view {
+                            if let Some(ti) = s.track_at_row(hi) {
+                                s.toggle_playlist(pi, ti);
+                            }
+                            redraw_main = true;
+                        } else {
+                        let target = if s.view == View::Queue {
+                            s.queue_display().get(hi).copied()
+                        } else if s.search_query.is_empty() {
+                            s.track_at_row(hi)
                         } else {
                             s.search_results().get(hi).copied()
                         };
                         if let Some(ti) = target {
                             s.toggle_like(ti);
+                            // 喜欢页里取消收藏，这一行应该立刻消失
+                            if s.view == View::Liked { s.refresh_order(); }
                             redraw_main = true;
                             redraw_bar = true;
                         }
+                        }
                     } else if let Some(ri) = h.row {
-                        let target = s.visible_tracks().get(ri).copied();
+                        // 歌单总览：点行进详情
+                        if s.view == View::Playlists {
+                            s.set_view(View::Playlist(ri));
+                            s.scroll_list = 0.0;
+                            s.scroll_list_t = 0.0;
+                            redraw_main = true;
+                            redraw_side = true;
+                        } else if let View::PlaylistAdd(pi) = s.view {
+                            // 添加页：整行单击也能加 / 移出，不必非去点那个小图标
+                            if let Some(ti) = s.track_at_row(ri) {
+                                s.toggle_playlist(pi, ti);
+                            }
+                            redraw_main = true;
+                        } else if s.view == View::Artists {
+                            // 歌手总览：点行进这位歌手的详情页
+                            s.set_view(View::Artist(ri));
+                            s.scroll_list = 0.0;
+                            s.scroll_list_t = 0.0;
+                            redraw_main = true;
+                            redraw_side = true;
+                        } else {
+                        let target = if s.view == View::Queue {
+                            s.queue_display().get(ri).copied()
+                        } else if s.search_query.is_empty() {
+                            s.track_at_row(ri)
+                        } else {
+                            s.search_results().get(ri).copied()
+                        };
                         if let Some(ti) = target {
+                            // Ctrl / Shift = 多选：只改选区，不改当前播放、不触发双击播放
+                            let ctrl = unsafe { GetKeyState(VK_CONTROL) } < 0;
+                            let shift = unsafe { GetKeyState(VK_SHIFT) } < 0;
+                            if ctrl || shift {
+                                if ctrl { s.sel_toggle(ti); } else { s.sel_range_to(ti); }
+                                s.last_click = None;
+                                drop(s);
+                                unsafe { InvalidateRect(ch, &l.main_panel(), 0); }
+                                return;
+                            }
+                            s.sel_clear();
                             let now = now_ms();
                             let window = unsafe { GetDoubleClickTime() } as u64;
                             let dbl = s.last_click
@@ -1229,13 +1857,14 @@ fn main() {
                             s.last_click = Some((ti, now));
                             redraw_main = true;
                         }
-                    } else if matches!(s.view, View::Album(_))
-                        && ((x - bx) * (x - bx) + (y - by) * (y - by)).sqrt() < 20.0 {
-                        s.set_view(View::Library);
-                        redraw_main = true;
+                        }
                     }
                 }
                 drop(s);
+                if let Some(ti) = play_now {
+                    play_at(&cb_state, &cb_audio, ti);
+                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                }
                 unsafe {
                     if redraw_main { InvalidateRect(ch, &l.main_panel(), 0); }
                     if redraw_bar { InvalidateRect(ch, &l.bar_panel(), 0); }
@@ -1265,7 +1894,85 @@ fn main() {
                 }
                 unsafe { InvalidateRect(ch, ptr::null(), 0); }
             }
+            nwg::Event::OnNotice => {
+                // 托盘 / 媒体键：窗口过程只记动作，这里统一执行
+                let Some(act) = tray::take_action() else { return };
+                let toggle_play = || {
+                    let p = !cb_audio.shared.playing.load(Ordering::Relaxed);
+                    cb_audio.shared.playing.store(p, Ordering::Relaxed);
+                    let (cw, chh) = client_size(ch);
+                    let l = Layout::new(cw as f32, chh as f32);
+                    unsafe { InvalidateRect(ch, &l.bar_panel(), 0); }
+                };
+                let step = |forward: bool| {
+                    let target = {
+                        let mut s = cb_state.borrow_mut();
+                        step_track(&mut s, forward)
+                    };
+                    if let Some(t) = target {
+                        play_at(&cb_state, &cb_audio, t);
+                        unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                    }
+                };
+                match act {
+                    tray::ACT_SHOW => unsafe {
+                        tray::restore(wh);
+                        InvalidateRect(ch, ptr::null(), 0);
+                    },
+                    tray::ACT_HIDE => {
+                        // 窗口过程里已经完成隐藏（或降级为最小化），这里只负责省内存
+                        if tray::is_hidden() {
+                            unsafe {
+                                cb_back.borrow_mut().release();
+                                cb_imm.borrow_mut().release();
+                            }
+                            cb_state.borrow_mut().compact_covers();
+                            crate::mem::trim_working_set();
+                            return;
+                        }
+                        let tip = {
+                            let s = cb_state.borrow();
+                            s.current.and_then(|i| s.tracks.get(i))
+                                .map(|t| format!("{} - {}", t.artist, t.title))
+                                .unwrap_or_else(|| "关闭窗口不会退出播放".to_string())
+                        };
+                        // 只有真的藏起来了才进紧凑模式（托盘不可用时窗口还在）
+                        if unsafe { tray::hide_to_tray(wh, &tip) } {
+                            unsafe {
+                                cb_back.borrow_mut().release();
+                                cb_imm.borrow_mut().release();
+                            }
+                            cb_state.borrow_mut().compact_covers();
+                            crate::mem::trim_working_set();
+                        }
+                    }
+                    tray::ACT_MENU => {
+                        let playing = cb_audio.shared.playing.load(Ordering::Relaxed);
+                        let cmd = unsafe { tray::show_menu(wh, playing) };
+                        match cmd {
+                            tray::MENU_SHOW => unsafe {
+                                tray::restore(wh);
+                                InvalidateRect(ch, ptr::null(), 0);
+                            },
+                            tray::MENU_PLAY_PAUSE => toggle_play(),
+                            tray::MENU_PREV => step(false),
+                            tray::MENU_NEXT => step(true),
+                            tray::MENU_QUIT => {
+                                tray::allow_quit();
+                                unsafe { PostMessageW(wh, WM_CLOSE, 0, 0); }
+                            }
+                            _ => {}
+                        }
+                    }
+                    tray::ACT_PLAY_PAUSE => toggle_play(),
+                    tray::ACT_PREV => step(false),
+                    tray::ACT_NEXT => step(true),
+                    _ => {}
+                }
+            }
             nwg::Event::OnKeyPress if handle == canvas_handle || handle == window_handle => {
+                // 确认框是模态：除 Esc 外的按键都不该漏到播放/搜索
+                if cb_state.borrow().close_ask && data.on_key() != 0x1B { return; }
                 match data.on_key() {
                     0x20 => {
                         let p = !cb_audio.shared.playing.load(Ordering::Relaxed);
@@ -1274,14 +1981,55 @@ fn main() {
                         let l = Layout::new(cw as f32, chh as f32);
                         unsafe { InvalidateRect(ch, &l.bar_panel(), 0); }
                     }
+                    0x01 => {
+                        // Ctrl+A：全选当前页可见曲目（搜索结果页选中搜索结果）
+                        if unsafe { GetKeyState(VK_CONTROL) } < 0 {
+                            let mut s = cb_state.borrow_mut();
+                            if !s.uses_grid() {
+                                for t in s.visible_track_seq() { s.sel.insert(t); }
+                                s.sel_anchor = s.sel.iter().next().copied();
+                                drop(s);
+                                unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                            }
+                        }
+                    }
                     0x1B => {
                         let mut s = cb_state.borrow_mut();
-                        if !s.search_query.is_empty() || !s.search_input.is_empty() {
+                        if s.close_ask {
+                            // Esc = 取消，什么都不发生
+                            s.close_ask = false;
+                            drop(s);
+                            unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                            return;
+                        }
+                        if !s.sel.is_empty() {
+                            // Esc 先退多选，再谈关菜单 / 弹窗 / 退沉浸
+                            s.sel_clear();
+                            drop(s);
+                            unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                            return;
+                        }
+                        if s.ctx.is_some() {
+                            // 右键菜单最先关：Esc 只收起菜单，不动视图
+                            s.ctx = None;
+                            s.hover_ctx = None;
+                        } else if s.queue_open {
+                            // 和其余分支一样只改状态，末尾统一 drop + 重绘
+                            s.queue_open = false;
+                        } else if !s.search_query.is_empty() || !s.search_input.is_empty() {
                             // escape means "leave the results" before anything else
                             s.clear_search();
                             unsafe { edit_set_text(""); }
                         } else if s.immersive {
                             s.immersive = false;
+                        } else if matches!(s.view, View::Album(_)) {
+                            let back = s.album_origin;
+                            s.set_view(back);
+                        } else if matches!(s.view, View::Playlist(_) | View::PlaylistAdd(_)) {
+                            // 歌单详情 / 添加页：Esc 退回歌单总览（和返回箭头一致）
+                            s.set_view(View::Playlists);
+                            s.scroll_list = 0.0;
+                            s.scroll_list_t = 0.0;
                         } else {
                             s.set_view(View::Library);
                         }
@@ -1298,10 +2046,44 @@ fn main() {
                             unsafe { InvalidateRect(ch, ptr::null(), 0); }
                         }
                     }
+                    0x26 | 0x28 => {
+                        // ↑↓ 音量：步长 0.05，落盘并在底栏显示
+                        let mut s = cb_state.borrow_mut();
+                        let v = (s.cfg.volume
+                            + if data.on_key() == 0x26 { 0.05 } else { -0.05 })
+                            .clamp(0.0, 1.0);
+                        s.cfg.volume = v;
+                        s.cfg.save();
+                        cb_audio.shared.set_volume(v);
+                        drop(s);
+                        let (cw, chh) = client_size(ch);
+                        let l = Layout::new(cw as f32, chh as f32);
+                        unsafe { InvalidateRect(ch, &l.bar_panel(), 0); }
+                    }
+                    0x06 => {
+                        // Ctrl+F：on_key 返回的是控制字符 0x06，再确认 Ctrl 确实按下
+                        if unsafe { GetKeyState(VK_CONTROL) } < 0 {
+                            unsafe {
+                                let e = EDIT_HWND as HWND;
+                                if !e.is_null() { SetFocus(e); }
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
             nwg::Event::OnResize | nwg::Event::OnWindowMaximize if handle == window_handle => {
+                // 最小化：进紧凑模式。UI 的全部位图都不可见，留着纯浪费；
+                // 只保住音频缓冲、解码上下文和当前专辑封面，恢复时按需重建。
+                if unsafe { IsIconic(wh) } != 0 {
+                    unsafe {
+                        cb_back.borrow_mut().release();
+                        cb_imm.borrow_mut().release();
+                    }
+                    cb_state.borrow_mut().compact_covers();
+                    crate::mem::trim_working_set();
+                    return;
+                }
                 let (w, h) = client_size(wh);
                 unsafe {
                     SetWindowPos(ch, ptr::null_mut(), 0, 0, w as i32, h as i32,
@@ -1348,10 +2130,12 @@ fn main() {
     }
 
     nwg::dispatch_thread_events();
+    // 托盘图标必须在窗口销毁前移除，否则任务栏会留下一个死图标
+    unsafe { tray::remove(wh); }
+    crate::mem::print_peak();
     state.borrow_mut().dispose_all();
     unsafe {
         back.borrow_mut().release();
-        chrome.borrow_mut().release();
         imm.borrow_mut().release();
         GdiplusShutdown(token);
     }

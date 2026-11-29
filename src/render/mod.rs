@@ -1,73 +1,22 @@
 //! 整帧与分区合成：后备缓冲、脏矩形调度。
-#![allow(unused_imports)]
-
 pub(crate) mod cover;
+pub(crate) mod elevate;
 pub(crate) mod gfx;
-
-use native_windows_gui as nwg;
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
 use std::ptr;
-use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
-
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use symphonia::core::audio::{AudioBufferRef, Signal};
-use symphonia::core::codecs::DecoderOptions;
-use symphonia::core::formats::FormatOptions;
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 use winapi::ctypes::c_void;
-use winapi::shared::minwindef::{LPARAM, LRESULT, UINT, WPARAM};
-use winapi::shared::windef::{HBRUSH, HDC, HGDIOBJ, HBITMAP, HWND, POINT, RECT, SIZE};
-use winapi::um::heapapi::{GetProcessHeap, HeapCompact};
-use winapi::um::libloaderapi::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use winapi::um::shellapi::DragAcceptFiles;
-use winapi::um::unknwnbase::IUnknown;
-use winapi::um::winbase::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use winapi::um::winuser::{ReleaseCapture, SetCapture, ShowWindow};
-use winapi::um::wingdi::{BitBlt, CreateDIBSection, CreateCompatibleDC, CreateFontW, DeleteDC,
-    CreateSolidBrush, DeleteObject, GetTextExtentPoint32W, SelectObject, SetBkMode,
-    SetStretchBltMode, StretchBlt, COLORONCOLOR, SetBkColor,
-    SetTextColor, BITMAPINFO, BI_RGB, DIB_RGB_COLORS, SRCCOPY, TextOutW};
-use winapi::um::winuser::{CallWindowProcW, GetClientRect, GetCursorPos, GetMonitorInfoW,
-    GetSystemMetrics, GetWindowRect, MonitorFromWindow, PostMessageW, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
-    InvalidateRect, IsIconic, IsZoomed, FillRect, LoadImageW, ScreenToClient, SendMessageW,
-    SetClassLongPtrW, SetWindowLongPtrW, GetWindowLongPtrW, SetWindowPos, GCLP_HBRBACKGROUND,
-    GCLP_HICON, GCLP_HICONSM, GWLP_WNDPROC,
-    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN,
-    SM_CXSMICON, SM_CYSCREEN, SM_CYICON, SM_CYSMICON, SWP_NOACTIVATE, SWP_NOZORDER,
-    SWP_NOMOVE, SWP_NOSIZE, WM_SETICON, WS_EX_ACCEPTFILES, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTCAPTION,
-    SetTimer, KillTimer, WM_TIMER, WM_KEYDOWN, WM_SETFONT, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_CTLCOLORSTATIC, CreateWindowExW, GetWindowTextW, SetWindowTextW, SetFocus, GetFocus,
-    WS_CHILD, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN, ES_LEFT, ES_AUTOHSCROLL,
-    ES_NOHIDESEL,
-    TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE, WM_MOUSEMOVE, WM_MOUSELEAVE, WM_ACTIVATE,
-    WA_INACTIVE, WM_SIZE, SIZE_MINIMIZED, HWND_TOP, GetDoubleClickTime,
-    HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS,
-    SW_MINIMIZE, SW_MAXIMIZE, WM_CLOSE, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_NCPAINT,
-    WM_NCLBUTTONDOWN, WS_CAPTION, GWL_STYLE, GWL_EXSTYLE, WS_EX_CLIENTEDGE,
-    WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_EX_DLGMODALFRAME};
+use winapi::shared::windef::{HDC, HGDIOBJ, HBITMAP, HWND, RECT};
+use winapi::um::wingdi::{CreateDIBSection, CreateCompatibleDC, DeleteDC, DeleteObject, SelectObject, BITMAPINFO, BI_RGB, DIB_RGB_COLORS};
+use winapi::um::winuser::GetClientRect;
 use crate::audio::Audio;
-use crate::render::gfx::{GdipSetPixelOffsetMode, GdipSetSmoothingMode, fill_rect_gdi};
+use crate::render::gfx::{GdipRestoreGraphics, GdipSaveGraphics, GdipSetClipRect, GdipSetPixelOffsetMode, GdipSetSmoothingMode, clip_pop, clip_push, fill_rect_gdi};
 use crate::layout::{Layout, TITLE_H};
 use crate::state::State;
 use crate::theme::c_page;
 use crate::ui::content::{draw_main, draw_menu};
 use crate::ui::immersive::{ImmBg, draw_immersive};
-use crate::ui::player_bar::{Chrome, draw_bar_live};
+use crate::ui::player_bar::{draw_bar_chrome, draw_bar_live};
 use crate::ui::sidebar::draw_sidebar;
 use crate::ui::top_bar::draw_titlebar;
-
 
 // ---------------------------------------------------------------------------
 // Front buffer
@@ -119,37 +68,58 @@ impl BackBuffer {
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // Frame composition
 // ---------------------------------------------------------------------------
 pub(crate) unsafe fn paint_all(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut State, a: &Audio,
-                    l: &Layout, chrome: &mut Chrome, imm: &mut ImmBg) {
+                    l: &Layout, imm: &mut ImmBg) {
     GdipSetSmoothingMode(g, 2);
     GdipSetPixelOffsetMode(g, 2);
+    crate::render::gfx::bind_g(g);
     fill_rect_gdi(bb, 0, 0, l.w as i32, l.h as i32, c_page());
     if s.immersive {
         draw_immersive(g, hdc, bb, s, a, l, imm);
         draw_titlebar(g, hdc, s, l);
+        crate::ui::confirm::draw(g, hdc, s, l);
         return;
     }
     draw_titlebar(g, hdc, s, l);
     draw_sidebar(g, hdc, s, l);
     draw_main(g, hdc, s, l);
-    chrome.ensure(bb, l, s, a);
-    let p = l.bar_panel();
-    if !chrome.dc.is_null() {
-        BitBlt(bb, p.left, p.top, p.right - p.left, p.bottom - p.top, chrome.dc, 0, 0, SRCCOPY);
-    }
+    // 底栏直接绘制：省下 ~0.7MB 的缓存位图。底栏本来就是低频重绘，
+    // 每帧多 200 个图元（2–3ms）换来一整块内存，划算。
+    draw_bar_chrome(g, hdc, s, a, l);
     draw_bar_live(g, hdc, s, a, l);
     draw_menu(g, hdc, s, l);
+    crate::ui::queue::draw(g, hdc, s, l);
+    // 右键菜单是最顶层：压过排序下拉与播放队列弹窗
+    crate::ui::ctx::draw(g, hdc, s, l);
+    // 关闭确认框是模态覆盖层，压在所有东西之上
+    crate::ui::confirm::draw(g, hdc, s, l);
 }
 
+/// 面板级重绘裁剪：GDI 侧管 `fill_rect_gdi`，GDI+ 侧管 `elevate` / 圆角。
+/// 两层都裁到面板矩形，防止阴影画到面板之外、与邻居面板的旧像素逐帧叠加。
+unsafe fn clip_panel(g: *mut c_void, dc: HDC, r: RECT) -> (i32, u32, bool) {
+    let saved = clip_push(dc, r.left, r.top, r.right - r.left, r.bottom - r.top);
+    let mut gs: u32 = 0;
+    let ok = GdipSaveGraphics(g, &mut gs) == 0;
+    GdipSetClipRect(g, r.left as f32, r.top as f32,
+                    (r.right - r.left) as f32, (r.bottom - r.top) as f32, 1);
+    (saved, gs, ok)
+}
+
+unsafe fn unclip_panel(g: *mut c_void, dc: HDC, st: (i32, u32, bool)) {
+    let (saved, gs, ok) = st;
+    if ok { GdipRestoreGraphics(g, gs); }
+    clip_pop(dc, saved);
+}
 
 pub(crate) unsafe fn paint_panels(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut State, a: &Audio,
-                       l: &Layout, chrome: &mut Chrome, imm: &mut ImmBg, dirty: &RECT) -> RECT {
+                       l: &Layout, imm: &mut ImmBg, dirty: &RECT) -> RECT {
     GdipSetSmoothingMode(g, 2);
     GdipSetPixelOffsetMode(g, 2);
+    crate::render::gfx::bind_g(g);
 
     let mut acc = RECT { left: i32::MAX, top: i32::MAX, right: i32::MIN, bottom: i32::MIN };
     let touched = |r: RECT, acc: &mut RECT| {
@@ -175,31 +145,41 @@ pub(crate) unsafe fn paint_panels(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut Sta
 
     let tp = l.title_panel();
     if touched(tp, &mut acc) {
+        let st = clip_panel(g, bb, tp);
         fill_rect_gdi(bb, 0, 0, l.w as i32, TITLE_H as i32, c_page());
         draw_titlebar(g, hdc, s, l);
+        unclip_panel(g, bb, st);
     }
     let side = l.side_panel();
     if touched(side, &mut acc) {
+        let st = clip_panel(g, bb, side);
         fill_rect_gdi(bb, side.left, side.top, side.right - side.left, side.bottom - side.top, c_page());
         draw_sidebar(g, hdc, s, l);
+        unclip_panel(g, bb, st);
     }
     let main = l.main_panel();
     if touched(main, &mut acc) {
+        let st = clip_panel(g, bb, main);
         fill_rect_gdi(bb, main.left, main.top, main.right - main.left, main.bottom - main.top, c_page());
         draw_main(g, hdc, s, l);
+        unclip_panel(g, bb, st);
     }
     let bar = l.bar_panel();
     if touched(bar, &mut acc) {
-        chrome.ensure(bb, l, s, a);
-        if !chrome.dc.is_null() {
-            BitBlt(bb, bar.left, bar.top, bar.right - bar.left, bar.bottom - bar.top,
-                   chrome.dc, 0, 0, SRCCOPY);
-        }
+        let st = clip_panel(g, bb, bar);
+        draw_bar_chrome(g, hdc, s, a, l);
         draw_bar_live(g, hdc, s, a, l);
+        unclip_panel(g, bb, st);
+    }
+    // 弹窗跨多个面板，打开时上层统一走整帧重绘；这里只兜底增量路径
+    if s.queue_open {
+        crate::ui::queue::draw(g, hdc, s, l);
+    }
+    if s.ctx.is_some() {
+        crate::ui::ctx::draw(g, hdc, s, l);
     }
     acc
 }
-
 
 pub(crate) fn client_size(h: HWND) -> (u32, u32) {
     let mut r: RECT = unsafe { std::mem::zeroed() };

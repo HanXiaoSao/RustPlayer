@@ -1,75 +1,22 @@
 //! 自绘标题条：品牌、搜索框、主题 / 沉浸 / 窗口按钮。
-#![allow(unused_imports)]
-
-use native_windows_gui as nwg;
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
 use std::ptr;
-use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
-
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use symphonia::core::audio::{AudioBufferRef, Signal};
-use symphonia::core::codecs::DecoderOptions;
-use symphonia::core::formats::FormatOptions;
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 use winapi::ctypes::c_void;
-use winapi::shared::minwindef::{LPARAM, LRESULT, UINT, WPARAM};
-use winapi::shared::windef::{HBRUSH, HDC, HGDIOBJ, HBITMAP, HWND, POINT, RECT, SIZE};
-use winapi::um::heapapi::{GetProcessHeap, HeapCompact};
-use winapi::um::libloaderapi::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use winapi::um::shellapi::DragAcceptFiles;
-use winapi::um::unknwnbase::IUnknown;
-use winapi::um::winbase::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use winapi::um::winuser::{ReleaseCapture, SetCapture, ShowWindow};
-use winapi::um::wingdi::{BitBlt, CreateDIBSection, CreateCompatibleDC, CreateFontW, DeleteDC,
-    CreateSolidBrush, DeleteObject, GetTextExtentPoint32W, SelectObject, SetBkMode,
-    SetStretchBltMode, StretchBlt, COLORONCOLOR, SetBkColor,
-    SetTextColor, BITMAPINFO, BI_RGB, DIB_RGB_COLORS, SRCCOPY, TextOutW};
-use winapi::um::winuser::{CallWindowProcW, GetClientRect, GetCursorPos, GetMonitorInfoW,
-    GetSystemMetrics, GetWindowRect, MonitorFromWindow, PostMessageW, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
-    InvalidateRect, IsIconic, IsZoomed, FillRect, LoadImageW, ScreenToClient, SendMessageW,
-    SetClassLongPtrW, SetWindowLongPtrW, GetWindowLongPtrW, SetWindowPos, GCLP_HBRBACKGROUND,
-    GCLP_HICON, GCLP_HICONSM, GWLP_WNDPROC,
-    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN,
-    SM_CXSMICON, SM_CYSCREEN, SM_CYICON, SM_CYSMICON, SWP_NOACTIVATE, SWP_NOZORDER,
-    SWP_NOMOVE, SWP_NOSIZE, WM_SETICON, WS_EX_ACCEPTFILES, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTCAPTION,
-    SetTimer, KillTimer, WM_TIMER, WM_KEYDOWN, WM_SETFONT, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_CTLCOLORSTATIC, CreateWindowExW, GetWindowTextW, SetWindowTextW, SetFocus, GetFocus,
-    WS_CHILD, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN, ES_LEFT, ES_AUTOHSCROLL,
-    ES_NOHIDESEL,
-    TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE, WM_MOUSEMOVE, WM_MOUSELEAVE, WM_ACTIVATE,
-    WA_INACTIVE, WM_SIZE, SIZE_MINIMIZED, HWND_TOP, GetDoubleClickTime,
-    HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS,
-    SW_MINIMIZE, SW_MAXIMIZE, WM_CLOSE, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_NCPAINT,
-    WM_NCLBUTTONDOWN, WS_CAPTION, GWL_STYLE, GWL_EXSTYLE, WS_EX_CLIENTEDGE,
-    WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_EX_DLGMODALFRAME};
-use crate::render::gfx::{GdipCreatePen1, GdipDeletePath, GdipDeletePen, GdipDrawLine, GdipDrawPath, ellipse_path, fill_round, glyph_disc, glyph_search, rounded_path, text};
+use winapi::shared::windef::{HDC, HWND};
+use winapi::um::winuser::{IsZoomed, GetFocus};
+use crate::render::gfx::{GdipCreatePen1, GdipDeletePath, GdipDeletePen, GdipDrawLine, GdipDrawPath, ellipse_path, fill_round, glyph_disc, glyph_search, rounded_path, text_center_y};
 use crate::layout::{Layout, TITLE_H, rect_hit};
-use crate::{EDIT_HWND, l_hwnd};
+use crate::{EDIT_HOVER, EDIT_PRESSED, EDIT_HWND, l_hwnd};
 use crate::state::State;
-use crate::theme::{argb, c_text, g_accent, g_dim, g_mute, g_text, ga, hov, is_dark, search_bg, th};
+use crate::theme::{c_text, close_fill, control_fill, g_accent, g_dim, g_mute, g_text, ga, hov, is_dark, search_bg, th};
 use crate::ui::Hit;
-
 
 // ---------------------------------------------------------------------------
 // Drawing
 // ---------------------------------------------------------------------------
 pub(crate) unsafe fn draw_titlebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     let cy = TITLE_H * 0.5;
-    glyph_disc(g, 26.0, cy, 6.5, g_accent());
-    // 12 px text sits ~6 px above its baseline box: keeps the optical centre at cy
-    text(hdc, "RustPlayer", 40, (cy - 6.0) as i32, c_text(), 12, 600);
+    glyph_disc(g, 26.0, cy, 7.0, g_accent());
+    text_center_y(hdc, "RustPlayer", 40.0, cy, c_text(), 12, 600);
 
     // search field - the strip is the only chrome we own, so it doubles as the
     // command bar. Only the backdrop is drawn here: the text, caret and IME live
@@ -79,8 +26,10 @@ pub(crate) unsafe fn draw_titlebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
         let (sx, sy) = (sb.left as f32, sb.top as f32);
         let (sw, sh) = ((sb.right - sb.left) as f32, (sb.bottom - sb.top) as f32);
         let editing = unsafe { EDIT_HWND != 0 && GetFocus() == EDIT_HWND as HWND };
-        let shot = s.hover_btn == 26;
-        let spress = s.pressed_btn == 26;
+        // 指针停在原生 EDIT 上时 canvas 收不到 mousemove，只靠 hover_btn 永远
+        // 点不亮；EDIT 子类化里维护的 EDIT_HOVER 才是真实状态
+        let shot = s.hover_btn == 26 || unsafe { EDIT_HOVER };
+        let spress = s.pressed_btn == 26 || unsafe { EDIT_PRESSED };
         // the fill must stay identical to the EDIT brush or a seam shows where
         // the control sits inside the capsule, so hover is a ring instead
         fill_round(g, sx, sy, sw, sh, 8.0, ga(255, search_bg()));
@@ -103,45 +52,19 @@ pub(crate) unsafe fn draw_titlebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
                 GdipDeletePen(pen);
             }
         }
-        glyph_search(g, sx + 16.0, sy + sh * 0.5, 5.0,
+        // 放大镜的手柄朝右下，视觉重心比几何中心低，所以往上提 1px 才和占位文字齐
+        glyph_search(g, sx + 16.0, sy + sh * 0.5 - 1.0, 5.0,
                      if editing || shot { g_text() } else { g_mute() });
     }
 
-    // expand / collapse into the immersive player
-    let ib = l.immersive_btn();
-    if s.hover_btn == 9 || s.pressed_btn == 9 {
-        fill_round(g, ib.left as f32, ib.top as f32, (ib.right - ib.left) as f32,
-                   (ib.bottom - ib.top) as f32, 6.0,
-                   hov(if s.pressed_btn == 9 { 26 } else { 14 }));
-    }
-    let icx = (ib.left + ib.right) as f32 * 0.5;
-    let icy = (ib.top + ib.bottom) as f32 * 0.5;
-    let icol = if s.immersive { g_accent() } else { g_dim() };
-    if s.immersive {
-        // collapse: chevron down inside a tray
-        let mut pen: *mut c_void = ptr::null_mut();
-        if GdipCreatePen1(icol, 1.5, 2, &mut pen) == 0 && !pen.is_null() {
-            GdipDrawLine(g, pen, icx - 4.5, icy - 3.0, icx, icy + 2.5);
-            GdipDrawLine(g, pen, icx, icy + 2.5, icx + 4.5, icy - 3.0);
-            GdipDrawLine(g, pen, icx - 6.0, icy + 5.5, icx + 6.0, icy + 5.5);
-            GdipDeletePen(pen);
-        }
-    } else {
-        // expand: four corner brackets
-        for (dx, dy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-            let x = icx + dx * 5.0;
-            let y = icy + dy * 5.0;
-            fill_round(g, if dx < 0.0 { x } else { x - 5.0 }, y - 1.0, 5.0, 2.0, 1.0, icol);
-            fill_round(g, x - 1.0, if dy < 0.0 { y } else { y - 5.0 }, 2.0, 5.0, 1.0, icol);
-        }
-    }
-
+    // 沉浸页有自己的左上返回 / 右下收起，标题栏这两个键在沉浸页隐藏
+    if !s.immersive {
     // theme toggle: sun when dark, moon when light
     let tb = l.theme_btn();
     if s.hover_btn == 8 || s.pressed_btn == 8 {
         fill_round(g, tb.left as f32, tb.top as f32, (tb.right - tb.left) as f32,
                    (tb.bottom - tb.top) as f32, 6.0,
-                   hov(if s.pressed_btn == 8 { 26 } else { 14 }));
+                   control_fill(s.hover_btn == 8, s.pressed_btn == 8));
     }
     let tcx = (tb.left + tb.right) as f32 * 0.5;
     let tcy = (tb.top + tb.bottom) as f32 * 0.5;
@@ -168,6 +91,8 @@ pub(crate) unsafe fn draw_titlebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
         fill_round(g, tcx - 2.0, tcy - 8.0, 10.0, 10.0, 5.0, ga(255, th().page));
     }
 
+    }
+
     // minimise / maximise / close
     for i in 0..3 {
         let b = l.wbtn(i);
@@ -177,12 +102,9 @@ pub(crate) unsafe fn draw_titlebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
         let (bx, by) = (b.left as f32, b.top as f32);
         let (bw, bh) = ((b.right - b.left) as f32, (b.bottom - b.top) as f32);
         let close = i == 2;
-        if hot || press {
-            fill_round(g, bx, by, bw, bh, 6.0,
-                       if close { if press { argb(255, 0xA3, 0x22, 0x16) }
-                                  else { argb(255, 0xC4, 0x2B, 0x1C) } }
-                       else { hov(if press { 30 } else { 16 }) });
-        }
+        // 与其它图标键同一套三档；关闭键保留红色三档（淡红/悬停红/按下深红）
+        let fill = if close { close_fill(hot, press) } else { control_fill(hot, press) };
+        if fill != 0 { fill_round(g, bx, by, bw, bh, 8.0, fill); }
         let gc = if hot && close { ga(255, (255, 255, 255)) }
                  else if hot { g_text() } else { g_dim() };
         let cx = bx + bw * 0.5;
@@ -193,11 +115,13 @@ pub(crate) unsafe fn draw_titlebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
             0 => { GdipDrawLine(g, pen, cx - 5.0, cyy, cx + 5.0, cyy); }
             1 => {
                 if IsZoomed(l_hwnd()) != 0 {
-                    GdipDrawLine(g, pen, cx - 4.0, cyy - 4.0, cx + 2.0, cyy - 4.0);
-                    GdipDrawLine(g, pen, cx + 2.0, cyy - 4.0, cx + 2.0, cyy + 2.0);
-                    GdipDrawLine(g, pen, cx - 2.0, cyy - 2.0, cx + 4.0, cyy - 2.0);
-                    GdipDrawLine(g, pen, cx - 2.0, cyy - 2.0, cx - 2.0, cyy + 4.0);
-                    GdipDrawLine(g, pen, cx - 4.0, cyy + 4.0, cx + 2.0, cyy + 4.0);
+                    // 放大状态下的「还原」= 参考图的双错位圆角方框
+                    let back = rounded_path(cx - 6.0, cyy - 6.0, 10.0, 10.0, 2.0);
+                    let front = rounded_path(cx - 2.0, cyy - 2.0, 10.0, 10.0, 2.0);
+                    GdipDrawPath(g, pen, back);
+                    GdipDrawPath(g, pen, front);
+                    GdipDeletePath(back);
+                    GdipDeletePath(front);
                 } else {
                     let p = rounded_path(cx - 5.0, cyy - 5.0, 10.0, 10.0, 2.0);
                     GdipDrawPath(g, pen, p);
@@ -215,11 +139,16 @@ pub(crate) unsafe fn draw_titlebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
 
 /// 标题栏：窗口按钮 / 主题 / 沉浸 / 搜索框；都不中则留给标题条拖拽。
 pub(crate) fn hit(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bool {
+    // 沉浸页左上角的「返回」落在标题条里：这里必须放行，否则会被当成拖拽区
+    // （标题条兜底会给 h.btn = 13，调用方就不会再问 immersive::hit 了）
+    if s.immersive && rect_hit(&l.imm_back_btn(), x, y) {
+        return false;
+    }
     // self-drawn title strip: window buttons, or the drag handle
     if y < TITLE_H {
-        if rect_hit(&l.theme_btn(), x, y) { h.btn = 8; }
-        else if rect_hit(&l.immersive_btn(), x, y) { h.btn = 9; }
-        else {
+        // 沉浸页不显示主题 / 沉浸 / 隐藏三个键，命中也要一致
+        if !s.immersive && rect_hit(&l.theme_btn(), x, y) { h.btn = 8; }
+        if h.btn == 0 {
             for i in 0..3 {
                 if rect_hit(&l.wbtn(i), x, y) { h.btn = 10 + i as u8; }
             }
@@ -230,7 +159,8 @@ pub(crate) fn hit(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bool {
         if h.btn == 0 { h.btn = 13; } // caption: drag the window
         return true;
     }
-    if s.immersive { return true; }
+    // 标题条以下不归 top_bar 管：沉浸页的播放键/进度条/歌词由 ui::immersive::hit 接管。
+    // 以前这里 `if s.immersive { return true }` 把整页点击吞掉，那些控件一个都点不到。
     false
 }
 

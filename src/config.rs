@@ -16,6 +16,14 @@ pub struct WindowBox {
     pub h: i32,
 }
 
+/// 用户自建歌单：名字可以重名（界面里用下标区分），曲目存绝对路径，
+/// 和 `liked` 一样能扛住重扫后的下标变化。
+#[derive(Clone, Debug)]
+pub struct Playlist {
+    pub name: String,
+    pub tracks: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub dark: bool,
@@ -26,10 +34,16 @@ pub struct Config {
     pub folders_open: bool,
     /// "list" or "grid": the library opens the way it was left
     pub view_mode: String,
+    /// 播放模式："loop"（默认）/ "single" / "shuffle"；旧值 "sequential" 读入时归为 loop
+    pub play_mode: String,
     /// music folders scanned on every start; the library lives here, not in a DB
     pub folders: Vec<String>,
     /// absolute track paths; a path is a stable id even after re-scanning
     pub liked: Vec<String>,
+    /// 自建歌单；名字与曲目都持久化，删除即从文件里消失
+    pub playlists: Vec<Playlist>,
+    /// 点关闭键时做什么：0 = 每次询问，1 = 最小化到托盘，2 = 直接退出
+    pub close_action: u8,
 }
 
 impl Default for Config {
@@ -41,8 +55,11 @@ impl Default for Config {
             maximized: false,
             folders_open: true,
             view_mode: "list".to_string(),
+            play_mode: "loop".to_string(),
             folders: Vec::new(),
             liked: Vec::new(),
+            playlists: Vec::new(),
+            close_action: 0,
         }
     }
 }
@@ -91,6 +108,15 @@ impl Config {
                 "list".to_string()
             };
         }
+        if let Some(v) = root.get("close_action").and_then(J::as_f64) {
+            c.close_action = (v as u8).min(2);
+        }
+        if let Some(v) = root.get("play_mode").and_then(J::as_str) {
+            c.play_mode = v.to_string();
+        } else if let Some(v) = root.get("shuffle").and_then(J::as_bool) {
+            // 兼容上一版：只有 bool，true 映射成随机，false 保持顺序
+            if v { c.play_mode = "shuffle".to_string(); }
+        }
         if let Some(w) = root.get("window") {
             let (x, y, ww, hh) = (
                 w.get("x").and_then(J::as_i32),
@@ -109,6 +135,15 @@ impl Config {
         }
         if let Some(list) = root.get("liked").and_then(J::as_arr) {
             c.liked = list.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+        }
+        if let Some(list) = root.get("playlists").and_then(J::as_arr) {
+            c.playlists = list.iter().filter_map(|p| {
+                let name = p.get("name").and_then(J::as_str)?.to_string();
+                let tracks = p.get("tracks").and_then(J::as_arr)
+                    .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                    .unwrap_or_default();
+                Some(Playlist { name, tracks })
+            }).collect();
         }
         c
     }
@@ -144,6 +179,8 @@ impl Config {
         s.push_str(&format!("  \"maximized\": {},\n", self.maximized));
         s.push_str(&format!("  \"folders_open\": {},\n", self.folders_open));
         s.push_str(&format!("  \"view_mode\": \"{}\",\n", escape(&self.view_mode)));
+        s.push_str(&format!("  \"play_mode\": \"{}\",\n", escape(&self.play_mode)));
+        s.push_str(&format!("  \"close_action\": {},\n", self.close_action));
         s.push_str("  \"folders\": [");
         for (i, p) in self.folders.iter().enumerate() {
             if i > 0 {
@@ -162,6 +199,25 @@ impl Config {
             s.push('"');
             s.push_str(&escape(p));
             s.push('"');
+        }
+        s.push_str("],\n");
+        s.push_str("  \"playlists\": [");
+        for (i, pl) in self.playlists.iter().enumerate() {
+            if i > 0 {
+                s.push_str(", ");
+            }
+            s.push_str("{\"name\": \"");
+            s.push_str(&escape(&pl.name));
+            s.push_str("\", \"tracks\": [");
+            for (j, p) in pl.tracks.iter().enumerate() {
+                if j > 0 {
+                    s.push_str(", ");
+                }
+                s.push('"');
+                s.push_str(&escape(p));
+                s.push('"');
+            }
+            s.push_str("]}");
         }
         s.push_str("]\n}\n");
         s
