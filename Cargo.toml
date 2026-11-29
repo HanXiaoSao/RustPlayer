@@ -1,6 +1,6 @@
 [package]
 name = "RustPlayer"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2021"
 # `cargo run` used to fail with "could not determine which binary to run" because
 # the crate exposed three targets. The two stage-0 baselines (RustPlayerGdi,
