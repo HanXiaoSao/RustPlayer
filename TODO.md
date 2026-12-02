@@ -51,7 +51,23 @@
 - [x] **P2-4 迷你窗（置顶）**：**改为迷你模式**——主窗口缩成 340×120 置顶卡片（不新开窗口，内存 0），含封面、曲名、歌手、进度与三个控制键 + 还原键；Ctrl+M 或托盘菜单切换；整块可拖动。内存 0。
 - [x] **P2-5 淡入淡出**：切歌 / 暂停 / 恢复走 150ms 线性增益斜坡（不做 crossfade）；实现全在播放回调里，不动解码线程。内存 0。
 
-## P3 — 明确不做（锁定）
+## P3 — UI 对标 LyciaMusic（1:1 还原 + 轻量化）
+
+参照：LyciaMusic 截图（首页 / 播放页 / 统计 / 设置-常规）、Apple HIG、`AGENTS.md §2.3`。
+目标：**视觉 1:1 还原**，同时守住 10MB 稳态；字体用**系统 Segoe UI**（不内嵌，还原度 90% 可接受）。
+取舍原则：能 1:1 的必须 1:1（圆角/阴影/渐变/图标/布局）；WebView 独有的（真毛玻璃/路由动画）用模拟替代。
+
+- [x] **P3-1 配色改冷中性**：浅色 `page #F5F3F0 → #F5F5F7`、`side → #FAFAFC`、`text → #1D1D1F`、`dim → #6E6E73`、`faint → #AEAEB2`；分隔线改 `#E5E5EA`。暖米 + 白卡片显得"温馨"，冷灰 + 白卡片才是"专业"
+- [x] **P3-2 尺寸对齐基准**：顶栏 48→**52**、列表行 52→**48**、侧栏 200→**208**、底栏 72→**64**（圆角 = 高/2、封面 44、进度条 y 上移）
+- [x] **P3-3 表头淡化**：`c_mute` → `faint`、11/500；序号列同样降到 `faint`
+- [x] **P3-4 进度条音质胶囊**：沉浸页进度条中央显示 `Hi-Res Lossless` / `SQ Lossless` 小胶囊（16px 高、白 10% 底）
+- [ ] **P3-5 设置页水平 Tab**：`常规 / 主题 / 音乐库 / 快捷键 / 关于`，替换现在的纵向长列表；每页内部用「分组卡片 + 红色竖条标题」
+- [x] **P3-6 沉浸页渐变加强**：取色占比 32% → **55%**（Lycia 的粉紫非常明显）；歌词当前行 28、非当前 22、翻译 = 原文 × 0.62
+- [x] **P3-7 选中行竖条**：列表当前行左侧 2px accent 竖条（替代现在只有淡底）
+
+**明确不做**：统计页（6 卡片 + 环形图，用户决定不做）、真毛玻璃、路由过渡动画、卡片缩放、内嵌字体。
+
+## P4 — 明确不做（锁定）
 
 | 条目 | 原因 |
 |---|---|
@@ -90,6 +106,20 @@
 | 2026-11-29 | P1-7 列表多选 | `State.sel: BTreeSet<usize>` + `sel_anchor`；Ctrl 切换 / Shift 按可见顺序连选 / Ctrl+A 全选 / Esc 先退多选；新文件 `ui/selbar.rs`（浮动条，4 个动作 id 60–63）；行高亮复用 `TrackRow.picked`；只在曲目列表型页面出现，宫格/队列弹窗/设置/三个总览页不显示；切视图自动清空选区 |
 | 2026-11-29 | 批 2：拆分 + 单测 | 从 `content.rs` 拆出 4 个文件：`ui/settings.rs`(115)、`ui/search.rs`(100)、`ui/playlists.rs`(152)、`ui/artists.rs`(66)；`content.rs` 1436 → **1058 行**，对外 API 用 `pub(crate) use` 保持不变；`state.rs` 新增 4 个纯逻辑单测（`norm_artist` 合唱归并 / 空值兜底 / `first_letter` 跳前导标点 / `letter_slot`）。余 `library` 一族（`draw_table`/`draw_grid`/`draw_album_list`/`draw_queue_table`）未拆 |
 | 2026-11-29 | 批 1：峰值与可观测性 | ① `decode_cover` 改 64KB 定长缓冲流式搬运（原 `vec![0u8; len]` 最多 6MB，是峰值真凶）；② 缩略图缓存键加入文件字节数，换封面后不再命中旧图；③ 缓存清理改按字节总量 50MB（原 1500 张 = 150MB）；④ 新增 `install_panic_hook`，panic 与 backtrace 追加到 `%APPDATA%/RustPlayer/crash.log`。`cargo check` 0 error 0 warning，峰值待实机确认 |
+$ROW$（重启恢复队列 + 位置） | `Config` 新增 `queue`（路径数组）/ `queue_pos` / `queue_ms`；`State::persist_queue` 在退出与隐藏到托盘时写入（存路径不存下标，重扫后下标会变）；`State::restore_queue` 在曲库扫描完成后把路径映射回下标并恢复 `current` + 歌词，**不自动播放**；`State.resume_ms` + `shown_elapsed_ms` 让底栏/沉浸页/迷你页显示上次位置；`app::toggle_play` 统一四个播放入口（底栏键 / 空格 / 托盘 / 迷你键），恢复态第一次点播放会 `play_at` + `seek` 从原位继续。内存 0（路径映射完即释放），CPU 0 |
+| 2026-12-01 | P0 修复：库头胶囊与副标题重叠 | ① `Layout::head_sub_left()`：副标题左缘 = `play_all_btn().right + 12`；`head_sub_max()` 改为夹在「播放全部」与「视图切换」之间（原来用 `b.left - main_x`，胶囊挪到最左后恒等于下限 60 → 副标题被压成 60px 且完全被胶囊盖住）；② `content::draw_library_header` 与 `search::draw_search` 的副标题同步改用 `head_sub_left()`，队列页（无胶囊）仍从 `main_x+4` 起画；③ 表头底加 1px `blend(page, ink, 0.12)` 细线；④ 排序控件圆角 8→6；⑤ 空态插画换 `glyph_note` 24px + 68px 圆底（原为 13px 小圆盘）。**已过 check 0/0，未实机**。另已确认 `edit_place` 直接读 `l.search_box()`，搜索框改宽后原生 EDIT 自动跟随，无需单独同步 |
+| 2026-12-01 | A-Z 跟随 + 底栏四键等距 | #3 `State::letter_at_scroll(l)`：宫格用 `grid_card_y` 二分找滚到顶部的卡片再取字母，列表按行表取；`draw_az_rail` 把当前字母放大到 `F_LG` + accent 文字 + 26 alpha accent 底，悬停仍优先（中性底）。#4 核对发现「音量点击展开竖轨」**早已实现**（`s.vol_open` + `vol_pop_rect`），不是旧文档的常驻滑块；只把右侧四键间距 44→**40**（34/74/114/154），绘制与命中都从 layout 取，自动同步 |
+| 2026-12-01 | 全窗取色渐变 + 侧栏透明（对标 Lycia 最关键一步） | ① `gfx::fill_grad_region`：用 GDI+ `GdipCreateLineBrushFromRect` 垂直渐变填充局部矩形，**零位图零内存**；② `Cover.avg` 解码时算平均色（25600 像素一遍，0.05ms），`theme::bg_gradient` 沿亮度轴提饱和 1.6 倍后按 13%/3%（深色 20%/6%）混进页色；③ `State.bg_c1/bg_c2` + `refresh_bg()`，切歌 / 封面解码完成 / 切主题三处刷新；④ `render::bg_fill` 统一背景出口，`paint_all` 与 `paint_panels` 五处全改（**增量重绘也走渐变**，否则会盖出色块）；⑤ 三处表头不透明底同步改渐变；⑥ 侧栏不再画不透明卡片，浅色直接透出渐变（深色留 150 alpha 填充分界） |
+| 2026-12-01 | 卡片悬停缩放（面包屑核对后未新增） | ① `Card.scale` + `State.card_scale/card_scale_t`：悬停宫格卡片放大到 **1.025**，`step_anim` 每帧 ×0.35 收敛（约 6 帧），离开还原；`cards::card` 围绕卡片原中心换算几何，封面放大但锚点不动，不会挤开邻居。**只有 hover 那张参与缩放**，其余恒为 1.0。② 面包屑：核对发现专辑/歌单/歌手详情页**早已有 `‹` 返回键**（`album_back_btn`，36px，btn 30/46，hover 三档 + `glyph_chevron`），我一度新增重复的 `crumb_back_btn` 并绘制，会导致两个箭头叠在一起，已回滚删除 |
+| 2026-12-01 | P3 UI 对标 LyciaMusic（配色/尺寸/表头/音质胶囊/渐变/竖条） | ① **配色改冷中性**：浅色 `page #F5F5F7`、`side #FAFAFC`、`text #1D1D1F`、`dim #5E5E63`、`mute #8E8E93`、`faint #AEAEB2`（暖米 → 冷灰，专业感的关键）；② **尺寸对齐**：`TITLE_H 48→52`、`ROW_H 52→48`、侧栏 `200→208`、底栏 `72→64`（圆角 = 高/2、封面 56→44、进度条 y 56→50、搜索框 26→28 高 y=13）；③ 表头 `c_mute → c_faint`；④ 沉浸页进度条下方新增**音质胶囊**（Hi-Res / SQ Lossless）；⑤ 背景取色占比 `0.32 → 0.55`；⑥ 歌词字号阶梯 28/22/19/18；⑦ `row_backdrop` 当前曲加左侧 2.5px accent 竖条 |
+| 2026-12-01 | 第一批：对齐 LyciaMusic（缩略图 / 音质标签 / 设置键） | ① `Track` 加 `rate`/`bits`：FLAC 从 STREAMINFO 的 5bit 位深解出，其它格式取 symphonia 的 `sample_rate`/`bits_per_sample`；`scan.bin` 升 **SCN3**（旧缓存作废一次）；② 列表行首**序号位改成 30px 封面缩略图**（复用已缓存的 160px，不额外解码），当前曲在封面上叠三根竖条；③ 标题右侧加**音质标签**：24bit 或 >48kHz 记 `HR`（金），16bit 记 `SQ`（绿），压缩格式不给；④ `want_set` 补上列表视图可见行的专辑（原来只留当前专辑），±2 行预取、去重；⑤ 标题栏主题键左侧加**设置键**（sliders 图标，id 16） |
+| 2026-12-01 | 底栏三件套：拆开关 / 更多菜单 / 强调色 | ① 单键三态改成**两个独立开关**（id 36 随机、38 循环），底层仍是三态模型（随机与单曲互斥），`shuffle_c/ repeat_c` 分居传输键组两侧，开启时图标转 accent；② 底栏新增 **•••「更多」菜单**（id 39，项 40–42）：收藏·取消收藏 / 查看专辑 / 复制标题，点外面或 Esc 收起，悬停走 `control_fill`；③ accent 由暖橙换成**珊瑚红**（深色 `#FF5C72`、浅色 `#E83B50`），`on_accent` 同步；④ 清掉因拆分失效的 `PlayMode::next`、`toggle_play_mode`、`glyph_mode` |
+| 2026-12-01 | 底栏改悬浮药丸 | `bar_h 84→72`、`bar_y = h-16-bar_h`（底部留 16px 呼吸）、胶囊圆角 `16→bh*0.5`（两端完全圆头），阴影同步用同半径；`bar_ctrl_y 37→32`、进度条 `y+68→y+56` 且厚度 4→3。内容区上边不变、下边自动上移 6px，胶囊不再贴着内容；队列弹窗按 `bar_y` 定位也自动跟随 |
+| 2026-12-01 | 侧边栏对齐 Apple Music | ① 新增 5 个导航图标（`glyph_note` 双八分音符 / `glyph_person` 人形 / `glyph_clock` 时钟 / `glyph_queue` 三条递减线 / `glyph_sliders` 三条滑块），与既有 `glyph_disc`/`glyph_heart` 同一套空心描边；② 导航行改「16px 图标 + 8 间距 + 文字」，选中时**图标变 accent**、文字仍 `c_text`（比全 accent 克制，接近 Windows 版）；③ 文字起点统一 `r.left+36`，文件夹行（无图标）也对齐同一条竖线；④ 设置行同款图标；⑤ 圆角统一 `R_MD` |
+| 2026-12-01 | 宫格快速滑动抖动修复 | 定位到三个叠加原因：① **subpixel 抖动** —— 卡片用浮点 `scroll` 定位、文字用 `as i32` 取整，同一张卡片的底和字差 0~1px 且随滚动变化，全部滚动取值统一 `.round()` 对齐整像素（10 处）；② **缓动追不上** —— 滚轮每档 78px、位置每帧只追 32%，快速连滚变成"猛冲+急停"，`wheel_grid/list/queue` 改为**立即到位**（与主流播放器一致），缓动只留给滚动条拖拽；③ **封面渐进填充** —— `COVER_CACHE_MAX 16` 少于一屏 28 张、`COVER_PENDING_MAX 1` 每帧只解一张，滚动时大量灰底，改成 **24 张 + 4 并发 + 滚动中不派活**（滚动优先），停下后一次补齐。稳态 +0.8MB（8.4 → 9.2MB） |
+| 2026-12-01 | UI 重构（Apple 设计语言 + Lycia 参考） | ① **新增 `theme::scale` 设计标尺**：圆角 R_SM/MD/LG/XL=6/8/12/16、间距 S1..S6=4/8/12/16/24/32、字号 F_XS..F_XXL=11/12/13/15/20/28、字重 400/500/600/700，绘制代码不再写裸字面量；② 网格对齐：TITLE_H 44→48（搜索框 y 9→11 同步）、ROW_H 54→52、CTX_ITEM_H 40→36、LYR_SLOT 46→52；③ 侧栏：行圆角 10→8、文字 12→13、选中 700→600、未选中 600→**500**、分组标题 10→11、计数 10→11；④ 顶栏：应用名 12→13、圆点 7→8、搜索胶囊改**全圆角**（h/2）；⑤ 列表行：当前曲圆点改**三根高低竖条**（Apple 正在播放指示）、时长去掉 accent、全行字号/字重收编标尺；⑥ 表头 10/600→11/**500**；⑦ 卡片：悬停光晕 12%→**60%**（原值过亮）、标题 600→500；⑧ 底栏封面圆角 10→8、曲名 600→500 |
+| 2026-12-01 | ReplayGain 音量均衡 | `Track.gain`（dB）：FLAC 读 Vorbis Comment 的 `REPLAYGAIN_TRACK_GAIN`，其它格式用 symphonia 的原始标签键；`scan.bin` 升到 **SCN2**（旧缓存自动作废一次）；`Shared.rg` 原子系数在播放回调里与音量、淡入淡出相乘，**上限锁 1.0（只衰减不放大）**，任何标签值都不会削波；`Config.replay_gain` 开关 + 设置页新增「播放」分组（id 66），切换立即对当前曲目生效。内存 +4B/曲目，CPU 每样本 +1 次乘法 |
+| 2026-12-01 | 队列持久化（重启恢复队列 + 位置） | `Config` 新增 `queue`（路径数组）/ `queue_pos` / `queue_ms`；`persist_queue` 在退出与隐藏到托盘时写入（存路径不存下标）；`restore_queue` 在曲库扫描完成后映射回下标并恢复 `current` + 歌词，**不自动播放**；`resume_ms` + `shown_elapsed_ms` 让三个页面显示上次位置；`app::toggle_play` 统一四个播放入口，恢复态第一次点播放会 `play_at` + `seek` 从原位继续 |
 | 2026-11-29 | content.rs 拆出 library 一族 | `draw_track_list` / `draw_table` / `draw_grid` / `draw_album_list` / `draw_queue_table` / `draw_table_header` 共 487 行迁到新建 `ui/library.rs`（512 行）；`content.rs` 1087 → **597 行**，只剩页面分派、库头、空态、A-Z、定位与全部 `hit_*`；对外 API 用 `pub(crate) use` 转出，调用方零改动；纯平移，行为不变 |
 | 2026-11-29 | P2-2 封面取色渐变 | `ImmBg::ensure` 在模糊后统计平均色 → 以亮度为轴提饱和 1.5 倍 → 左上到右下对角渐变（暗部 ×0.55）以 32% 比例混进缓存位图；`paint` 仍是一次 `StretchBlt`，没有新增纹理也没有逐帧运算。36000 像素只在切封面时算一次 |
 | 2026-11-29 | P2-4 迷你窗（迷你模式） | 新增 `ui/mini.rs`：340×120 卡片，封面 72 + 曲名/歌手 + 进度 + 上/播/下 + 还原键（id 80–83）；`State.mini` 控制，`paint_all` 最前分支直接画卡片并返回；`set_mini_mode` 保存窗口盒 → `SetWindowPos(TOPMOST)` 缩窗、隐藏原生搜索框子窗口、还原时 `NOTOPMOST` + 按保存的盒复位；`WM_NCHITTEST` 在迷你模式下把非控件区域判成 `HTCAPTION`（整块可拖）；`full` 判断加 `s.mini` 保证进度每帧刷新；入口 Ctrl+M 与托盘菜单「迷你模式」 |

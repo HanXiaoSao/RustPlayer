@@ -65,7 +65,7 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     let row_h = l.queue_row_h();
     let content = list.len() as f32 * row_h;
     let max = (content - view_h).max(0.0);
-    let scroll = s.queue_scroll.clamp(0.0, max);
+    let scroll = s.queue_scroll.clamp(0.0, max).round();
     if list.is_empty() {
         text(hdc, "队列是空的", (x + 18.0) as i32, (top + 22.0) as i32, c_faint(), 11, 400);
         text(hdc, "在任意列表点「播放全部」生成队列", (x + 18.0) as i32,
@@ -168,7 +168,7 @@ pub(crate) fn hit(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bool {
     if y >= top && y < r.bottom as f32 && x >= r.left as f32 && x <= r.right as f32 {
         let list = s.queue_display();
         let max = s.queue_max_scroll(l);
-        let scroll = s.queue_scroll.clamp(0.0, max);
+        let scroll = s.queue_scroll.clamp(0.0, max).round();
         let i = ((y - top + scroll) / l.queue_row_h()).floor();
         if i >= 0.0 && (i as usize) < list.len() {
             // 行尾那一小条是「移除」，其余部分仍是选中/播放

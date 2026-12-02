@@ -33,6 +33,18 @@ pub(crate) struct Track {
     pub(crate) cover_len: u32,
     /// index into State::albums, filled in by rebuild_albums()
     pub(crate) album_idx: usize,
+    /// ReplayGain 曲目增益（dB）；0.0 = 没有标签或解析失败
+    pub(crate) gain: f32,
+    /// 采样率（Hz）；0 = 未知
+    pub(crate) rate: u32,
+    /// 位深（bit）；0 = 未知
+    pub(crate) bits: u8,
+}
+
+/// `"+2.35 dB"` / `"-1.20 dB"` / `"2.35"` → f32；解析不出来就当没有标签（0 dB）。
+fn parse_gain_db(s: &str) -> f32 {
+    let first = s.trim().split_whitespace().next().unwrap_or("");
+    first.parse::<f32>().unwrap_or(0.0)
 }
 
 pub(crate) fn scan_flac(path: &str) -> Option<Track> {
@@ -57,6 +69,8 @@ pub(crate) fn scan_flac(path: &str) -> Option<Track> {
     if &sig != b"fLaC" { return None; }
 
     let (mut title, mut artist, mut album) = (String::new(), String::new(), String::new());
+    let mut gain = 0.0f32;
+    let mut bits = 0u8;
     let (mut rate, mut total) = (44100u32, 0u64);
     let (mut cover_offset, mut cover_len) = (0u64, 0u32);
 
@@ -74,6 +88,8 @@ pub(crate) fn scan_flac(path: &str) -> Option<Track> {
                 if f.read_exact(&mut s).is_err() { return None; }
                 let v = u64::from_be_bytes([s[10], s[11], s[12], s[13], s[14], s[15], s[16], s[17]]);
                 rate = (v >> 44) as u32;
+                // 这 8 字节里还压着 3bit 声道 + 5bit 位深，位深用于音质标签
+                bits = (((v >> 36) & 0x1F) + 1) as u8;
                 total = v & ((1u64 << 36) - 1);
                 f.seek(SeekFrom::Start(block_start + len as u64)).ok()?;
             }
@@ -100,6 +116,12 @@ pub(crate) fn scan_flac(path: &str) -> Option<Track> {
                             }
                             if album.is_empty() {
                                 if let Some(v) = s.strip_prefix("ALBUM=") { album = v.to_string(); }
+                            }
+                            // ReplayGain：Vorbis Comment 里的 "+2.35 dB" 文本
+                            if gain == 0.0 {
+                                if let Some(v) = s.strip_prefix("REPLAYGAIN_TRACK_GAIN=") {
+                                    gain = parse_gain_db(v);
+                                }
                             }
                             p += n;
                         }
@@ -146,6 +168,9 @@ pub(crate) fn scan_flac(path: &str) -> Option<Track> {
         duration: if rate > 0 { (total / rate as u64) as u32 } else { 0 },
         cover_offset,
         cover_len,
+        gain,
+        rate,
+        bits,
     })
 }
 
@@ -186,21 +211,31 @@ fn scan_other(path: &str) -> Option<Track> {
         .format;
 
     let (mut title, mut artist, mut album) = (String::new(), String::new(), String::new());
+    let mut gain = 0.0f32;
     if let Some(rev) = format.metadata().current() {
         for tag in rev.tags() {
-            let Some(key) = tag.std_key else { continue };
             let v = tag.value.to_string();
-            match key {
-                StandardTagKey::TrackTitle if title.is_empty() => title = v,
-                StandardTagKey::Artist if artist.is_empty() => artist = v,
-                StandardTagKey::Album if album.is_empty() => album = v,
-                _ => {}
+            if let Some(key) = tag.std_key {
+                match key {
+                    StandardTagKey::TrackTitle if title.is_empty() => title = v.clone(),
+                    StandardTagKey::Artist if artist.is_empty() => artist = v.clone(),
+                    StandardTagKey::Album if album.is_empty() => album = v.clone(),
+                    _ => {}
+                }
+            }
+            // ReplayGain 不是标准 key（MP3 的 TXXX / MP4 的自定义原子都会落到原始键名）
+            if gain == 0.0 && tag.key.eq_ignore_ascii_case("REPLAYGAIN_TRACK_GAIN") {
+                gain = parse_gain_db(&v);
             }
         }
     }
 
     let mut total_secs = 0u32;
+    let mut rate = 0u32;
+    let mut bits = 0u8;
     if let Some(t) = format.default_track() {
+        rate = t.codec_params.sample_rate.unwrap_or(0);
+        bits = t.codec_params.bits_per_sample.unwrap_or(0).min(64) as u8;
         if let (Some(n), Some(r)) = (t.codec_params.n_frames, t.codec_params.sample_rate) {
             if r > 0 {
                 total_secs = (n / r as u64).min(u32::MAX as u64) as u32;
@@ -230,6 +265,9 @@ fn scan_other(path: &str) -> Option<Track> {
         duration: total_secs,
         cover_offset,
         cover_len,
+        gain,
+        rate,
+        bits,
     })
 }
 

@@ -99,6 +99,38 @@ pub(crate) unsafe fn draw_settings(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
     }
     clip_end(g, hdc, clip);
 
+    // ---- 二级标题：播放 -----------------------------------------------
+    text(hdc, "播放", (l.main_x + 4.0) as i32,
+         l.settings_play_head_y() as i32, c_text2(), 12, 700);
+    let tb = l.settings_rg_toggle();
+    let ton = s.cfg.replay_gain;
+    let thot = s.hover_btn == 66;
+    if thot {
+        fill_round(g, tb.left as f32, tb.top as f32, (tb.right - tb.left) as f32,
+                   (tb.bottom - tb.top) as f32, 8.0, hov(14));
+    }
+    let (bx, by) = (tb.left as f32 + 12.0, (tb.top + tb.bottom) as f32 * 0.5);
+    let mut pen: *mut c_void = ptr::null_mut();
+    if GdipCreatePen1(if ton { g_accent() } else { g_mute() }, 1.4, 2, &mut pen) == 0
+        && !pen.is_null() {
+        let p = rounded_path(bx - 7.0, by - 7.0, 14.0, 14.0, 3.0);
+        GdipDrawPath(g, pen, p);
+        GdipDeletePath(p);
+        GdipDeletePen(pen);
+    }
+    if ton {
+        let mut p2: *mut c_void = ptr::null_mut();
+        if GdipCreatePen1(g_accent(), 1.8, 2, &mut p2) == 0 && !p2.is_null() {
+            GdipDrawLine(g, p2, bx - 3.5, by, bx - 0.5, by + 3.5);
+            GdipDrawLine(g, p2, bx - 0.5, by + 3.5, bx + 4.5, by - 3.5);
+            GdipDeletePen(p2);
+        }
+    }
+    text_center_y(hdc, "音量均衡（ReplayGain）", bx + 16.0, by,
+                  if ton { c_text() } else { c_text2() }, 11, 400);
+    text(hdc, "按标签把响度压到同一水平；只衰减不放大，不会削波",
+         (l.main_x + 4.0) as i32, (tb.bottom as f32 + 4.0) as i32, c_faint(), 10, 400);
+
     // ---- 二级标题：关闭窗口 -------------------------------------------
     text(hdc, "关闭窗口", (l.main_x + 4.0) as i32,
          l.settings_close_head_y() as i32, c_text2(), 12, 700);
@@ -131,7 +163,7 @@ pub(crate) unsafe fn draw_settings(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
 
     // ---- 二级标题：播放统计 -------------------------------------------
     // 只在放得下时画：窗口矮的时候宁可整块不显示，也不要叠到「关闭窗口」上
-    let sy = l.main_y + 540.0;
+    let sy = l.main_y + 600.0;
     if sy + 40.0 < l.main_y + l.main_h {
         text(hdc, "播放统计", (l.main_x + 4.0) as i32, sy as i32, c_text2(), 12, 700);
         let top = s.top_played(5);
@@ -165,6 +197,7 @@ pub(crate) fn hit_settings(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -
         } else if rect_hit(&l.settings_rescan_btn(), x, y) {
             h.btn = 22;
         }
+        if rect_hit(&l.settings_rg_toggle(), x, y) { h.btn = 66; }
         // 关闭行为三选一：btn 56 / 57 / 58
         for i in 0..3 {
             if rect_hit(&l.settings_close_opt(i), x, y) { h.btn = 56 + i as u8; }

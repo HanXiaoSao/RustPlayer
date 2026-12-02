@@ -48,7 +48,8 @@ pub(crate) enum PlayMode {
 }
 
 impl PlayMode {
-    /// 点击后进入的下一个模式
+    /// 单键轮换：列表循环 → 单曲循环 → 随机 → 列表循环。
+    /// 底栏只留一个模式键（Apple Music 的右下角那颗），三态靠图标区分。
     pub(crate) fn next(self) -> PlayMode {
         match self {
             PlayMode::Loop => PlayMode::Single,
@@ -74,6 +75,7 @@ impl PlayMode {
         }
     }
     /// 传给 glyph_mode 的图标编号
+    #[allow(dead_code)]
     pub(crate) fn icon_idx(self) -> u8 {
         match self {
             PlayMode::Loop => 0,
@@ -233,8 +235,19 @@ pub(crate) struct State {
     pub(crate) close_ask: bool,
     /// 对话框里「记住我的选择」的勾选状态
     pub(crate) close_remember: bool,
+    /// 底栏「更多」菜单是否打开，以及悬停到第几项
+    pub(crate) bar_menu: bool,
+    pub(crate) hover_bar_menu: Option<usize>,
+    /// 全窗背景渐变（上下两端）。切歌 / 换主题时重算一次，绘制时只是一次渐变填充
+    pub(crate) bg_c1: u32,
+    pub(crate) bg_c2: u32,
+    /// 宫格卡片悬停缩放：当前值与目标值（1.0 → 1.025），由 `step_anim` 缓动
+    pub(crate) card_scale: f32,
+    pub(crate) card_scale_t: f32,
     /// 迷你模式：窗口缩成 340×120 的置顶小卡片，只画播放控制
     pub(crate) mini: bool,
+    /// 恢复后、真正开始播放前要显示的播放位置（毫秒）；播放一开始就归零
+    pub(crate) resume_ms: u64,
     /// 多选集合（track 下标）。空 = 不在多选态，此时行为与单选完全一致。
     pub(crate) sel: BTreeSet<usize>,
     /// Shift 连选的锚点（上一次点击的曲目）
@@ -243,6 +256,8 @@ pub(crate) struct State {
     pub(crate) last_click: Option<(usize, u64)>,
     /// dragging the volume thumb: UI follows every move, the mixer is throttled
     pub(crate) vol_drag: bool,
+    /// 底栏音量浮层是否展开（Apple Music 那样点了喇叭才出现竖向滑轨）
+    pub(crate) vol_open: bool,
     /// 正在拖进度条：绘制读 `prog_prev` 预览，松手才真正 seek
     pub(crate) prog_drag: bool,
     /// 拖动期间的预览位置（0..1）；None = 没在拖，时间显示跟真实进度走
@@ -551,12 +566,75 @@ impl State {
     pub(crate) fn queue_max_scroll(&self, l: &Layout) -> f32 {        (self.queue_display().len() as f32 * l.queue_row_h() - l.queue_list_h()).max(0.0)
     }
 
+    /// 队列弹窗滚轮：同 wheel_grid，立即到位。
     pub(crate) fn wheel_queue(&mut self, dy: f32, max: f32) {
-        self.queue_scroll_t = (self.queue_scroll_t + dy).clamp(0.0, max);
+        self.queue_scroll = (self.queue_scroll + dy).clamp(0.0, max);
+        self.queue_scroll_t = self.queue_scroll;
         self.scroll_hold = 12;
     }
 
     /// 队列里当前曲目之后还剩几首；页脚用。
+    /// 用当前曲目的封面重算全窗背景渐变。切歌、切换主题、封面刚解码完成时都要调。
+    pub(crate) fn refresh_bg(&mut self) {
+        let Some(ai) = self.album_of_current() else { return };
+        if let Some(c) = self.covers.get(&ai) {
+            let (c1, c2) = crate::theme::bg_gradient(c.avg);
+            self.bg_c1 = c1;
+            self.bg_c2 = c2;
+        }
+    }
+
+    // ---- 队列持久化 ---------------------------------------------------
+
+    /// 把当前队列与位置写进配置。`live_ms` 传界面上显示的位置（音频时钟或恢复值）。
+    /// 存**路径**而不是下标：曲库重扫后下标会变，路径才稳定。
+    pub(crate) fn persist_queue(&mut self, live_ms: u64) {
+        self.cfg.queue = self.queue.iter()
+            .filter_map(|&i| self.tracks.get(i))
+            .map(|t| t.path.clone())
+            .collect();
+        self.cfg.queue_pos = self.current
+            .and_then(|c| self.queue.iter().position(|&x| x == c))
+            .unwrap_or(0);
+        self.cfg.queue_ms = live_ms;
+    }
+
+    /// 从配置恢复队列与播放位置。必须在曲库扫描完成之后调用（要按路径映射回下标）。
+    /// 恢复的是「停在哪里」而不是「自动开始播」——启动不该突然出声。
+    pub(crate) fn restore_queue(&mut self) {
+        if self.cfg.queue.is_empty() { return; }
+        let mut q: Vec<usize> = Vec::with_capacity(self.cfg.queue.len());
+        for p in &self.cfg.queue {
+            if let Some(i) = self.tracks.iter().position(|t| &t.path == p) {
+                q.push(i);
+            }
+        }
+        // 路径转成下标后立刻释放：1000 首约 100KB，不该常驻
+        self.cfg.queue = Vec::new();
+        let ms = self.cfg.queue_ms;
+        self.cfg.queue_ms = 0;
+        if q.is_empty() {
+            self.cfg.queue_pos = 0;
+            return;
+        }
+        self.queue = q;
+        let pos = self.cfg.queue_pos.min(self.queue.len() - 1);
+        let ti = self.queue[pos];
+        self.current = Some(ti);
+        self.resume_ms = ms;
+        self.prog_prev = None;
+        self.prog_drag = false;
+        // 歌词也跟着恢复，否则底栏有歌名、沉浸页却是空的
+        if let Some(t) = self.tracks.get(ti) {
+            self.lrc = crate::lyrics::load_lrc(&t.path);
+        }
+    }
+
+    /// 显示用的播放位置：音频时钟还没动（刚启动 / 恢复后未播）时回退到上次退出时的位置。
+    pub(crate) fn shown_elapsed_ms(&self, live: u64) -> u64 {
+        if live > 0 { live } else { self.resume_ms }
+    }
+
     /// 记一次播放：只改内存，落盘交给退出时已有的 `cfg.save()`。
     /// 存路径而不是曲目名 —— 改标签后统计不会错位。
     pub(crate) fn note_play(&mut self, ti: usize) {
@@ -648,10 +726,6 @@ impl State {
         }
         self.shuffle_pos = 0;
         self.queue.first().copied()
-    }
-
-    pub(crate) fn toggle_play_mode(&mut self) {
-        self.set_play_mode(self.play_mode.next());
     }
 
     /// 直接选中某个模式：重复选中同一模式不重置队列
@@ -991,10 +1065,36 @@ impl State {
         })
     }
 
-    /// 行 `row` 之前有多少首歌（用于显示序号，跳过分组标题）
-    pub(crate) fn track_no_before(&self, row: usize) -> usize {
-        self.rows[..row.min(self.rows.len())]
-            .iter().filter(|r| matches!(r, Row::Track(_))).count()
+    /// 当前滚动位置对应的字母槽位（A-Z 栏高亮用）。
+    /// 只做几何 + 数组索引，不跑拼音；绘制每帧调也没有可感知成本。
+    pub(crate) fn letter_at_scroll(&self, l: &crate::layout::Layout) -> Option<usize> {
+        if matches!(self.view, View::Queue | View::Settings) { return None; }
+        if self.uses_grid() {
+            // 宫格：卡片 y 单调递增，二分找滚到顶部的那一张；再用它的专辑/曲目取字母
+            let scroll = self.scroll_grid.clamp(0.0, self.grid_max_scroll(l)).round();
+            let (mut lo, mut hi) = (0usize, self.grid_len());
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                if self.grid_card_y(mid) < scroll { lo = mid + 1; } else { hi = mid; }
+            }
+            let slot = lo.min(self.grid_len().saturating_sub(1));
+            if self.view == View::Albums {
+                return self.grid_cover_of(slot).map(|_| letter_slot(self.album_letter(slot)));
+            }
+            return self.order.get(slot).copied()
+                .map(|ti| letter_slot(self.letter_of(ti)));
+        }
+        // 列表：行表已按字母排好，找到滚动位置对应的行再取该行字母
+        let max = (self.rows_h - l.list_view_h(self.view)).max(0.0);
+        let scroll = self.scroll_list.clamp(0.0, max).round();
+        let row = (scroll / l.row_h) as usize;
+        match self.rows.get(row) {
+            Some(Row::Header(gi)) => self.artist_groups.get(*gi)
+                .map(|g| letter_slot(first_letter(&g.0))),
+            Some(Row::Track(ti)) => self.tracks.get(*ti)
+                .map(|_| letter_slot(self.letter_of(*ti))),
+            _ => None,
+        }
     }
 
     pub(crate) fn album_letter(&self, ai: usize) -> char {
@@ -1391,9 +1491,18 @@ impl State {
     pub(crate) fn step_anim(&mut self) -> bool {
         let mut busy = false;
 
+        let d = self.card_scale_t - self.card_scale;
+        if d.abs() > 0.0004 {
+            // 6 帧左右收敛：太快像跳变，太慢像粘手
+            self.card_scale += d * 0.35;
+            busy = true;
+        } else {
+            self.card_scale = self.card_scale_t;
+        }
+
         let d = self.scroll_grid_t - self.scroll_grid;
         if d.abs() > 0.35 {
-            self.scroll_grid += d * 0.32;
+            self.scroll_grid += d * 0.45;
             busy = true;
         } else {
             self.scroll_grid = self.scroll_grid_t;
@@ -1401,7 +1510,7 @@ impl State {
 
         let d = self.scroll_list_t - self.scroll_list;
         if d.abs() > 0.35 {
-            self.scroll_list += d * 0.32;
+            self.scroll_list += d * 0.45;
             busy = true;
         } else {
             self.scroll_list = self.scroll_list_t;
@@ -1443,13 +1552,19 @@ impl State {
     }
 
     /// 滚轮只动目标值，画面由 step_anim 追上去，手感不生硬。
+    /// 滚轮：**立即到位，不做缓动**。
+    /// 之前是「目标跳 78px、位置每帧追 45%」，快速连滚时就是猛冲加急停，
+    /// 看起来像卡片在抖。滚轮本来就该跟手；缓动只留给滚动条拖拽。
     pub(crate) fn wheel_grid(&mut self, dy: f32, max: f32) {
-        self.scroll_grid_t = (self.scroll_grid_t + dy).clamp(0.0, max);
+        self.scroll_grid = (self.scroll_grid + dy).clamp(0.0, max);
+        self.scroll_grid_t = self.scroll_grid;
         self.scroll_hold = 12;
     }
 
+    /// 列表滚轮：同 wheel_grid，立即到位。
     pub(crate) fn wheel_list(&mut self, dy: f32, max: f32) {
-        self.scroll_list_t = (self.scroll_list_t + dy).clamp(0.0, max);
+        self.scroll_list = (self.scroll_list + dy).clamp(0.0, max);
+        self.scroll_list_t = self.scroll_list;
         self.scroll_hold = 12;
     }
 
@@ -1472,12 +1587,14 @@ impl State {
     }
 
     /// 封面缓存上限（张）。每张 160×160×4 = 100KB。
-    /// 宫格一屏 6 列 × 2 行 = 12 张，留 4 张给下一行 → 16 × 100KB = 1.6MB，
-    /// 滚动时下半屏已经备好图；退出宫格后（want ≤ 2）会整批清掉，列表态只留 100KB。
-    const COVER_CACHE_MAX: usize = 16;
-    /// 同时解码的任务数。**必须是 1**：一张 1500px 原图解码瞬时 ≈ 8MB，
-    /// 并发 2 就已经吃掉 16MB，峰值直接击穿预算。
-    const COVER_PENDING_MAX: usize = 1;
+    /// 一屏最多 7 列 × 4 行 ≈ 28 张，16 张时滚动中总有卡片只有灰底，
+    /// 停下才慢慢填——那正是「宫格滑动抖」的观感来源。24 张 + 滚动中不派活，
+    /// 稳态 +0.8MB（8.4 → 9.2MB），仍在 10MB 预算内。
+    const COVER_CACHE_MAX: usize = 24;
+    /// 同时解码的任务数。解码已经改成 WIC 流式（固定 64KB 缓冲、输出 100KB 瓦片），
+    /// 不再有「一张原图 8MB」的瞬时峰值，所以可以并行几张把灰底快速填满。
+    /// 4 张 = 400KB 峰值，换来滚动时几乎看不到空卡片。
+    const COVER_PENDING_MAX: usize = 4;
     /// 单张封面的字节上限。原图再大也不会进内存（`GdipLoadImageFromStream` 会整张解出来）
     const COVER_BYTES_MAX: u32 = 6_000_000;
 
@@ -1496,6 +1613,12 @@ impl State {
             if !self.want.contains(&done.album) { continue; }
             if let Some(c) = unsafe { Cover::new(done.pix, self.cover_seq) } {
                 self.cover_seq += 1;
+                // 当前曲的封面刚到：顺手刷新整窗背景渐变
+                if self.album_of_current() == Some(done.album) {
+                    let (c1, c2) = crate::theme::bg_gradient(c.avg);
+                    self.bg_c1 = c1;
+                    self.bg_c2 = c2;
+                }
                 self.covers.insert(done.album, c);
             }
         }
@@ -1523,7 +1646,12 @@ impl State {
             }
         }
 
-        // 只在有空位时派活。`COVER_PENDING_MAX` 固定为 1：多一张并发就多一份解码峰值。
+        // 滚动未停时不派新活：解码会和 UI 抢 CPU，滚动优先于填充。
+        // 停下后（scroll == scroll_t）下一次 tick 会一次性补齐。
+        let scrolling = (self.scroll_grid - self.scroll_grid_t).abs() > 0.5
+            || (self.scroll_list - self.scroll_list_t).abs() > 0.5;
+        if scrolling { return; }
+
         if self.pending.len() < Self::COVER_PENDING_MAX {
             for &ai in &self.want {
                 if self.pending.len() >= Self::COVER_PENDING_MAX { break; }

@@ -72,7 +72,7 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, a: &Audio, l: &La
     let total = s.current.and_then(|i| s.tracks.get(i)).map(|t| t.duration).unwrap_or(0);
     let elapsed = match s.prog_prev {
         Some(p) if s.prog_drag => (p * total as f32) as u32,
-        _ => (a.shared.elapsed_ms() / 1000) as u32,
+        _ => (s.shown_elapsed_ms(a.shared.elapsed_ms()) / 1000) as u32,
     };
     let pct = if total > 0 { (elapsed as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
     let pw = (l.w - TEXT_X - PAD - 24.0).max(40.0);

@@ -6,8 +6,8 @@ use winapi::ctypes::c_void;
 use winapi::shared::windef::HDC;
 use crate::render::cover::Cover;
 use crate::render::elevate::{elevate, Level};
-use crate::render::gfx::{COVER_RADIUS, ellipsize, fill_round, glyph_disc, glyph_play, text};
-use crate::theme::{c_mute, c_text, c_text2, g_accent, g_mute, ga, hov, th};
+use crate::render::gfx::{cover_placeholder, COVER_RADIUS, ellipsize, fill_round, glyph_play, text};
+use crate::theme::{c_mute, c_text, c_text2, g_accent, ga, hov, th};
 
 /// 一张卡片的全部可变信息。位置与尺寸由 `State::grid_card_x/y` 与本帧滚动量算出，
 /// 文字由调用方按 `GridKind` 取好，卡片自己不再读 `State`。
@@ -23,30 +23,37 @@ pub(crate) struct Card<'a> {
     pub(crate) pressed: bool,
     /// 滚动动画期间跳过阴影（每张卡 8 次贴图，一屏 20 张是滚动时最大的单项开销）
     pub(crate) anim: bool,
+    /// 悬停缩放系数（1.0 = 常态，1.025 = 悬停）。围绕卡片原中心放大
+    pub(crate) scale: f32,
 }
 
 pub(crate) unsafe fn card(g: *mut c_void, hdc: HDC, c: &Card) {
-    let (x, y, cw) = (c.x, c.y, c.w);
+    // 围绕原中心缩放：封面放大而卡片锚点不动，视觉上"浮起"而不是"挤开邻居"
+    let sc = c.scale.clamp(1.0, 1.06);
+    let cw = c.w * sc;
+    let x = c.x + (c.w - cw) * 0.5;
+    let y = c.y + (c.w - cw) * 0.5;
 
     // 阴影先画，hover 光晕再盖上去，避免光晕被阴影压出一块硬边
     if !c.anim {
         elevate(g, x, y, cw, cw, COVER_RADIUS, Level::Card);
     }
     if c.hover {
-        fill_round(g, x - 6.0, y - 6.0, cw + 12.0, cw + 12.0, 16.0, hov(th().chip_a));
+        // 光晕减到六成：原来 12% 在深色底上过亮，卡片会被一圈灰雾框住
+        fill_round(g, x - 6.0, y - 6.0, cw + 12.0, cw + 12.0, 16.0, hov(th().chip_a * 6 / 10));
     }
     if let Some(cv) = c.cover {
         cv.paint(g, x, y, cw, COVER_RADIUS);
     } else {
-        fill_round(g, x, y, cw, cw, COVER_RADIUS, hov(th().chip_a));
-        glyph_disc(g, x + cw * 0.5, y + cw * 0.5, 18.0, g_mute());
+        // 宫格没有封面时同样给占位卡：灰底圆点在大尺寸卡片上尤其空
+        cover_placeholder(g, hdc, x, y, cw, COVER_RADIUS, c.label);
     }
 
     // 标题右侧给"正在播放"的小圆点留位，避免盖住最后一个字
     let tw = (cw - if c.playing { 14.0 } else { 0.0 }) as i32;
-    let name = ellipsize(hdc, c.label, 13, 600, tw);
+    let name = ellipsize(hdc, c.label, 13, 500, tw);
     text(hdc, &name, x as i32, (y + cw + 10.0) as i32,
-         if c.hover || c.playing { c_text() } else { c_text2() }, 13, 600);
+         if c.hover || c.playing { c_text() } else { c_text2() }, 13, 500);
     let artist = ellipsize(hdc, c.sub, 11, 400, cw as i32);
     text(hdc, &artist, x as i32, (y + cw + 28.0) as i32, c_mute(), 11, 400);
     if c.playing {

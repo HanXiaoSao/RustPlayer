@@ -14,7 +14,8 @@ use std::time::UNIX_EPOCH;
 
 use crate::flac::Track;
 
-const MAGIC: [u8; 4] = *b"SCN1";
+// 版本号：字段布局变化就改这里，旧缓存自动作废（宁可慢一次，不要错位）
+const MAGIC: [u8; 4] = *b"SCN3";
 /// 条目上限：防止异常曲库把缓存文件写爆（6 万首 ≈ 12MB 磁盘）
 const MAX_ENTRIES: usize = 60_000;
 /// 单个字符串字段的上限（路径 / 标签不会有 4KB）
@@ -26,6 +27,10 @@ pub(crate) struct Entry {
     pub(crate) duration: u32,
     pub(crate) cover_offset: u64,
     pub(crate) cover_len: u32,
+    /// ReplayGain 曲目增益（dB）
+    pub(crate) gain: f32,
+    pub(crate) rate: u32,
+    pub(crate) bits: u8,
     pub(crate) title: String,
     pub(crate) artist: String,
     pub(crate) album: String,
@@ -49,6 +54,9 @@ impl Entry {
             duration: t.duration,
             cover_offset: t.cover_offset,
             cover_len: t.cover_len,
+            gain: t.gain,
+            rate: t.rate,
+            bits: t.bits,
             title: t.title.clone(),
             artist: t.artist.clone(),
             album: t.album.clone(),
@@ -65,6 +73,9 @@ impl Entry {
             duration: self.duration,
             cover_offset: self.cover_offset,
             cover_len: self.cover_len,
+            gain: self.gain,
+            rate: self.rate,
+            bits: self.bits,
             album_idx: 0,
         }
     }
@@ -95,17 +106,20 @@ pub(crate) fn load() -> HashMap<String, Entry> {
     if r.read_exact(&mut magic).is_err() || magic != MAGIC { return map; }
     loop {
         let Some(p) = read_str(&mut r) else { break };
-        let mut buf = [0u8; 32];
+        let mut buf = [0u8; 41];
         if r.read_exact(&mut buf).is_err() { break; }
         let size = u64::from_le_bytes(buf[0..8].try_into().unwrap());
         let mtime = u64::from_le_bytes(buf[8..16].try_into().unwrap());
         let duration = u32::from_le_bytes(buf[16..20].try_into().unwrap());
         let cover_offset = u64::from_le_bytes(buf[20..28].try_into().unwrap());
         let cover_len = u32::from_le_bytes(buf[28..32].try_into().unwrap());
+        let gain = f32::from_le_bytes(buf[32..36].try_into().unwrap());
+        let rate = u32::from_le_bytes(buf[36..40].try_into().unwrap());
+        let bits = buf[40];
         let Some(title) = read_str(&mut r) else { break };
         let Some(artist) = read_str(&mut r) else { break };
         let Some(album) = read_str(&mut r) else { break };
-        map.insert(p, Entry { size, mtime, duration, cover_offset, cover_len,
+        map.insert(p, Entry { size, mtime, duration, cover_offset, cover_len, gain, rate, bits,
                               title, artist, album });
         if map.len() >= MAX_ENTRIES { break; }
     }
@@ -132,6 +146,9 @@ pub(crate) fn save(map: &HashMap<String, Entry>, keep: &HashSet<String>) {
                 && w.write_all(&e.duration.to_le_bytes()).is_ok()
                 && w.write_all(&e.cover_offset.to_le_bytes()).is_ok()
                 && w.write_all(&e.cover_len.to_le_bytes()).is_ok()
+                && w.write_all(&e.gain.to_le_bytes()).is_ok()
+                && w.write_all(&e.rate.to_le_bytes()).is_ok()
+                && w.write_all(&[e.bits]).is_ok()
                 && write_str(&mut w, &e.title).is_ok()
                 && write_str(&mut w, &e.artist).is_ok()
                 && write_str(&mut w, &e.album).is_ok();

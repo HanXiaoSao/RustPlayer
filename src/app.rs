@@ -14,7 +14,7 @@ use crate::audio::Audio;
 use crate::flac::{is_supported, scan_track};
 use crate::layout::Layout;
 use crate::lyrics::load_lrc;
-use crate::state::{PlayMode, State, View, rebuild_albums};
+use crate::state::{PlayMode, Row, State, View, rebuild_albums};
 
 /// Depth-first walk over a music folder (all formats symphonia can decode). DirEntry::file_type does not follow
 /// reparse points, so a junction pointing back up the tree cannot loop us; the
@@ -269,6 +269,8 @@ pub(crate) fn play_at(state: &Rc<RefCell<State>>, audio: &Audio, idx: usize) {
     let path = s.tracks[idx].path.clone();
     // 播放计数：只在这里加，自动续播也会经过，所以「听了几次」是准的
     s.note_play(idx);
+    // 真正开播了：恢复位置作废，界面改看音频时钟
+    s.resume_ms = 0;
     // 托盘悬浮提示跟着当前曲目走（切歌即更新，不必等用户hover）
     let tip = {
         let t = &s.tracks[idx];
@@ -280,15 +282,47 @@ pub(crate) fn play_at(state: &Rc<RefCell<State>>, audio: &Audio, idx: usize) {
     if s.view == View::Recent { s.refresh_order(); }
     // 把当前行滚进视口：用真实视口高度 + 分组行位置，不再按假窗口 1280×800 猜
     s.ensure_visible(idx);
+    // 切歌立即换整窗背景色；封面若还没解码，`sync_covers` 会在完成时补一次
+    s.refresh_bg();
+    // ReplayGain：开着就按标签衰减到统一响度。上限 1.0 —— 只衰减不放大，
+    // 任何标签值都不会让样本越界削波。
+    let rg = if s.cfg.replay_gain {
+        let db = s.tracks.get(idx).map(|t| t.gain).unwrap_or(0.0);
+        if db == 0.0 { 1.0 } else { 10f32.powf(db / 20.0).min(1.0) }
+    } else {
+        1.0
+    };
     drop(s);
     // 先递增 gen（让旧曲目的解码立刻退出），再清时钟/缓冲，避免新曲目从旧进度开始
     audio.shared.gen.fetch_add(1, Ordering::Relaxed);
     audio.shared.reset_for_track();
     audio.shared.cv.notify_all();
+    audio.shared.set_rg(rg);
     audio.shared.playing.store(true, Ordering::Relaxed);
     let _ = audio.tx.send(path);
     unsafe { crate::tray::set_tip(crate::l_hwnd(), &tip); }
     }
+
+/// 播放 / 暂停。若刚从配置恢复、音频线程还没加载过曲目，先按**恢复位置**起播，
+/// 否则只翻转 `playing`（普通暂停 / 继续）。
+/// 调用方必须不持有 `State` 借用。
+pub(crate) fn toggle_play(state: &Rc<RefCell<State>>, audio: &Audio) {
+    let playing = audio.shared.playing.load(Ordering::Relaxed);
+    if !playing {
+        let (resume, cur) = {
+            let s = state.borrow();
+            (s.resume_ms, s.current)
+        };
+        if resume > 0 {
+            if let Some(ti) = cur {
+                play_at(state, audio, ti);
+                audio.shared.seek(resume);
+                return;
+            }
+        }
+    }
+    audio.shared.playing.store(!playing, Ordering::Relaxed);
+}
 
 pub(crate) fn now_ms() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -349,8 +383,23 @@ pub(crate) fn want_set(s: &State, l: &Layout) -> Vec<usize> {
             }
         }
     }
-    // 所有列表（歌曲表 / 搜索结果 / 专辑总览）都不再画封面，
-    // 因此非宫格视图的 `want` 只剩「当前播放的专辑」一张 → 稳态封面内存 ~100KB。
+    // 列表视图的行首也有 30px 缩略图：收集可见行（上下各预取 2 行）的专辑。
+    // 24 张缓存刚好覆盖一屏，滚动中不派活，所以不会 churn。
+    if !s.uses_grid()
+        && !matches!(s.view, View::Settings | View::Playlists | View::Artists | View::Albums) {
+        let pad = crate::layout::ROW_H * 2.0;
+        let top = -pad;
+        let bot = l.list_view_h(s.view) + pad;
+        for (i, row) in s.rows.iter().enumerate() {
+            let Row::Track(ti) = row else { continue };
+            let y = s.row_y.get(i).copied().unwrap_or(0.0) - s.scroll_list;
+            if y + crate::layout::ROW_H > top && y < bot {
+                if let Some(t) = s.tracks.get(*ti) { w.push(t.album_idx); }
+            }
+        }
+    }
+    w.sort_unstable();
+    w.dedup();
     w
 }
 

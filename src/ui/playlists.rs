@@ -72,7 +72,9 @@ pub(crate) unsafe fn pl_head(g: *mut c_void, hdc: HDC, s: &State, l: &Layout,
         text(hdc, &t, x0 as i32, (l.main_y + 6.0) as i32, c_text(), 22, 700);
     }
     let sb = ellipsize(hdc, sub, 11, 400, title_max.max(100));
-    text_center_y(hdc, &sb, x0, l.main_y + 38.0, c_mute(), 11, 400);
+    // 22px 标题从 main_y+6 起、实际占约 30px，副标题放 38 会压到标题下缘（差 2px）。
+    // 挪到 46：标题底 36、副标题顶 40，留 4px 呼吸。
+    text_center_y(hdc, &sb, x0, l.main_y + 46.0, c_mute(), 11, 400);
 }
 
 /// 歌单总览：一行一个歌单，悬停露删除键，右上是「新建歌单」。

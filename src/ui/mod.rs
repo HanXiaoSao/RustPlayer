@@ -78,6 +78,7 @@ pub(crate) fn hit_test(s: &State, l: &Layout, x: f32, y: f32) -> Hit {
         return h;
     }
     if top_bar::hit(s, l, x, y, &mut h) { return h; }
+    // 底栏按当前滑出位置命中：收起来的那半条点不到（与绘制共用 Layout::slid）
     player_bar::hit_artwork(s, l, x, y, &mut h);
     sidebar::hit(s, l, x, y, &mut h);
     player_bar::hit_transport(s, l, x, y, &mut h);

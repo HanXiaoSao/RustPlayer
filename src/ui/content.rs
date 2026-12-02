@@ -3,10 +3,11 @@ use std::ptr;
 use winapi::ctypes::c_void;
 use winapi::shared::windef::HDC;
 use crate::render::elevate::{elevate, Level};
-use crate::render::gfx::{GdipCreatePen1, GdipDeletePath, GdipDeletePen, GdipDrawLine, GdipDrawPath, clip_begin, clip_end, ellipse_path, ellipsize, fill_round, glyph_disc, glyph_play, text, text_center_y, text_w};
+use crate::render::gfx::{GdipCreatePen1, GdipDeletePath, GdipDeletePen, GdipDrawLine, GdipDrawPath, clip_begin, clip_end, ellipse_path, ellipsize, fill_round, glyph_note, glyph_play, text, text_center_y, text_w};
 use crate::layout::{Layout, rect, rect_hit};
 use crate::state::{Mode, Row, SortKey, State, View};
-use crate::theme::{c_accent, c_dim, c_faint, c_mute, c_text, c_text2, control_fill, g_accent, g_dim, g_mute, g_text, ga, hov, th};
+use crate::theme::scale::F_LG;
+use crate::theme::{c_accent, c_dim, c_faint, c_mute, c_text, c_text2, control_fill, g_accent, g_dim, g_text, ga, hov, th};
 use crate::ui::Hit;
 
 // 拆出去的页面：对外 API 保持不变，调用方仍走 `content::draw_playlists` 等
@@ -15,7 +16,9 @@ pub(crate) use crate::ui::artists::draw_artists;
 pub(crate) use crate::ui::playlists::draw_playlists;
 
 /// 库头「播放全部」：标题右侧唯一的主操作键（模式切换只在底栏，不再重复出现）。
-pub(crate) unsafe fn draw_play_all(g: *mut c_void, s: &State, l: &Layout) {
+/// 宽窗给 accent 实心胶囊（图标 + 「播放」），窄窗退化成图标键——主操作必须在
+/// 视觉上压过排序/视图切换，否则整页没有落点（对标铃音的红色播放条）。
+pub(crate) unsafe fn draw_play_all(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     if !s.has_visible() {
         return;
     }
@@ -23,31 +26,52 @@ pub(crate) unsafe fn draw_play_all(g: *mut c_void, s: &State, l: &Layout) {
     let (bx, by) = (b.left as f32, b.top as f32);
     let (bw, bh) = ((b.right - b.left) as f32, (b.bottom - b.top) as f32);
     let hot = s.hover_btn == 27 || s.pressed_btn == 27;
-    // 静息也给一层极淡底盘：否则 13px 灰三角浮在白卡上像渲染残留
-    fill_round(g, bx, by, bw, bh, 9.0,
-               control_fill(hot, s.pressed_btn == 27));
-    glyph_play(g, bx + bw * 0.5 + 1.0, by + bh * 0.5, 14.0,
-               if hot { g_accent() } else { g_dim() });
+    let press = s.pressed_btn == 27;
+    if l.head_compact() {
+        fill_round(g, bx, by, bw, bh, 9.0, control_fill(hot, press));
+        glyph_play(g, bx + bw * 0.5 + 1.0, by + bh * 0.5, 14.0,
+                   if hot { g_accent() } else { g_dim() });
+        return;
+    }
+    let a = if press { 208 } else if hot { 255 } else { 240 };
+    fill_round(g, bx, by, bw, bh, bh * 0.5, ga(a, th().accent));
+    let fg = ga(255, th().on_accent);
+    glyph_play(g, bx + 24.0, by + bh * 0.5, 12.0, fg);
+    text_center_y(hdc, "播放", bx + 40.0, by + bh * 0.5, fg, 12, 600);
 }
 
 /// 歌单页的胶囊键：accent 实心是主操作（播放全部），其余是描边幽灵键。
 pub(crate) unsafe fn draw_library_header(g: *mut c_void, hdc: HDC, s: &State, l: &Layout,
                                 title: &str, sub: &str) {
+    // 层级页（专辑/歌单）的返回键由 `draw_track_list` / `draw_playlists` 自己画，
+    // 这里只负责普通列表页的标题；`tx0` 保留是为了以后加面包屑时统一入口。
+    let tx0 = l.main_x + 4.0;
+
     // 标题既不能压到右侧的视图切换按钮，也不能长过原来的 164px 上限
     let title_max = ((l.toggle_btn().left as f32 - l.main_x - 16.0).clamp(80.0, 164.0)) as i32;
     let title = ellipsize(hdc, title, 22, 700, title_max.max(80));
-    let sub = ellipsize(hdc, sub, 11, 400, title_max.max(80));
-    text(hdc, &title, (l.main_x + 4.0) as i32,
+    // 副标题：队列页没有「播放全部」胶囊，从常规左缘起画；其余页面排在胶囊右侧
+    let queue_page = s.view == View::Queue;
+    let sub_x = if queue_page { tx0 } else { l.head_sub_left() };
+    // 队列页右上角有「清空队列」胶囊（content_right()-96, 96×30），
+    // 副标题右缘必须停在它左边，不能一路吃到 content_right
+    let sub_max = if queue_page {
+        (l.queue_page_clear_btn().left as f32 - sub_x - 12.0).max(40.0) as i32
+    } else {
+        l.head_sub_max() as i32
+    };
+    let sub = ellipsize(hdc, sub, 11, 400, sub_max);
+    text(hdc, &title, tx0 as i32,
          (l.main_y + crate::layout::HEAD_TITLE_TOP) as i32, c_text(), 22, 700);
     // 副标题与模式组、视图/排序共用同一条控制行中线
-    text_center_y(hdc, &sub, (l.main_x + 4.0) as f32,
+    text_center_y(hdc, &sub, sub_x,
                   l.main_y + crate::layout::HEAD_ROW_TOP + crate::layout::HEAD_ROW_H * 0.5,
                   c_mute(), 11, 400);
 
     // 队列页没有"播放全部 / 视图切换 / 排序"：队列顺序不可被改写
     if s.view == View::Queue { return; }
 
-    draw_play_all(g, s, l);
+    draw_play_all(g, hdc, s, l);
 
     // view mode toggle: four squares / three lines
     {
@@ -81,7 +105,7 @@ pub(crate) unsafe fn draw_library_header(g: *mut c_void, hdc: HDC, s: &State, l:
     let bhot = s.hover_btn == 7 || s.menu_open;
     let bpress = s.pressed_btn == 7;
     fill_round(g, b.left as f32, b.top as f32, (b.right - b.left) as f32,
-               (b.bottom - b.top) as f32, 8.0,
+               (b.bottom - b.top) as f32, 6.0,
                control_fill(bhot, bpress));
     // 常用宽度显示「排序：xxx」；窄窗只留排序值，96 宽也放得下并居中
     let key = s.sort.label();
@@ -168,8 +192,9 @@ pub(crate) unsafe fn draw_empty_state(g: *mut c_void, hdc: HDC, s: &State, l: &L
     let mid = l.main_y + l.head_h + (l.main_h - l.head_h) * 0.5;
     let cx = l.main_x + l.main_w * 0.5;
 
-    fill_round(g, cx - 30.0, mid - 122.0, 60.0, 60.0, 30.0, hov(th().chip_a));
-    glyph_disc(g, cx, mid - 92.0, 13.0, g_mute());
+    // 空态：一颗双八分音符放进 68px 圆底，比原来的小圆盘更像"这里本该有歌"
+    fill_round(g, cx - 34.0, mid - 126.0, 68.0, 68.0, 34.0, hov(th().chip_a));
+    glyph_note(g, cx, mid - 92.0, 24.0, g_dim());
 
     let tw = text_w(hdc, title, 17, 600) as f32;
     text(hdc, title, (cx - tw * 0.5) as i32, (mid - 46.0) as i32, c_text(), 17, 600);
@@ -289,30 +314,42 @@ pub(crate) unsafe fn draw_az_rail(g: *mut c_void, hdc: HDC, s: &State, l: &Layou
     }
     // 27 个字母要全部放得下：槽高不足时先降字号，再不够就隔一个显示
     let slot_h = h / n as f32;
-    let size = if slot_h >= 17.0 { 10 } else if slot_h >= 13.0 { 9 } else { 8 };
+    let base_size = if slot_h >= 17.0 { 10 } else if slot_h >= 13.0 { 9 } else { 8 };
     let step = if slot_h < 10.0 { 2 } else { 1 };
+    // 当前滚动位置对应的字母：放大到 F_LG 并转 accent（悬停仍优先）
+    let at = s.letter_at_scroll(l);
     let clip = clip_begin(g, hdc, area.left as f32, area.top as f32,
                           (area.right - area.left) as f32, h);
     let mut i = 0;
     while i < n {
         let slot = l.az_slot(area, i, n);
         let hot = s.hover_letter == Some(i) && avail[i];
-        if hot {
-            fill_round(g, slot.left as f32 + 2.0, slot.top as f32 + 0.5, 14.0,
-                       (slot.bottom - slot.top) as f32 - 1.0, 6.0, control_fill(true, false));
+        let current = at == Some(i) && avail[i];
+        if hot || current {
+            // 当前字母用极淡的 accent 底，悬停键用中性底：两者一眼能区分
+            let bg = if current && !hot {
+                ga(26, th().accent)
+            } else {
+                control_fill(true, false)
+            };
+            fill_round(g, slot.left as f32 + 1.0, slot.top as f32 + 0.5, 16.0,
+                       (slot.bottom - slot.top) as f32 - 1.0, 6.0, bg);
         }
         let col = if !avail[i] {
             c_faint()
-        } else if hot {
+        } else if hot || current {
             c_accent()
         } else {
             c_dim()
         };
         let label = AZ_LETTERS[i];
-        let tw = text_w(hdc, label, size, 600) as f32;
+        // 当前字母放大一档（F_LG），其余保持基础字号
+        let size = if current { F_LG } else { base_size };
+        let weight = if hot || current { 600 } else { 400 };
+        let tw = text_w(hdc, label, size, weight) as f32;
         // 槽内垂直居中（原来固定 +3，最后一个字母会掉到卡片圆角外）
         text_center_y(hdc, label, slot.left as f32 + 9.0 - tw * 0.5,
-                      (slot.top + slot.bottom) as f32 * 0.5, col, size, 600);
+                      (slot.top + slot.bottom) as f32 * 0.5, col, size, weight);
         i += step;
     }
     clip_end(g, hdc, clip);
@@ -472,7 +509,7 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
     if s.uses_grid() {
         // the painter clips at grid_y; the hit test has to as well, or a click in
         // the header lands on a card that is only half scrolled into view
-        let scroll = s.scroll_grid.clamp(0.0, s.grid_max_scroll(l));
+        let scroll = s.scroll_grid.clamp(0.0, s.grid_max_scroll(l)).round();
         let top = l.grid_y();
         let bottom = l.grid_y() + l.grid_view_h();
         if y >= top && y <= bottom {
@@ -498,7 +535,7 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
         let top = l.table_top(View::Queue) + 38.0;
         let n = s.queue_display().len();
         let max = (n as f32 * l.row_h - l.list_view_h(View::Queue)).max(0.0);
-        let scroll = s.scroll_list.clamp(0.0, max);
+        let scroll = s.scroll_list.clamp(0.0, max).round();
         if y >= top && y < l.main_y + l.main_h && x >= l.main_x - 4.0 && x < l.main_x + l.main_w {
             let rel = y - top + scroll;
             if rel >= 0.0 && rel < n as f32 * l.row_h {
@@ -520,7 +557,7 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
         // 歌手总览：行高/行距与绘制共用 `pl_row*`，点一下进歌手详情
         let top = l.pl_rows_top();
         let n = s.artists.len();
-        let scroll = s.scroll_list.clamp(0.0, l.pl_max_scroll(n));
+        let scroll = s.scroll_list.clamp(0.0, l.pl_max_scroll(n)).round();
         if y >= top && x >= l.main_x - 4.0 && x < l.main_x + l.main_w {
             for i in 0..n {
                 let mut r = l.pl_row(i);
@@ -536,7 +573,7 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
         // 歌单总览：行 + 行尾删除键，和绘制用同一份 row/scroll
         let top = l.pl_rows_top();
         let n = s.cfg.playlists.len();
-        let scroll = s.scroll_list.clamp(0.0, l.pl_max_scroll(n));
+        let scroll = s.scroll_list.clamp(0.0, l.pl_max_scroll(n)).round();
         if y >= top && x >= l.main_x - 4.0 && x < l.main_x + l.main_w {
             for i in 0..n {
                 let mut r = l.pl_row(i);
@@ -559,7 +596,7 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
         let top = l.table_top(View::Albums) + 38.0;
         let max = (s.album_order.len() as f32 * l.row_h
             - l.list_view_h(View::Albums)).max(0.0);
-        let scroll = s.scroll_list.clamp(0.0, max);
+        let scroll = s.scroll_list.clamp(0.0, max).round();
         if y >= top && y < l.main_y + l.main_h && x >= l.main_x - 4.0 && x < l.main_x + l.main_w {
             let i = ((y - top + scroll) / l.row_h).floor();
             if i >= 0.0 && (i as usize) < s.album_order.len() {
@@ -572,7 +609,7 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
     {
         let top = l.list_top(s.view);
         let max = (s.rows_h - l.list_view_h(s.view)).max(0.0);
-        let scroll = s.scroll_list.clamp(0.0, max);
+        let scroll = s.scroll_list.clamp(0.0, max).round();
         if y >= top && y < l.main_y + l.main_h && x >= l.main_x - 4.0 && x < l.main_x + l.main_w {
             let rel = y - top + scroll;
             if rel >= 0.0 && rel < s.rows_h {

@@ -61,6 +61,8 @@ pub(crate) struct Cover {
     /// GdipCreateBitmapFromScan0 borrows this buffer: it must outlive the image
     pub(crate) _pix: Vec<u8>,
     pub(crate) id: usize,
+    /// 平均色（解码时顺手算一次），全窗背景渐变用它
+    pub(crate) avg: (u8, u8, u8),
 }
 
 impl Cover {
@@ -70,7 +72,17 @@ impl Cover {
         let hr = GdipCreateBitmapFromScan0(COVER_PX, COVER_PX, COVER_PX * 4, 0x0026_200A,
             pix.as_ptr() as *mut u8, &mut img);
         if hr != 0 || img.is_null() { return None; }
-        Some(Cover { img, _pix: pix, id })
+        // 平均色：25600 像素一遍累加，约 0.05ms，只在解码时跑一次。
+        // 全窗背景渐变靠它，省得每帧再去读位图。
+        let (mut sr, mut sg, mut sb) = (0u64, 0u64, 0u64);
+        for px in pix.chunks_exact(4) {
+            sb += px[0] as u64;
+            sg += px[1] as u64;
+            sr += px[2] as u64;
+        }
+        let n = (pix.len() / 4).max(1) as u64;
+        let avg = ((sr / n) as u8, (sg / n) as u8, (sb / n) as u8);
+        Some(Cover { img, _pix: pix, id, avg })
     }
 
     /// 绘制封面。宫格卡片宽度就是 `COVER_PX`，这里是 1:1 直出，不做缩放。

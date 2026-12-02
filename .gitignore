@@ -21,3 +21,6 @@
 *.swp
 Thumbs.db
 desktop.ini
+
+# 临时编译日志
+check.log

@@ -719,9 +719,9 @@ fn main() {
         folder_filter: None,
         search_input: String::new(), search_query: String::new(), search_hits: Vec::new(),
         hover_letter: None, selected: None, last_click: None,
-        close_ask: false, close_remember: false, mini: false,
+        close_ask: false, close_remember: false, mini: false, resume_ms: 0, card_scale: 1.0, card_scale_t: 1.0, bg_c1: 0, bg_c2: 0, bar_menu: false, hover_bar_menu: None,
         sel: std::collections::BTreeSet::new(), sel_anchor: None,
-        vol_drag: false, pressed_btn: 0, pressed_row: None, pressed_card: None,
+        vol_drag: false, vol_open: false, pressed_btn: 0, pressed_row: None, pressed_card: None,
         pressed_nav: 0, pressed_folder: None,
         prog_drag: false, prog_prev: None, list_view_h: 0.0,
         cfg,
@@ -829,6 +829,19 @@ fn main() {
         }
         if !all.is_empty() {
             add_paths(&state, &all);
+            // 曲库就绪后才能把上次的队列路径映射回曲目下标
+            state.borrow_mut().restore_queue();
+            // 恢复态没有走 play_at，托盘提示要单独补一次
+            if let Some(ti) = state.borrow().current {
+                if let Some(t) = state.borrow().tracks.get(ti) {
+                    let tip = if t.artist.is_empty() {
+                        t.title.clone()
+                    } else {
+                        format!("{} - {}", t.artist, t.title)
+                    };
+                    unsafe { tray::set_tip(wh, &tip) };
+                }
+            }
         }
         // a folder given on the command line becomes part of the library
         let mut s = state.borrow_mut();
@@ -1105,8 +1118,9 @@ fn main() {
                         return;
                     }
                     if s.vol_drag {
-                        let (vx, _, vw, _) = l.volume();
-                        let v = ((x - vx) / vw).clamp(0.0, 1.0);
+                        // 竖向滑轨：底 = 0，顶 = 1
+                        let (_, ty, _, th) = l.volume(true);
+                        let v = if th > 1.0 { (1.0 - (y - ty) / th).clamp(0.0, 1.0) } else { 0.0 };
                         s.cfg.volume = v;
                         drop(s);
                         let now = now_ms();
@@ -1115,7 +1129,7 @@ fn main() {
                             unsafe { VOL_LAST_MS = now; }
                             cb_audio.shared.set_volume(v);
                         }
-                        unsafe { InvalidateRect(ch, &l.bar_panel(), 0); }
+                        unsafe { InvalidateRect(ch, ptr::null(), 0); }
                         return;
                     }
                 }
@@ -1139,7 +1153,11 @@ fn main() {
                 s.hover_ctx = ctx_hover;
                 s.hover_nav = h.nav;
                 s.hover_btn = h.btn;
+                // 「更多」菜单三项复用 btn 40–42，反推成悬停下标
+                s.hover_bar_menu = if (40..=42).contains(&h.btn) { Some((h.btn - 40) as usize) } else { None };
                 s.hover_card = h.card;
+                // 悬停到卡片就放大到 1.025，离开还原（由 step_anim 缓动）
+                s.card_scale_t = if h.card.is_some() { 1.025 } else { 1.0 };
                 s.hover_row = h.row;
                 s.hover_pl = pl_hover;
                 s.hover_menu = menu_hover;
@@ -1163,13 +1181,13 @@ fn main() {
                 unsafe { GetCursorPos(&mut pt); ScreenToClient(ch, &mut pt); }
                 // 菜单开着时不进入任何拖拽（音量/进度/队列行），点哪都交给松手那一步
                 if cb_state.borrow().ctx.is_some() { return; }
-                {
-                    // volume strip: grab the thumb and follow the pointer
-                    let (vx, vy, vw, vh) = l.volume();
+                // 音量浮层展开时：竖向滑轨上按下即开始拖拽
+                if cb_state.borrow().vol_open {
+                    let (tx, ty, tw, th) = l.volume(true);
                     let (x, y) = (pt.x as f32, pt.y as f32);
-                    if x >= vx - 20.0 && x <= vx + vw + 10.0
-                        && y >= vy - 12.0 && y <= vy + vh + 12.0 {
-                        let v = ((x - vx) / vw).clamp(0.0, 1.0);
+                    if th > 1.0 && x >= tx - 16.0 && x <= tx + tw + 16.0
+                        && y >= ty - 14.0 && y <= ty + th + 14.0 {
+                        let v = (1.0 - (y - ty) / th).clamp(0.0, 1.0);
                         {
                             let mut s = cb_state.borrow_mut();
                             s.vol_drag = true;
@@ -1179,7 +1197,7 @@ fn main() {
                         unsafe {
                             SetCapture(ch);
                             VOL_LAST_MS = now_ms();
-                            InvalidateRect(ch, &l.bar_panel(), 0);
+                            InvalidateRect(ch, ptr::null(), 0);
                         }
                         return;
                     }
@@ -1271,15 +1289,15 @@ fn main() {
                     let mut s = cb_state.borrow_mut();
                     if s.vol_drag {
                         s.vol_drag = false;
-                        let (vx, _, vw, _) = l.volume();
-                        let v = ((x - vx) / vw).clamp(0.0, 1.0);
+                        let (_, ty, _, th) = l.volume(true);
+                        let v = if th > 1.0 { (1.0 - (y - ty) / th).clamp(0.0, 1.0) } else { s.cfg.volume };
                         s.cfg.volume = v;
                         s.cfg.save();
                         drop(s);
                         cb_audio.shared.set_volume(v);
                         unsafe {
                             ReleaseCapture();
-                            InvalidateRect(ch, &l.bar_panel(), 0);
+                            InvalidateRect(ch, ptr::null(), 0);
                         }
                         return;
                     }
@@ -1325,6 +1343,8 @@ fn main() {
                 let mut redraw_side = false;
                 // 需要放歌的动作记在这里，等借来的 State 还回去之后再播
                 let mut play_now: Option<usize> = None;
+                // 恢复态下第一次点播放：先记下要起播的位置，等 s 释放后再动音频
+                let mut resume_play: Option<(usize, u64)> = None;
 
                 // 右键菜单：命中在 hit_test 最前面，所以这里必须先于所有控件判断
                 if s.ctx.is_some() {
@@ -1409,6 +1429,8 @@ fn main() {
                     set_dark(dark);
                     unsafe { set_dwm_border(wh); }
                     s.cfg.dark = dark;
+                    // 深浅主题的混色比例不同（0.13 vs 0.20），背景渐变要跟着重算
+                    s.refresh_bg();
                     s.cfg.save();
                     // the EDIT paints with its own brush; nudge it or it keeps
                     // the previous theme's fill
@@ -1438,6 +1460,19 @@ fn main() {
                     unsafe { InvalidateRect(ch, ptr::null(), 0); }
                     return;
                 }
+                if h.btn == 66 {
+                    // 音量均衡开关：立即对当前曲目生效，不必等下一首
+                    s.cfg.replay_gain = !s.cfg.replay_gain;
+                    s.cfg.save();
+                    let on = s.cfg.replay_gain;
+                    let db = s.current.and_then(|i| s.tracks.get(i))
+                        .map(|t| t.gain).unwrap_or(0.0);
+                    let rg = if on && db != 0.0 { 10f32.powf(db / 20.0).min(1.0) } else { 1.0 };
+                    drop(s);
+                    cb_audio.shared.set_rg(rg);
+                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                    return;
+                }
                 if (56..=58).contains(&h.btn) {
                     // 设置页「关闭窗口时」：0 询问 / 1 最小化到托盘 / 2 直接退出
                     let want = (h.btn - 56) as u8;
@@ -1453,9 +1488,8 @@ fn main() {
                     // 迷你模式四个键：播放暂停 / 上一首 / 下一首 / 还原
                     match h.btn {
                         ui::mini::BTN_PLAY => {
-                            let p = !cb_audio.shared.playing.load(Ordering::Relaxed);
-                            cb_audio.shared.playing.store(p, Ordering::Relaxed);
                             drop(s);
+                            app::toggle_play(&cb_state, &cb_audio);
                             unsafe { InvalidateRect(ch, ptr::null(), 0); }
                         }
                         ui::mini::BTN_PREV | ui::mini::BTN_NEXT => {
@@ -1761,9 +1795,15 @@ fn main() {
                     redraw_side = true;
                 }
                 else if h.btn == 1 {
-                    let p = !cb_audio.shared.playing.load(Ordering::Relaxed);
-                    cb_audio.shared.playing.store(p, Ordering::Relaxed);
-                    redraw_bar = true;
+                    // 恢复态下第一次点播放：按恢复位置起播，而不是干翻转
+                    let idle = !cb_audio.shared.playing.load(Ordering::Relaxed);
+                    match (idle, s.current) {
+                        (true, Some(ti)) if s.resume_ms > 0 => resume_play = Some((ti, s.resume_ms)),
+                        _ => {
+                            cb_audio.shared.playing.store(idle, Ordering::Relaxed);
+                            redraw_bar = true;
+                        }
+                    }
                 } else if h.btn == 2 || h.btn == 3 {
                     let target = step_track(&mut s, h.btn == 3);
                     if let Some(t) = target {
@@ -1804,13 +1844,66 @@ fn main() {
                     s.queue_open = false;
                     redraw_main = true; redraw_bar = true;
                 } else if h.btn == 36 {
-                    // 底栏：单按钮循环切换，记住状态
-                    s.toggle_play_mode();
+                    // 模式**单键**轮换三态：列表循环 → 单曲循环 → 随机 → 列表循环。
+                    // 旧版把随机与循环拆成两颗独立开关，挤在一起看不清，已合并。
+                    let next = s.play_mode.next();
+                    s.set_play_mode(next);
                     s.cfg.play_mode = s.play_mode.as_str().to_string();
                     s.cfg.save();
                     s.queue_scroll = 0.0;
                     s.queue_scroll_t = 0.0;
                     redraw_main = true; redraw_bar = true; redraw_side = true;
+                } else if h.btn == 48 {
+                    // 音量键：开合竖向滑轨（Apple Music 式「点了才调」）
+                    s.vol_open = !s.vol_open;
+                    drop(s);
+                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                    return;
+                } else if h.btn == 16 {
+                    // 标题栏设置键：直接进设置页（与侧栏底部入口等价）
+                    s.set_view(View::Settings);
+                    drop(s);
+                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                    return;
+                } else if h.btn == 39 {
+                    // 底栏 •••：开合菜单
+                    s.bar_menu = !s.bar_menu;
+                    s.hover_bar_menu = None;
+                    drop(s);
+                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                    return;
+                } else if h.btn == 43 {
+                    // 点菜单外面：收起
+                    s.bar_menu = false;
+                    s.hover_bar_menu = None;
+                    drop(s);
+                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                    return;
+                } else if (40..=42).contains(&h.btn) {
+                    // 收藏 / 查看专辑 / 复制标题
+                    let cur = s.current;
+                    match h.btn {
+                        40 => { if let Some(ti) = cur { s.toggle_like(ti); } }
+                        41 => {
+                            if let Some(ai) = cur.and_then(|i| s.tracks.get(i)).map(|t| t.album_idx) {
+                                s.view = View::Album(ai);
+                                s.selected = None;
+                                s.scroll_list = 0.0;
+                                s.scroll_list_t = 0.0;
+                            }
+                        }
+                        _ => {
+                            let title = cur.and_then(|i| s.tracks.get(i)).map(|t| t.title.clone());
+                            if let Some(t) = title {
+                                unsafe { crate::ui::ctx::copy_text(&t); }
+                            }
+                        }
+                    }
+                    s.bar_menu = false;
+                    s.hover_bar_menu = None;
+                    drop(s);
+                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                    return;
                 } else if let Some(qi) = h.queue_row {
                     // 单击只选中高亮，双击才播放（和主列表一致）
                     if queue_row_is_double(qi) {
@@ -1827,14 +1920,7 @@ fn main() {
                         redraw_main = true;
                     }
                 } else {
-                    let (vx, vy, vw, vh) = l.volume();
-                    if x >= vx - 14.0 && x <= vx + vw + 10.0 && y >= vy - 12.0 && y <= vy + vh + 12.0 {
-                        let vol = ((x - vx) / vw).clamp(0.0, 1.0);
-                        cb_audio.shared.set_volume(vol);
-                        s.cfg.volume = vol;
-                        s.cfg.save();
-                        redraw_bar = true;
-                    } else if let Some(ci) = h.card {
+                    if let Some(ci) = h.card {
                         // 卡片/行的槽位下标按当前内容源解释：专辑卡进专辑页，
                         // 歌曲卡直接播（宫格里 hover 就有播放键，点了就该响）
                         match s.grid_kind() {
@@ -1941,6 +2027,12 @@ fn main() {
                     }
                 }
                 drop(s);
+                if let Some((ti, ms)) = resume_play {
+                    play_at(&cb_state, &cb_audio, ti);
+                    cb_audio.shared.seek(ms);
+                    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                    return;
+                }
                 if let Some(ti) = play_now {
                     play_at(&cb_state, &cb_audio, ti);
                     unsafe { InvalidateRect(ch, ptr::null(), 0); }
@@ -1978,8 +2070,7 @@ fn main() {
                 // 托盘 / 媒体键：窗口过程只记动作，这里统一执行
                 let Some(act) = tray::take_action() else { return };
                 let toggle_play = || {
-                    let p = !cb_audio.shared.playing.load(Ordering::Relaxed);
-                    cb_audio.shared.playing.store(p, Ordering::Relaxed);
+                    app::toggle_play(&cb_state, &cb_audio);
                     let (cw, chh) = client_size(ch);
                     let l = Layout::new(cw as f32, chh as f32);
                     unsafe { InvalidateRect(ch, &l.bar_panel(), 0); }
@@ -2008,8 +2099,10 @@ fn main() {
                             }
                             {
                                 let mut s = cb_state.borrow_mut();
-                                // 隐藏不等于退出：趁这里落盘一次，统计/播放模式不会因为
-                                // 直接杀进程而丢失
+                                // 隐藏不等于退出：趁这里落盘一次，统计 / 播放模式 / 队列
+                                // 不会因为直接杀进程而丢失
+                                let ms = s.shown_elapsed_ms(cb_audio.shared.elapsed_ms());
+                                s.persist_queue(ms);
                                 s.cfg.save();
                                 s.compact_covers();
                             }
@@ -2065,8 +2158,8 @@ fn main() {
                 if cb_state.borrow().close_ask && data.on_key() != 0x1B { return; }
                 match data.on_key() {
                     0x20 => {
-                        let p = !cb_audio.shared.playing.load(Ordering::Relaxed);
-                        cb_audio.shared.playing.store(p, Ordering::Relaxed);
+                        // 空格：恢复态下第一次按会从上次位置起播
+                        app::toggle_play(&cb_state, &cb_audio);
                         let (cw, chh) = client_size(ch);
                         let l = Layout::new(cw as f32, chh as f32);
                         unsafe { InvalidateRect(ch, &l.bar_panel(), 0); }
@@ -2085,6 +2178,13 @@ fn main() {
                     }
                     0x1B => {
                         let mut s = cb_state.borrow_mut();
+                        if s.bar_menu {
+                            s.bar_menu = false;
+                            s.hover_bar_menu = None;
+                            drop(s);
+                            unsafe { InvalidateRect(ch, ptr::null(), 0); }
+                            return;
+                        }
                         if s.close_ask {
                             // Esc = 取消，什么都不发生
                             s.close_ask = false;
@@ -2200,6 +2300,9 @@ fn main() {
                     }
                 }
                 s.cfg.maximized = zoomed;
+                // 队列与播放位置：下次启动原样恢复（路径 + 队列下标 + 毫秒）
+                let ms = s.shown_elapsed_ms(cb_audio.shared.elapsed_ms());
+                s.persist_queue(ms);
                 s.cfg.save();
                 drop(s);
                 nwg::stop_thread_dispatch();

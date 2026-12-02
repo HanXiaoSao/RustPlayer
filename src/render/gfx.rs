@@ -31,6 +31,11 @@ extern "system" {
     pub(crate) fn GdipSetSmoothingMode(g: *mut c_void, mode: i32) -> i32;
     pub(crate) fn GdipSetPixelOffsetMode(g: *mut c_void, mode: i32) -> i32;
     pub(crate) fn GdipCreateSolidFill(color: u32, brush: *mut *mut c_void) -> i32;
+pub(crate) fn GdipCreateLineBrushFromRect(rect: *const f32, c1: u32, c2: u32,
+                                          mode: i32, wrap: i32, brush: *mut *mut c_void) -> i32;
+pub(crate) fn GdipFillRectangleI(g: *mut c_void, brush: *mut c_void,
+    x: i32, y: i32, w: i32, h: i32) -> i32;
+pub(crate) fn GdipDeleteBrush(brush: *mut c_void) -> i32;
     pub(crate) fn GdipCreatePen1(color: u32, width: f32, unit: i32, pen: *mut *mut c_void) -> i32;
     pub(crate) fn GdipSetPenLineCap197819(pen: *mut c_void, start: i32, end: i32, dash: i32) -> i32;
     pub(crate) fn GdipSetPenLineJoin(pen: *mut c_void, join: i32) -> i32;
@@ -62,6 +67,13 @@ extern "system" {
     pub(crate) fn GdipDrawPath(g: *mut c_void, pen: *mut c_void, path: *mut c_void) -> i32;
     pub(crate) fn GdipCreateBitmapFromScan0(w: i32, h: i32, stride: i32, format: i32,
                                  scan0: *mut u8, bitmap: *mut *mut c_void) -> i32;
+    // 纹理画刷：用「填充」代替「裁剪」来画圆角封面。
+    // GDI+ 的 SetClipPath 是硬裁剪，不抗锯齿，圆角永远带齿；
+    // 而 FillPath 走 SmoothingMode，填充出来的圆角边缘才是真正平滑的。
+    // 带目标矩形的重载 = 把整张图缩放映射到 (x,y,w,h)，缩放质量跟 InterpolationMode 走。
+    pub(crate) fn GdipCreateTexture2(image: *mut c_void, wrap: i32,
+                                     x: f32, y: f32, w: f32, h: f32,
+                                     brush: *mut *mut c_void) -> i32;
 }
 
 /// 全项目图标统一描边笔：Apple Music / SF Symbols 风格，圆头圆角。
@@ -163,12 +175,74 @@ pub(crate) unsafe fn icon_slab(g: *mut c_void, cx: f32, cy: f32, size: f32, radi
     fill_round(g, cx - size * 0.5, cy - size * 0.5, size, size, radius, fill);
 }
 
+/// 用「全幅垂直渐变」填充一个局部矩形。
+///
+/// `fw/fh` 是渐变的完整作用范围（通常是整个窗口），`x/y/w/h` 是这次要涂的区域。
+/// 局部重绘（`paint_panels`）必须走这里而不是纯色，否则那块会变成一个色块。
+pub(crate) unsafe fn fill_grad_region(g: *mut c_void, fw: f32, fh: f32,
+                                    c1: u32, c2: u32,
+                                    x: f32, y: f32, w: f32, h: f32) {
+    let r: [f32; 4] = [0.0, 0.0, fw, fh];
+    let mut b: *mut c_void = ptr::null_mut();
+    // mode 1 = LinearGradientModeVertical：上浅下深，和 Lycia 一致
+    if GdipCreateLineBrushFromRect(r.as_ptr(), c1, c2, 1, 0, &mut b) != 0 || b.is_null() {
+        return;
+    }
+    GdipFillRectangleI(g, b, x as i32, y as i32, w as i32 + 1, h as i32 + 1);
+    GdipDeleteBrush(b);
+}
 pub(crate) unsafe fn fill_round(g: *mut c_void, x: f32, y: f32, w: f32, h: f32, r: f32, color: u32) {
     let b = solid_fill(color);
     if b.is_null() { return; }
     let p = rounded_path(x, y, w, h, r);
     GdipFillPath(g, b, p);
     GdipDeletePath(p);
+}
+
+/// 圆角矩形 + 垂直渐变。占位封面用：纯色块太扁，渐变加首字符才像“封面”。
+/// 渐变范围就是目标矩形本身（封面不需要跟全窗背景对齐）。
+pub(crate) unsafe fn fill_round_grad(g: *mut c_void, x: f32, y: f32, w: f32, h: f32,
+                                     r: f32, c1: u32, c2: u32) {
+    let p = rounded_path(x, y, w, h, r);
+    if p.is_null() { return; }
+    let area: [f32; 4] = [x, y, w, h];
+    let mut b: *mut c_void = ptr::null_mut();
+    // mode 1 = 垂直：上浅下深，和全窗背景同一个方向
+    if GdipCreateLineBrushFromRect(area.as_ptr(), c1, c2, 1, 0, &mut b) == 0 && !b.is_null() {
+        GdipSetSmoothingMode(g, 4);
+        GdipFillPath(g, b, p);
+        GdipDeleteBrush(b);
+    }
+    GdipDeletePath(p);
+}
+
+/// 没有内嵌封面的占位卡：名字哈希选一组冷调低饱和底色，中央画首字符。
+/// 原来这里是一个灰色音符方块，一屏几十个重复的灰块是整页最“廉价”的来源。
+/// 纯绘制、零缓存：不占内存，也不参与 `sync_covers` 的淘汰逻辑。
+pub(crate) unsafe fn cover_placeholder(g: *mut c_void, hdc: HDC, x: f32, y: f32,
+                                       size: f32, radius: f32, key: &str) {
+    // 冷中性色系（与 §2.3.1 一致）：不抢 accent，深浅两套主题都压得住白字
+    const PALETTE: [(u8, u8, u8); 8] = [
+        (0x3E, 0x4A, 0x6B), (0x3D, 0x55, 0x52), (0x5A, 0x44, 0x63), (0x5C, 0x4A, 0x3A),
+        (0x35, 0x4E, 0x63), (0x4A, 0x46, 0x6E), (0x54, 0x3D, 0x45), (0x3F, 0x52, 0x45),
+    ];
+    use crate::theme::{blend, ga, is_dark};
+    let base = PALETTE[(fnv(key) as usize) % PALETTE.len()];
+    let (c1, c2) = if is_dark() {
+        (ga(255, blend(base, (255, 255, 255), 0.14)),
+         ga(255, blend(base, (0, 0, 0), 0.24)))
+    } else {
+        (ga(255, blend(base, (255, 255, 255), 0.34)),
+         ga(255, blend(base, (255, 255, 255), 0.10)))
+    };
+    fill_round_grad(g, x, y, size, size, radius, c1, c2);
+
+    let Some(ch) = key.chars().find(|c| !c.is_whitespace()) else { return };
+    let s = ch.to_uppercase().to_string();
+    let fs = ((size * 0.40) as i32).max(9);
+    let w = text_w(hdc, &s, fs, 600) as f32;
+    text_center_y(hdc, &s, x + (size - w) * 0.5, y + size * 0.5,
+                  ga(238, (255, 255, 255)), fs, 600);
 }
 
 // ---------------------------------------------------------------------------
@@ -342,7 +416,12 @@ pub(crate) const COVER_RADIUS: f32 = 12.0;
 /// (as this used to) also threw away the *caller's* viewport rect, so every card
 /// after the first one drew outside the list: covers scrolled over the header
 /// and off the top of the window.
-/// 画封面。`src` 是源图边长（160 或 72），尺寸在 `draw_cover`/`draw_cover_small` 里定。
+/// 画封面。`src` 是源图边长（160 或 72），尺寸在 `draw_cover` 里定。
+///
+/// **圆角必须用「填充」而不是「裁剪」**：GDI+ 的 `SetClipPath` 是硬裁剪，
+/// 不受 `SmoothingMode` 影响，所以以前靠裁剪画出来的圆角永远带台阶。
+/// 现在把源图做成纹理画刷、缩放铺满目标矩形，再用 `FillPath` 填圆角路径，
+/// 边缘走抗锯齿，160→40 这种大幅缩小时也不会出现锯齿。
 unsafe fn blit_cover(g: *mut c_void, img: *mut c_void, src: i32,
                      x: f32, y: f32, size: f32, radius: f32) {
     // 落点对齐整像素：滚动时 y 是小数，半像素落点会让整张图发虚、边缘发毛
@@ -350,15 +429,35 @@ unsafe fn blit_cover(g: *mut c_void, img: *mut c_void, src: i32,
     let y = y.round();
     let p = rounded_path(x, y, size, size, radius);
     if p.is_null() { return; }
-    let mut saved: u32 = 0;
-    let ok = GdipSaveGraphics(g, &mut saved) == 0;
     GdipSetInterpolationMode(g, 7);   // HighQualityBicubic
-    GdipSetClipPath(g, p, 1);
-    GdipDrawImageRectRect(g, img, x, y, size, size, 0.0, 0.0,
-        src as f32, src as f32, 2,
-        ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
-    if ok { GdipRestoreGraphics(g, saved); } else { GdipResetClip(g); }
+    GdipSetSmoothingMode(g, 4);       // AntiAlias：FillPath 的圆角靠它变平滑
+    GdipSetPixelOffsetMode(g, 4);     // Half：让 160→40 这种缩放不偏半像素
+    let mut brush: *mut c_void = ptr::null_mut();
+    // WrapModeTile(0) + 目标矩形 = 把 src×src 的图正好映射到 x,y,size,size 一次
+    if GdipCreateTexture2(img, 0, x, y, size, size, &mut brush) == 0 && !brush.is_null() {
+        GdipFillPath(g, brush, p);
+        GdipDeleteBrush(brush);
+    } else {
+        // 极老系统上取不到纹理画刷时退回裁剪路径（会带齿，但不会不显示）
+        let mut saved: u32 = 0;
+        let ok = GdipSaveGraphics(g, &mut saved) == 0;
+        GdipSetClipPath(g, p, 1);
+        GdipDrawImageRectRect(g, img, x, y, size, size, 0.0, 0.0,
+            src as f32, src as f32, 2,
+            ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+        if ok { GdipRestoreGraphics(g, saved); } else { GdipResetClip(g); }
+    }
     GdipDeletePath(p);
+    // 极淡的 1px 收口线：只用来在浅色背景上把封面边缘"立"住，不负责遮锯齿
+    let ring = rounded_path(x + 0.5, y + 0.5, size - 1.0, size - 1.0, radius - 0.5);
+    if !ring.is_null() {
+        let mut pen: *mut c_void = ptr::null_mut();
+        if GdipCreatePen1(crate::theme::hov(14), 1.0, 2, &mut pen) == 0 && !pen.is_null() {
+            GdipDrawPath(g, pen, ring);
+            GdipDeletePen(pen);
+        }
+        GdipDeletePath(ring);
+    }
 }
 
 pub(crate) unsafe fn draw_cover(g: *mut c_void, img: *mut c_void, x: f32, y: f32,
@@ -506,16 +605,6 @@ pub(crate) unsafe fn glyph_shuffle(g: *mut c_void, cx: f32, cy: f32, s: f32, col
             (r - s * 0.02, y - s * 0.10),
             (r - s * 0.02, y + s * 0.10),
             color);
-    }
-}
-
-/// 播放模式图标统一出口：0 列表循环 / 1 单曲循环 / 2 随机播放
-pub(crate) unsafe fn glyph_mode(g: *mut c_void, cx: f32, cy: f32, s: f32,
-                                mode: u8, color: u32) {
-    match mode {
-        1 => glyph_single(g, cx, cy, s, color),
-        2 => glyph_shuffle(g, cx, cy, s, color),
-        _ => glyph_loop(g, cx, cy, s, color),
     }
 }
 
@@ -667,4 +756,93 @@ pub(crate) unsafe fn clip_end(g: *mut c_void, dc: HDC, st: (i32, u32)) {
     let (dc_state, gs) = st;
     if gs != 0 { GdipRestoreGraphics(g, gs); }
     clip_pop(dc, dc_state);
+}
+
+// ---------------------------------------------------------------------------
+// 侧栏导航图标：与 glyph_* 同一套语言（空心、`icon_pen_line` 统一描边）
+// 每个图标都按 `s`（约 13px 的视觉边长）等比缩放，调用方只给中心点。
+// ---------------------------------------------------------------------------
+
+/// 双八分音符（全部歌曲）
+pub(crate) unsafe fn glyph_note(g: *mut c_void, cx: f32, cy: f32, s: f32, color: u32) {
+    let pen = icon_pen_line(color, s);
+    if pen.is_null() { return; }
+    let mut p: *mut c_void = ptr::null_mut();
+    GdipCreatePath(0, &mut p);
+    let (w, h) = (s * 0.92, s);
+    // 两个符头（略倾斜的椭圆）
+    GdipAddPathEllipse(p, cx - w * 0.50, cy + h * 0.16, w * 0.34, h * 0.24);
+    GdipAddPathEllipse(p, cx + w * 0.14, cy + h * 0.02, w * 0.34, h * 0.24);
+    // 两根符杆 + 顶部横梁
+    GdipAddPathLine(p, cx - w * 0.16, cy + h * 0.26, cx - w * 0.16, cy - h * 0.38);
+    GdipAddPathLine(p, cx + w * 0.48, cy + h * 0.12, cx + w * 0.48, cy - h * 0.48);
+    GdipAddPathLine(p, cx - w * 0.16, cy - h * 0.38, cx + w * 0.48, cy - h * 0.48);
+    GdipDrawPath(g, pen, p);
+    GdipDeletePath(p);
+    GdipDeletePen(pen);
+}
+
+/// 人形（歌手）：圆头 + 肩弧
+pub(crate) unsafe fn glyph_person(g: *mut c_void, cx: f32, cy: f32, s: f32, color: u32) {
+    let pen = icon_pen_line(color, s);
+    if pen.is_null() { return; }
+    let mut p: *mut c_void = ptr::null_mut();
+    GdipCreatePath(0, &mut p);
+    let (w, h) = (s * 0.86, s);
+    // 头
+    GdipAddPathEllipse(p, cx - w * 0.26, cy - h * 0.46, w * 0.52, h * 0.44);
+    // 肩：一段自左向右的圆弧
+    GdipAddPathArc(p, cx - w * 0.48, cy + h * 0.10, w * 0.96, h * 0.74, 180.0, 180.0);
+    GdipDrawPath(g, pen, p);
+    GdipDeletePath(p);
+    GdipDeletePen(pen);
+}
+
+/// 时钟（最近播放）：圆 + 两根指针
+pub(crate) unsafe fn glyph_clock(g: *mut c_void, cx: f32, cy: f32, s: f32, color: u32) {
+    let pen = icon_pen_line(color, s);
+    if pen.is_null() { return; }
+    let mut p: *mut c_void = ptr::null_mut();
+    GdipCreatePath(0, &mut p);
+    let (w, h) = (s * 0.94, s * 0.94);
+    GdipAddPathEllipse(p, cx - w * 0.5, cy - h * 0.5, w, h);
+    GdipAddPathLine(p, cx, cy - h * 0.24, cx, cy);
+    GdipAddPathLine(p, cx, cy, cx + w * 0.22, cy + h * 0.14);
+    GdipDrawPath(g, pen, p);
+    GdipDeletePath(p);
+    GdipDeletePen(pen);
+}
+
+/// 三条滑块（设置）：每行一根横线 + 一个位置不同的圆点
+pub(crate) unsafe fn glyph_sliders(g: *mut c_void, cx: f32, cy: f32, s: f32, color: u32) {
+    let pen = icon_pen_line(color, s);
+    if pen.is_null() { return; }
+    let mut p: *mut c_void = ptr::null_mut();
+    GdipCreatePath(0, &mut p);
+    let w = s * 0.86;
+    let gap = s * 0.30;
+    for (k, knob) in [0.30f32, -0.25, 0.10].iter().enumerate() {
+        let y = cy - gap + k as f32 * gap;
+        GdipAddPathLine(p, cx - w * 0.5, y, cx + w * 0.5, y);
+        GdipAddPathEllipse(p, cx + w * knob - 1.7, y - 1.7, 3.4, 3.4);
+    }
+    GdipDrawPath(g, pen, p);
+    GdipDeletePath(p);
+    GdipDeletePen(pen);
+}
+
+/// 三条横线（播放队列）：长度递减，像一段列表
+pub(crate) unsafe fn glyph_queue(g: *mut c_void, cx: f32, cy: f32, s: f32, color: u32) {
+    let pen = icon_pen_line(color, s);
+    if pen.is_null() { return; }
+    let mut p: *mut c_void = ptr::null_mut();
+    GdipCreatePath(0, &mut p);
+    let w = s * 0.84;
+    let gap = s * 0.30;
+    GdipAddPathLine(p, cx - w * 0.5, cy - gap, cx + w * 0.5, cy - gap);
+    GdipAddPathLine(p, cx - w * 0.5, cy, cx + w * 0.22, cy);
+    GdipAddPathLine(p, cx - w * 0.5, cy + gap, cx + w * 0.36, cy + gap);
+    GdipDrawPath(g, pen, p);
+    GdipDeletePath(p);
+    GdipDeletePen(pen);
 }

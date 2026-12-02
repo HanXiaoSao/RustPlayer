@@ -5,17 +5,17 @@ use crate::state::View;
 // ---------------------------------------------------------------------------
 // Layout - sidebar / content / floating bar, under a self-drawn title strip
 // ---------------------------------------------------------------------------
-pub(crate) const TITLE_H: f32 = 44.0;
+pub(crate) const TITLE_H: f32 = 56.0;
 /// 歌曲行高与歌手分组标题行高。列表的行不再等距（分组时混排两种高度），
 /// 所有滚动/命中都以 `State::row_y` 为准，这两个常量只用于构建行表。
-pub(crate) const ROW_H: f32 = 54.0;
+pub(crate) const ROW_H: f32 = 60.0;
 pub(crate) const HEADER_H: f32 = 34.0;
 /// 沉浸页歌词行距。歌词滚动位置 `State::lrc_y` 按这个步长对齐到当前行；
 /// 放在 layout 是因为 `state::step_anim` 要推进它、`ui::immersive` 要读它。
-pub(crate) const LYR_SLOT: f32 = 46.0;
+pub(crate) const LYR_SLOT: f32 = 52.0;
 /// 行右键菜单：宽固定，项高 40（与 §2.3 的命中区 ≥40 一致）。
 pub(crate) const CTX_W: f32 = 208.0;
-pub(crate) const CTX_ITEM_H: f32 = 40.0;
+pub(crate) const CTX_ITEM_H: f32 = 36.0;
 
 /// 内容区头部网格：标题独占一行，其余控件全部落在同一条控制行上。
 /// 以前模式组用 +35（27 高）、视图/排序用 +10（30 高），两簇中心差 23px，
@@ -59,9 +59,10 @@ pub(crate) struct Layout {
 impl Layout {
     pub(crate) fn new(w: f32, h: f32) -> Layout {
         let pad = 10.0f32;
-        let bar_h = 84.0f32;
-        let bar_y = (h - pad - bar_h).max(240.0);
-        let side_w = 200.0f32;
+        // 悬浮药丸：72 高、底部留 16 —— 比贴底的 84 高条更轻，也不压内容
+        let bar_h = 72.0f32;
+        let bar_y = (h - 16.0 - bar_h).max(240.0);
+        let side_w = 208.0f32;
         let side_x = pad;
         let side_y = TITLE_H;
         // 侧栏/内容区底边必须停在底栏上方 8px。原来减的是 pad(10) 而不是
@@ -140,11 +141,16 @@ impl Layout {
     pub(crate) fn wbtn(&self, i: usize) -> RECT {
         let w = 40.0;
         let x = self.w - 8.0 - (3.0 - i as f32) * w;
-        // 44 px strip, 30 px button: 7 px of padding puts the centre on 22
-        rect(x, 7.0, w, 30.0)
+        // 标题条 56 高、按钮 30：上下各留 13 才是垂直居中
+        rect(x, 13.0, w, 30.0)
     }
     pub(crate) fn theme_btn(&self) -> RECT {
-        rect(self.w - 8.0 - 3.0 * 40.0 - 40.0, 7.0, 34.0, 30.0)
+        rect(self.w - 8.0 - 3.0 * 40.0 - 40.0, 13.0, 34.0, 30.0)
+    }
+    /// 标题栏「设置」：紧贴主题键左侧，同尺寸同反馈
+    pub(crate) fn settings_btn(&self) -> RECT {
+        let b = self.theme_btn();
+        rect(b.left as f32 - 38.0, b.top as f32, 34.0, 30.0)
     }
     // ---- 关闭确认对话框（自绘，居中卡片） -------------------------------
     pub(crate) fn confirm_card(&self) -> RECT {
@@ -221,52 +227,100 @@ impl Layout {
         self.side_y + 310.0
     }
 
-    /// 底栏控制行中线：传输键、音量、右侧功能、播放模式全部对齐到这里。
-    /// 整块（56 封面顶 → 10px 进度滑块底）在 84px 内上下均分：上 9 / 下 11
-    pub(crate) fn bar_ctrl_y(&self) -> f32 { self.bar_y + 37.0 }
+    /// 底栏控制行中线：传输键、右侧功能键统一对齐到这里。
+    pub(crate) fn bar_ctrl_y(&self) -> f32 { self.bar_y + self.bar_h * 0.5 }
 
-    /// 中段传输键：以窗口中心为轴严格对称，播放钮到邻键 64
+    /// 中段传输键：窗口水平中心就是播放钮中心，左右严格对称。
     pub(crate) fn play_c(&self) -> (f32, f32) {
         (self.bar_x + self.bar_w * 0.5, self.bar_ctrl_y())
     }
     pub(crate) fn prev_c(&self) -> (f32, f32) {
-        (self.play_c().0 - 64.0, self.bar_ctrl_y())
+        (self.play_c().0 - 56.0, self.bar_ctrl_y())
     }
     pub(crate) fn next_c(&self) -> (f32, f32) {
-        (self.play_c().0 + 64.0, self.bar_ctrl_y())
+        (self.play_c().0 + 56.0, self.bar_ctrl_y())
     }
-    /// 播放模式：单键循环（顺序 / 列表循环 / 单曲循环 / 随机），紧贴「上一首」左侧
-    pub(crate) fn bar_mode_c(&self) -> (f32, f32) {
-        (self.play_c().0 - 116.0, self.bar_ctrl_y())
-    }
-    /// 进度条：与播放钮同轴（窗口中心），宽度随窗口自适应（260–460）
-    pub(crate) fn progress(&self) -> (f32, f32, f32, f32) {
-        let cx = self.bar_x + self.bar_w * 0.5;
-        let pw = (self.bar_w * 0.42).clamp(260.0, 460.0);
-        (cx - pw * 0.5, self.bar_y + 68.0, pw, 4.0)
-    }
-    /// 底栏右缘锚点
-    pub(crate) fn bar_right(&self) -> f32 { self.bar_x + self.bar_w }
-    /// 音量：紧邻「下一首」右侧，图标 + 88px 细条（窄窗自动收短，不撞播放列表）
-    pub(crate) fn speaker_c(&self) -> (f32, f32) {
-        (self.play_c().0 + 132.0, self.bar_ctrl_y())
-    }
-    pub(crate) fn volume(&self) -> (f32, f32, f32, f32) {
-        let vx = self.play_c().0 + 156.0;
-        // 右界止于沉浸按钮命中圈前 8px；窄窗放不下整条就收起，只留喇叭图标
-        let w = (self.immersive_c().0 - 28.0 - vx).clamp(0.0, 64.0);
-        let w = if w < 48.0 { 0.0 } else { w };
-        (vx, self.bar_ctrl_y() - 1.5, w, 3.0)
-    }
-    /// 进入沉浸页（全屏歌词）：右侧倒数第二格
-    pub(crate) fn immersive_c(&self) -> (f32, f32) {
-        (self.bar_right() - 88.0, self.bar_ctrl_y())
-    }
-    /// 播放列表（播放队列）：底栏最右侧的收尾动作，右缘留 24 安全距
-    pub(crate) fn list_btn_c(&self) -> (f32, f32) {
-        (self.bar_right() - 44.0, self.bar_ctrl_y())
+    /// 播放模式：**单键**轮换三态（列表循环 → 单曲循环 → 随机），放在传输组最左。
+    /// 旧版把随机与循环拆成两个开关，挤在一起看不清，现合并回一颗。
+    pub(crate) fn mode_c(&self) -> (f32, f32) {
+        (self.play_c().0 - 108.0, self.bar_ctrl_y())
     }
 
+    /// 左区封面：56，左侧留 20，与文字块垂直居中
+    pub(crate) fn bar_cover(&self) -> (f32, f32, f32) {
+        let cs = 56.0;
+        (self.bar_x + 20.0, self.bar_y + (self.bar_h - cs) * 0.5, cs)
+    }
+    /// 左区文字起点：封面右缘 + 16
+    pub(crate) fn bar_text_x(&self) -> f32 {
+        let (cx, _, cs) = self.bar_cover();
+        cx + cs + 16.0
+    }
+    /// 左区文字右界：止于传输组最左键（模式键 20 半径）再让 20，标题不会顶到按钮。
+    /// 原来固定"模式键 -40"，窄窗时文字块会被压到 80px，标题全变省略号。
+    pub(crate) fn bar_text_right(&self) -> f32 {
+        (self.mode_c().0 - 40.0).max(self.bar_text_x() + 120.0)
+    }
+    /// 曲名中线：底栏内腔的第一行（72 高内腔，上留 26）
+    pub(crate) fn bar_title_y(&self) -> f32 { self.bar_y + 26.0 }
+    /// 歌手中线：第二行。时间标签与它同一行右对齐，不再往线下挤。
+    pub(crate) fn bar_sub_y(&self) -> f32 { self.bar_y + 44.0 }
+
+    /// Apple Music 式融合：进度条长在「歌名 / 歌手」正下方，与文字共用一列，
+    /// 不再横贯整条底栏 —— 这是用户明确要求"直接抄"的那一处。
+    pub(crate) fn progress(&self) -> (f32, f32, f32, f32) {
+        let x = self.bar_text_x();
+        let w = (self.bar_text_right() - x).max(80.0);
+        (x, self.bar_y + 57.0, w, 3.0)
+    }
+    /// 时间标签落点：与进度线同一行、贴文字块右端（线上方 1px 内居中对齐）。
+    /// 底栏现在把「已播 / 总长」放在歌手行右端，这一格留给沉浸页复用。
+    #[allow(dead_code)]
+    pub(crate) fn bar_time_y(&self) -> f32 { self.progress().1 + 1.5 }
+
+    pub(crate) fn bar_right(&self) -> f32 { self.bar_x + self.bar_w }
+    /// 右侧四键：从右缘向内每 40 一颗（更多 / 队列 / 音量 / 沉浸），等距、与 Apple 一致
+    pub(crate) fn more_btn_c(&self) -> (f32, f32) {
+        (self.bar_right() - 34.0, self.bar_ctrl_y())
+    }
+    pub(crate) fn list_btn_c(&self) -> (f32, f32) {
+        (self.bar_right() - 74.0, self.bar_ctrl_y())
+    }
+    /// 音量键：点它才展开竖向滑轨（Apple Music 的做法），收起时只是一颗喇叭
+    pub(crate) fn vol_btn_c(&self) -> (f32, f32) {
+        (self.bar_right() - 114.0, self.bar_ctrl_y())
+    }
+    pub(crate) fn immersive_c(&self) -> (f32, f32) {
+        (self.bar_right() - 154.0, self.bar_ctrl_y())
+    }
+    /// 音量浮层：展开时在音量键正上方画一条竖向细轨，只在展开时存在。
+    /// 返回 (轨道 x, 轨道顶, 轨道宽, 轨道高)；`open == false` 时高度 0。
+    pub(crate) fn volume(&self, open: bool) -> (f32, f32, f32, f32) {
+        let (cx, cy) = self.vol_btn_c();
+        if !open {
+            return (cx - 1.5, cy, 3.0, 0.0);
+        }
+        let h = 88.0;
+        (cx - 2.0, cy - 26.0 - h, 4.0, h)
+    }
+    /// 音量浮层底板（圆角药丸），命中与绘制共用
+    pub(crate) fn vol_pop_rect(&self) -> RECT {
+        let (cx, cy) = self.vol_btn_c();
+        let (_, ty, _, th) = self.volume(true);
+        rect(cx - 17.0, ty - 12.0, 34.0, th + 24.0 + (cy - 26.0 - (ty + th)).max(0.0))
+    }
+    /// 「更多」菜单：贴着按钮上方弹出，右边缘与按钮对齐
+    pub(crate) fn bar_menu_rect(&self) -> RECT {
+        let (mx, my) = self.more_btn_c();
+        let w = 184.0f32;
+        let h = 3.0 * 36.0 + 12.0;
+        rect(mx + 16.0 - w, my - h - 20.0, w, h)
+    }
+    pub(crate) fn bar_menu_item(&self, i: usize) -> RECT {
+        let m = self.bar_menu_rect();
+        rect(m.left as f32 + 6.0, m.top as f32 + 6.0 + i as f32 * 36.0,
+             (m.right - m.left) as f32 - 12.0, 36.0)
+    }
     /// 右下角播放队列弹窗：贴在底栏上方，右边缘和内容区对齐。
     pub(crate) fn queue_rect(&self) -> RECT {
         let w = 340.0f32;
@@ -385,7 +439,7 @@ impl Layout {
     }
     /// 设置页「关闭窗口时」三选一的选项行（0 询问 / 1 最小化到托盘 / 2 直接退出）
     pub(crate) fn settings_close_opt(&self, i: usize) -> RECT {
-        rect(self.main_x + 4.0, self.main_y + 426.0 + i as f32 * 28.0,
+        rect(self.main_x + 4.0, self.main_y + 496.0 + i as f32 * 28.0,
              (self.main_w - 8.0).min(460.0), 26.0)
     }
 
@@ -400,9 +454,15 @@ impl Layout {
     /// 设置页文件夹列表的可视区：顶端 / 高度 / 滚动上限（行距 52、行高 42）。
     /// 绘制与命中都从这里取，`take(8)` 那种硬上限已经删掉。
     pub(crate) fn settings_list_top(&self) -> f32 { self.main_y + 194.0 }
-    /// 设置页两个二级标题的基线
+    /// 设置页三个二级标题的基线
     pub(crate) fn settings_scan_head_y(&self) -> f32 { self.main_y + 92.0 }
-    pub(crate) fn settings_close_head_y(&self) -> f32 { self.main_y + 400.0 }
+    pub(crate) fn settings_play_head_y(&self) -> f32 { self.main_y + 400.0 }
+    pub(crate) fn settings_close_head_y(&self) -> f32 { self.main_y + 470.0 }
+
+    /// 「音量均衡（ReplayGain）」开关行
+    pub(crate) fn settings_rg_toggle(&self) -> RECT {
+        rect(self.main_x + 4.0, self.main_y + 422.0, (self.main_w - 8.0).min(460.0), 28.0)
+    }
     pub(crate) fn settings_list_h(&self) -> f32 {
         (self.settings_close_head_y() - 12.0 - self.settings_list_top()).max(0.0)
     }
@@ -449,17 +509,31 @@ impl Layout {
     /// search field, centred in the self-drawn title strip. Clamped so a narrow
     /// window cannot push it under the theme / immersive buttons.
     pub(crate) fn search_box(&self) -> RECT {
-        let w = 300.0f32;
+        let w = 320.0f32;
         let min_left = 168.0f32;
         // 右侧按钮组：窗口三键 120 + 主题 40 = 160，再留 16 间隙
         let max_left = (self.w - 176.0 - w).max(min_left);
         let left = ((self.w - w) * 0.5).clamp(min_left, max_left);
-        rect(left, 9.0, w, 26.0)
+        rect(left, 15.0, w, 26.0)
     }
 
-    /// 库头「播放全部」：标题右侧的唯一主操作按钮（播放模式的切换只在底栏）
+    /// 库头「播放全部」：控制行上紧跟副标题的主操作胶囊（96×30）。
+    /// 窄窗（main_w < HEAD_COMPACT_W）退化成 30×30 的图标键，避免压到副标题。
     pub(crate) fn play_all_btn(&self) -> RECT {
-        rect(self.main_x + 176.0, self.main_y + HEAD_ROW_TOP, 30.0, HEAD_ROW_H)
+        if self.head_compact() {
+            rect(self.main_x + 4.0, self.main_y + HEAD_ROW_TOP, 30.0, HEAD_ROW_H)
+        } else {
+            rect(self.main_x + 4.0, self.main_y + HEAD_ROW_TOP, 96.0, HEAD_ROW_H)
+        }
+    }
+    /// 副标题左缘：「播放全部」胶囊在控制行最左端，副标题必须排在它右边，
+    /// 否则两者会画在同一个位置（x = main_x+4、同一行中线）—— 那就是重叠。
+    pub(crate) fn head_sub_left(&self) -> f32 {
+        self.play_all_btn().right as f32 + 12.0
+    }
+    /// 副标题可用宽度：夹在「播放全部」与「视图切换」之间
+    pub(crate) fn head_sub_max(&self) -> f32 {
+        (self.toggle_btn().left as f32 - self.head_sub_left() - 8.0).max(40.0)
     }
     /// 内容区过窄时，头部只保留图标形态，避免与右侧控件重叠
     pub(crate) fn head_compact(&self) -> bool { self.main_w < HEAD_COMPACT_W }
@@ -494,7 +568,9 @@ impl Layout {
     pub(crate) fn cols(&self) -> (f32, f32, f32, f32) {
         let x0 = self.main_x + 4.0;
         let w = self.main_w - 8.0;
-        let idx_w = 38.0;
+        // 行首封面 40（左边距 6）→ 标题 68：封面前右缘 46，留 22px 呼吸位。
+        // 原来 48 只有 2px 缝，封面和歌名是贴着画的，看着就是"挤在一起"。
+        let idx_w = 68.0;
         let dur_w = 64.0;
         // 原来 24%/20% + 上限 250/210，宽窗口下歌曲列吃掉 600+，专辑列反复被省略号截断。
         // 改成 28%/22%，让「专辑」拿到能容下常见专辑名的宽度。

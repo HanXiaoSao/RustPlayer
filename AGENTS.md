@@ -34,7 +34,7 @@
 
 **现在到哪一步**（2026-11-29）：
 - 播放闭环完整：多格式解码、按声卡自适应采样率/声道、播完自动续播、进度拖拽 seek、歌词与进度同源。
-- 库管理完整：多文件夹扫描、专辑聚合、歌手列表、A-Z（中文按拼音）、搜索、自建歌单（增删改查）、播放队列（快照语义 + 拖拽重排）。
+- 库管理完整：多文件夹扫描、专辑聚合、歌手列表、A-Z（中文按拼音）、搜索、播放队列（快照语义 + 重启恢复 + 拖拽重排）。
 - 界面：深浅两套主题、列表/宫格、沉浸页、右键菜单、悬浮底栏。
 - 已知未做：多选批量、统计页、迷你窗、托盘/媒体键、DPI 缩放；APE/WMA/Opus 无解码器。
 - 质量状态：`cargo check` 0 error 0 warning；**部分批次只过了编译，没做过实机验收**（见 §10.1）。
@@ -115,13 +115,57 @@ main.rs（窗口 / 消息 / 全局静态）
 | 维度 | 规范 | 唯一出口 |
 |---|---|---|
 | 颜色 | 只从 `theme.rs` 取：`c_*`（GDI 文字）/ `g_*`（GDI+ 描边填充）/ `hov(a)`（ink 叠层，a=8~38）/ `ga(a, th().xxx)` | `theme.rs` |
-| 字号 | 四档：**10**（角标/时间/表头）、**11**（次要信息）、**13**（正文/行标题）、**22**（页面大标题）；卡片标题 13、专辑名 20 | 直接用字面量（常量化的前提是先跑通编译，见 §10.2） |
-| 字重 | 400 常规 / 600 强调 / 700 标题 / 500 仅用于特殊数字 | — |
-| 圆角 | 行与卡片 10、胶囊 = 高度的一半、图标底盘 32×32 r8、传输键底盘 40×40 r10、**圆形底盘的 r 必须 ≤ 半边长 − 1** | 就地计算，保持与既有值一致 |
-| 间距 | 4 的倍数；安全边距 24；组内 8/12/16，组间 24/32/40 | `layout.rs` |
+| 字号 | 六档 `theme::scale`：`F_XS=11`（次要/表头）、`F_SM=12`、`F_MD=13`（正文/行标题）、`F_LG=15`、`F_XL=20`、`F_XXL=28`（页面大标题）。**下限 11** | `theme::scale` |
+| 字重 | `W_REG=400` / `W_MED=500` / `W_SEMI=600` / `W_BOLD=700`；Apple 用 Medium 最多，标题才上 600/700 | `theme::scale` |
+| 圆角 | 四档 `R_SM=6 / R_MD=8 / R_LG=12 / R_XL=16`；胶囊 = 高度的一半；行与卡片 8；封面 12。**不要出现 7/9/10/14/15 这类中间值** | `theme::scale` |
+| 间距 | 4pt 基准、8pt 网格：`S1..S6 = 4/8/12/16/24/32`（`theme::scale`）；安全边距 24；组间 24/32 | `layout.rs` |
 | 图标 | 统一空心细描边：`icon_pen_line`（0.10·s，下限 1.4px，圆头圆角）；实心只允许播放钮 | `render/gfx.rs` |
 | 命中区 | ≥40×40（播放钮 42）；圆形命中用于图标，矩形用于列表行 | `ui/*::hit_*` |
 | 悬停底盘 | 32×32 r8 走 `icon_slab`；列表行走 `row_backdrop` / `TrackRow` | `player_bar.rs` / `ui/list.rs` |
+
+#### 2.3.1 色板（对标 LyciaMusic / Apple Music 的冷中性体系）
+
+浅色是**冷灰**不是暖米：暖米 + 白卡片会显得"温馨"，冷灰 + 白卡片才是"专业"。
+
+| 角色 | 深色 | 浅色 | 用途 |
+|---|---|---|---|
+| `page` | `#101012` | **`#F5F5F7`** | 窗口底、内容区底 |
+| `side` | `#17171B` | **`#FAFAFC`** | 侧栏面板 |
+| `bar` | `#1C1C21` | `#FFFFFF` | 悬浮底栏、卡片 |
+| `menu` | `#25252C` | `#FFFFFF` | 弹层 |
+| `text` | `#F2F2F5` | **`#1D1D1F`** | 主文字、行标题 |
+| `text2` | `#D6D6DC` | `#333333` | 次级正文 |
+| `dim` | `#9A9AA4` | **`#6E6E73`** | 次要信息、未选中导航 |
+| `mute` | `#6A6A74` | `#8E8E93` | 第三级、表头 |
+| `faint` | `#52525C` | **`#AEAEB2`** | 序号、计数、占位 |
+| `accent` | **`#FF5C72`** | **`#E83B50`** | 主操作 / 当前选中 / 进度 |
+| 分隔线 | `hov(10)` | `#E5E5EA` | 面板描边、分组线 |
+
+原则：**强调色只用于「主操作、当前选中、进度」三处**。曲目时长、行尾图标、表头一律中性色。
+
+#### 2.3.2 组件规格（1:1 对标的基准值）
+
+| 组件 | 规格 |
+|---|---|
+| 顶栏 | 高 **56**；左侧 `● RustPlayer` 13/600；搜索胶囊 300×26 全圆（聚焦/悬停多一圈 2px 淡 accent 环） |
+| 侧栏 | 宽 **208**；行高 32、缩进 10、圆角 8；图标 16 + 间距 8 + 文字 13 |
+| 内容标题 | 20 / 700 |
+| 表头 | 高 34，11 / 500，`faint` |
+| 列表行 | 高 **60**；行内缩略图 **40** 圆角 8；标题 **15/600**、副列 **12/500**；行底 1px `hov(7)` 分隔 |
+| 宫格卡片 | 封面 160–180 圆角 12；标题 13/500、副 11/400 |
+| **悬浮底栏** | 高 **64**、左右各留 10、底部留 16、圆角 = 高/2（药丸）；封面 44 圆角 8；曲名 13/600 |
+| 菜单项 | 高 34、圆角 8 |
+| iOS 开关 | 46×26、圆点 22 |
+| 设置卡片 | 行高 56、圆角 12；名称 14/500、副 11/400 |
+
+#### 2.3.3 交互
+
+| 交互 | 规范 |
+|---|---|
+| 悬停 | `control_fill`：静息无底 / 悬停 20 / 按下 30；列表行走 `row_backdrop` 四级权重 |
+| 滚动 | 滚轮**立即到位**（不做缓动）；缓动只留给滚动条拖拽与 A-Z 跳转 |
+| 选中行 | 淡 accent 底（30 alpha）+ 标题变 accent |
+| 已舍弃 | 真毛玻璃（用分层纯色模拟）、路由过渡动画、卡片缩放动效、内嵌字体（用系统 Segoe UI） |
 
 ### 2.4 四条军规（前三条是历史事故，第四条是 2026-11-29 闪退事故）
 
@@ -243,18 +287,19 @@ assets/icon.ico  仅图标资源（build.rs 编译进 PE）
 
 | 现状 | 行数 | 处理 |
 |---|---|---|
-| `main.rs` | ~1730 | 只允许"新增平台绑定与事件分支"；不得再往 `WNDPROC` / 事件闭包里塞业务计算（拆窗口/画布见 §10.2） |
-| `ui/content.rs` | ~1060 | 已拆出 `search` / `settings` / `playlists` / `artists`（`pub(crate) use` 保持对外 API 不变）；余 library 一族（`draw_table` / `draw_grid` / `draw_album_list` / `draw_queue_table`）待拆，见 §10.2 #1 |
-| `ui/search.rs` | ~100 | 搜索结果页；依赖 `content::{draw_play_all, draw_table_header}` |
+| `main.rs` | 2340 | 只允许"新增平台绑定与事件分支"；不得再往 `WNDPROC` / 事件闭包里塞业务计算（拆窗口/画布见 §10.2） |
+| `ui/content.rs` | 621 | 已拆出 `search` / `settings` / `playlists` / `artists`（`pub(crate) use` 保持对外 API 不变）；余 library 一族（`draw_table` / `draw_grid` / `draw_album_list` / `draw_queue_table`）待拆，见 §10.2 #1 |
+| `ui/library.rs` | 534 | `draw_track_list` 派发 + `draw_table` / `draw_grid` / `draw_album_list` / `draw_queue_table` / `draw_table_header`（2026-12-01 从 content.rs 迁出） |
+| `ui/search.rs` | 106 | 搜索结果页；依赖 `content::{draw_play_all, draw_table_header}` |
 | `ui/settings.rs` | ~115 | 设置页；与行模型完全无关 |
 | `ui/playlists.rs` | ~150 | 歌单总览 + `pl_pill` / `pl_head`（详情/添加页也用它俩） |
 | `ui/artists.rs` | ~66 | 歌手总览；行表复用 `pl_row*` |
-| `state.rs` | ~1350 | 数据模型集中；新增字段前先确认不是派生值 |
-| `ui/list.rs` | ~120 | 歌曲行的唯一出口；加列只改这里 |
-| `ui/cards.rs` | ~55 | 宫格卡片的唯一出口 |
+| `state.rs` | 1784 | 数据模型集中；新增字段前先确认不是派生值 |
+| `ui/list.rs` | 179 | 歌曲行的唯一出口；加列只改这里 |
+| `ui/cards.rs` | 65 | 宫格卡片的唯一出口 |
 | `ui/scroll.rs` | ~30 | 视口裁剪与滚动条的唯一出口 |
 | `ui/ctx.rs` | ~95 | 行右键菜单的唯一出口（加菜单项只改 `ITEMS` 与 `main.rs` 的 match） |
-| `render/gfx.rs` | ~610 | 字形已 14 个，超过 20 个时拆 `render/glyph.rs` |
+| `render/gfx.rs` | 848 | 字形已 18 个，超过 20 个时拆 `render/glyph.rs`（还剩 2 个余量） |
 
 **什么时候才允许拆文件**：一次只拆一个，且该轮不夹带行为改动；拆完立刻 `cargo check` 到 0/0 再继续。检查点：`pub(crate)` 可见性够不够、`use` 路径是否全部更新、`mod` 声明层级对不对、`content.rs` 里对被拆函数的调用点是否改成新路径。
 
@@ -446,12 +491,12 @@ paint_all
 | 事件总调度（点击、滚轮、键盘、改名收尾） | `main.rs` 的 `full_bind_event_handler` 闭包（按钮 id 见 §9 末） |
 | 尺寸与锚点（行高、卡片、表头、底栏、歌单/歌手行表） | `layout.rs`：常量区 + `Layout` 方法（`pl_row*`、`pl_*_btn`、`ctx_rect`） |
 | 命中测试顺序 | `ui/mod.rs::hit_test`（**顺序即行为契约**，见 §2.4-3） |
-| 列表容器 / 表头 / 吸顶分组头 / 定位键 | `ui/content.rs`：`draw_table`、`draw_table_header`、`draw_locate` |
+| 列表容器 / 表头 / 吸顶分组头 / 定位键 | `ui/library.rs`：`draw_table`、`draw_table_header`、`draw_locate` |
 | 歌曲行本身（序号 / 标题 / 歌手 / 专辑 / 时长 / 行尾图标） | `ui/list.rs`：`track_row`、`TrackRow`、`RowIcon`、`row_backdrop` |
 | 滚动条 / 视口裁剪 | `ui/scroll.rs`：`bar`、`main_clip` |
-| 宫格布局 | `ui/content.rs::draw_grid`、`card_pos` / `grid_*`（layout） |
+| 宫格布局 | `ui/library.rs::draw_grid`、`card_pos` / `grid_*`（layout） |
 | 宫格卡片 | `ui/cards.rs::card` |
-| 专辑页 / 专辑列表 | `ui/content.rs::draw_track_list` 的 `View::Album` 分支、`draw_album_list` |
+| 专辑页 / 专辑列表 | `ui/library.rs::draw_track_list` 的 `View::Album` 分支、`draw_album_list` |
 | 歌单三页（总览 / 详情 / 添加） | `ui/content.rs`：`draw_playlists`、`pl_head`、`pl_pill`；逻辑在 `state.rs::new_playlist` / `delete_playlist` / `rename_playlist` / `toggle_playlist` / `remove_from_playlist` |
 | 歌手两页（总览 / 详情） | `ui/content.rs`：`draw_artists`、`draw_track_list` 的 `View::Artist` 分支；数据在 `state.rs::rebuild_artists` |
 | 搜索页 | `ui/content.rs::draw_search` |
@@ -529,7 +574,13 @@ paint_all
 
 | 日期 | 批次 | 结果 |
 |---|---|---|
+| 12-01 | 界面观感批次（侧栏选中/播放全部胶囊/占位封面/SQ 中性化/表头线/空态插画） | 已过 check，待实机 |
+| 12-01 | 底栏重做 + 抗锯齿：`GdipSetSmoothingMode 2→4`（原来的 2 是 HighQuality，不抗锯齿，图标才有毛边）；底栏高 **64→72**、控制行 y=+27、进度线通栏（左右各让 64 给时间标签，`bar_time_y()`）、左侧封面 48/圆角 10 + 曲名 14/600 + 歌手 12/400、播放钮 46、上/下一首 19、模式键 34 底盘、右侧「沉浸 / 队列 / 更多」三键等距 48（**修掉原来 immersive 与 more 位置重叠**）、音量 4px 细轨 + 常显圆点；行内音质标签 26×14→28×15、与标题间距 8→10 | 已过 check，截图验证 |
+| 12-01 | 对标铃音 S1–S3：`ROW_H 48→60`、`idx_w 38→48`、行封面 30→40（圆角 8）、行标题 13→15/600、副列 11→12/500、行底 1px `hov(7)`；`TITLE_H 52→56`（窗口键 y 7→13、搜索胶囊 y 9→15）；搜索胶囊聚焦/悬停外圈 2px 淡 accent；**底栏空闲 2s 自动滑出**（`State::bar_anim` + `Layout::slid()` 绘制命中同源 + `BAR_TIMER` 一次性定时器，指针回到底栏立刻滑回） | 已过 check，截图验证 |
 | 11-29 | 批 1：封面流式搬运（峰值）、缩略图键加文件大小、缓存按 50MB 字节上限、`install_panic_hook` → `crash.log` | 已过 check，峰值待实测 |
+| 12-01 | UI 重构（批 A/B/C + 底栏/歌词）：新增 `theme::scale` 设计标尺（圆角 4 档 / 间距 6 档 / 字号 6 档 / 字重 4 档）；`TITLE_H 44→48`、`ROW_H 54→52`、`CTX_ITEM_H 40→36`、`LYR_SLOT 46→52`；侧栏行高与字重（13/500，选中 600）；搜索胶囊改全圆；列表当前曲改三竖条指示、时长去掉 accent；表头 11/500；卡片光晕降到六成 | 已过 check，待实机 |
+| 12-01 | ReplayGain：`Track.gain` 读 Vorbis Comment / 原始标签键；`scan.bin` 升 SCN2；`Shared.rg` 在回调里相乘，上限 1.0 只衰减；设置页「播放」分组开关 | 已过 check，待实机 |
+| 12-01 | 队列持久化：`Config` 加 `queue` / `queue_pos` / `queue_ms`；`persist_queue`（退出与隐藏时写路径）、`restore_queue`（曲库就绪后映射回下标，不自动播）、`resume_ms` + `shown_elapsed_ms` 显示上次位置、`app::toggle_play` 统一四个播放入口 | 已过 check，待实机 |
 | 11-29 | 扫描指纹缓存：新增 `scan_cache.rs`（`scan.bin`，二进制紧凑格式），`add_paths` 命中指纹跳过解析；首次运行回填全库，第二次启动全命中 | 已过 check，待实测 |
 | 11-29 | 标题栏收敛 + 最小化到托盘 + 关闭确认框：`ui/confirm.rs` 自绘模态（遮罩+卡片+两按钮+记住勾选），`Config.close_action` 0/1/2；最小化走 `tray::WM_HIDE_TRAY`；标题栏删掉隐藏键，只剩主题+窗口三键 | 已过 check，待实机 |
 | 11-29 | 托盘入口 + 沉浸页按钮重排：标题栏新增「隐藏到托盘」键（id 15，走 WM_CLOSE 复用隐藏）；沉浸页隐藏标题栏三个键，改为左上返回（47）+ 右下收起（9）；`search_box` 右缘 216→252 | 已过 check，待实机 |

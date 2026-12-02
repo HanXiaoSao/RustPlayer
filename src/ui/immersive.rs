@@ -157,7 +157,7 @@ impl ImmBg {
                 let bg = ((c >> 8) & 0xFF) as f32;
                 let bb = (c & 0xFF) as f32;
                 // 只叠 32%：保留模糊图自己的明暗纹理，不至于变成纯色块
-                let k = 0.32;
+                let k = 0.55;
                 let nr = (br + (tr - br) * k) as u32;
                 let ng = (bg + (tg - bg) * k) as u32;
                 let nb = (bb + (tb - bb) * k) as u32;
@@ -256,7 +256,7 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &State
     // 与底栏同一口径；拖动时显示预览，松手才 seek
     let elapsed = match s.prog_prev {
         Some(p) if s.prog_drag => (p * total as f32) as u32,
-        _ => (a.shared.elapsed_ms() / 1000) as u32,
+        _ => (s.shown_elapsed_ms(a.shared.elapsed_ms()) / 1000) as u32,
     };
     let pct = if total > 0 { (elapsed as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
     let pw = (cs * 1.15).min(w * 0.30);
@@ -267,10 +267,21 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &State
         fill_round(g, px, py, pw * pct, 3.0, 1.5, g_accent());
         fill_round(g, px + pw * pct - 3.5, py - 2.0, 7.0, 7.0, 3.5, g_text());
     }
-    text_right(hdc, &format!("{}:{:02}", elapsed / 60, elapsed % 60),
-               (px - 10.0) as i32, (py - 6.0) as i32, c_dim(), 10, 400);
-    text(hdc, &format!("{}:{:02}", total / 60, total % 60),
-         (px + pw + 10.0) as i32, (py - 6.0) as i32, c_dim(), 10, 400);
+    // 时间行在进度条下方：左时间 / 中音质胶囊 / 右时间（Lycia 的排布）
+    let rowy = py + 9.0;
+    text(hdc, &format!("{}:{:02}", elapsed / 60, elapsed % 60),
+         px as i32, rowy as i32, c_dim(), 10, 400);
+    text_right(hdc, &format!("{}:{:02}", total / 60, total % 60),
+               (px + pw) as i32, rowy as i32, c_dim(), 10, 400);
+    if let Some((label, col)) = s.current.and_then(|i| s.tracks.get(i))
+        .and_then(crate::ui::list::quality_tag) {
+        let tag = if label == "HR" { "Hi-Res Lossless" } else { "SQ Lossless" };
+        let tw2 = text_w(hdc, tag, 10, 500) as f32;
+        let bw = tw2 + 20.0;
+        let bx = cx - bw * 0.5;
+        fill_round(g, bx, rowy - 3.0, bw, 16.0, 8.0, hov(24));
+        text(hdc, tag, (bx + 10.0) as i32, (rowy + 1.0) as i32, ga(235, col), 10, 500);
+    }
 
     // transport
     let playing = a.shared.playing.load(Ordering::Relaxed);
@@ -306,11 +317,12 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &State
         let y = mid_y + i as f32 * LYR_SLOT + s.lrc_y;
         if y < TITLE_H + 10.0 || y > h - 6.0 { continue; }
         let diff = (i - s.lrc_idx).abs();
+        // 字号阶梯对标 Lycia：当前 28 / 次行 22 / 更远 19 / 最远 18
         let (px_size, weight) = match diff {
-            0 => (27, 600),
-            1 => (21, 400),
-            2 => (18, 400),
-            _ => (17, 400),
+            0 => (28, 600),
+            1 => (22, 400),
+            2 => (19, 400),
+            _ => (18, 400),
         };
         let line = &s.lrc[i as usize].1;
         let tw = text_w(hdc, line, px_size, weight) as f32;

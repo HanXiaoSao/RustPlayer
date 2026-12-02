@@ -68,6 +68,8 @@ pub(crate) struct Shared {
     pub(crate) cv: Condvar,
     pub(crate) playing: AtomicBool,
     pub(crate) volume: AtomicU32,
+    /// ReplayGain 线性系数（f32 bits），1.0 = 不调整；只允许衰减，避免削波
+    pub(crate) rg: AtomicU32,
     pub(crate) underruns: AtomicUsize,
     /// 当前曲目已输出的**交错采样数**；秒数 = elapsed / (out_rate * out_ch)
     pub(crate) elapsed: AtomicUsize,
@@ -105,6 +107,12 @@ impl Shared {
 
     pub(crate) fn set_volume(&self, v: f32) { self.volume.store(v.to_bits(), Ordering::Relaxed); }
     pub(crate) fn get_volume(&self) -> f32 { f32::from_bits(self.volume.load(Ordering::Relaxed)) }
+
+    /// 设置 ReplayGain 系数。上限锁在 1.0：只衰减、不放大，永远不会因为增益而削波。
+    pub(crate) fn set_rg(&self, linear: f32) {
+        self.rg.store(linear.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    }
+    pub(crate) fn get_rg(&self) -> f32 { f32::from_bits(self.rg.load(Ordering::Relaxed)) }
 
     pub(crate) fn elapsed_ms(&self) -> u64 {
         let n = self.elapsed.load(Ordering::Relaxed) as u64;
@@ -375,6 +383,7 @@ pub(crate) fn start_audio() -> Audio {
         cv: Condvar::new(),
         playing: AtomicBool::new(false),
         volume: AtomicU32::new(0.8f32.to_bits()),
+        rg: AtomicU32::new(1.0f32.to_bits()),
         underruns: AtomicUsize::new(0),
         elapsed: AtomicUsize::new(0),
         gen: AtomicUsize::new(0),
@@ -404,6 +413,7 @@ pub(crate) fn start_audio() -> Audio {
         let step = 1.0 / ramp;
         let callback = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
             let vol = cb.get_volume();
+            let rg = cb.get_rg();
             let playing = cb.playing.load(Ordering::Relaxed);
             let g = cb.gen.load(Ordering::Relaxed);
             if g != last_gen {
@@ -425,7 +435,7 @@ pub(crate) fn start_audio() -> Audio {
             for v in data[..got].iter_mut() {
                 if cur_gain < target { cur_gain = (cur_gain + step).min(target); }
                 else if cur_gain > target { cur_gain = (cur_gain - step).max(target); }
-                *v *= vol * cur_gain;
+                *v *= vol * cur_gain * rg;
             }
             for v in data[got..].iter_mut() { *v = 0.0; }
             // 没数据可放时直接归零：否则 drain 永远为真，每帧白锁一次 ring

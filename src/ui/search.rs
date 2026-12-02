@@ -25,13 +25,14 @@ pub(crate) unsafe fn draw_search(g: *mut c_void, hdc: HDC, s: &State, l: &Layout
     // 标题既不能压到右侧的视图切换按钮，也不能长过原来的 164px 上限
     let title_max = ((l.toggle_btn().left as f32 - l.main_x - 16.0).clamp(80.0, 164.0)) as i32;
     let title = ellipsize(hdc, &title, 22, 700, title_max.max(80));
-    let sub = ellipsize(hdc, &sub, 11, 400, title_max.max(80));
+    // 副标题排在「播放全部」胶囊右侧（与 draw_library_header 同一规则）
+    let sub = ellipsize(hdc, &sub, 11, 400, l.head_sub_max() as i32);
     text(hdc, &title, (l.main_x + 4.0) as i32,
          (l.main_y + crate::layout::HEAD_TITLE_TOP) as i32, c_text(), 22, 700);
-    text_center_y(hdc, &sub, (l.main_x + 4.0) as f32,
+    text_center_y(hdc, &sub, l.head_sub_left(),
                   l.main_y + crate::layout::HEAD_ROW_TOP + crate::layout::HEAD_ROW_H * 0.5,
                   c_mute(), 11, 400);
-    draw_play_all(g, s, l);
+    draw_play_all(g, hdc, s, l);
 
     let (tx, ax, alx, right) = l.cols();
     let top = l.list_top(View::Library);
@@ -45,7 +46,7 @@ pub(crate) unsafe fn draw_search(g: *mut c_void, hdc: HDC, s: &State, l: &Layout
 
     let content = res.len() as f32 * l.row_h;
     let max_scroll = (content - view_h).max(0.0);
-    let scroll = s.scroll_list.clamp(0.0, max_scroll);
+    let scroll = s.scroll_list.clamp(0.0, max_scroll).round();
     let x0 = l.main_x + 4.0;
     // 行高亮只画到 A-Z 栏左侧，别让色块压在字母上
     let w = l.content_right() + 6.0 - x0;
@@ -64,7 +65,6 @@ pub(crate) unsafe fn draw_search(g: *mut c_void, hdc: HDC, s: &State, l: &Layout
             track: &s.tracks[ti],
             y,
             h: l.row_h,
-            no: i + 1,
             cols: (tx, ax, alx, right),
             x0, w,
             cur: Some(ti) == s.current,
@@ -73,6 +73,7 @@ pub(crate) unsafe fn draw_search(g: *mut c_void, hdc: HDC, s: &State, l: &Layout
             held: s.pressed_row == Some(i),
             liked: s.is_liked(ti),
             icon: RowIcon::Heart,
+            cover: s.covers.get(&s.tracks[ti].album_idx),
         });
     }
     clip_end(g, hdc, clip);
@@ -88,7 +89,7 @@ pub(crate) fn hit_search(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> 
         let n = s.search_results().len();
         let top = l.list_top(View::Library);
         let max = (n as f32 * l.row_h - l.list_view_h(View::Library)).max(0.0);
-        let scroll = s.scroll_list.clamp(0.0, max);
+        let scroll = s.scroll_list.clamp(0.0, max).round();
         if y >= top && y < l.main_y + l.main_h && x >= l.main_x - 4.0 && x < l.main_x + l.main_w {
             let i = ((y - top + scroll) / l.row_h).floor();
             if i >= 0.0 && (i as usize) < n {

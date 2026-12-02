@@ -52,8 +52,16 @@ pub struct Config {
     pub playlists: Vec<Playlist>,
     /// 播放次数（最多 50 条，按次数排序后截断）
     pub plays: Vec<PlayStat>,
+    /// 上次退出时的待播队列（存路径，恢复时映射回下标）
+    pub queue: Vec<String>,
+    /// 上次播放到队列里的第几首
+    pub queue_pos: usize,
+    /// 上次播放位置（毫秒）：恢复后显示它，真正开始播放时归零
+    pub queue_ms: u64,
     /// 点关闭键时做什么：0 = 每次询问，1 = 最小化到托盘，2 = 直接退出
     pub close_action: u8,
+    /// 音量均衡（ReplayGain）：按标签把响度压到同一水平，只衰减不放大
+    pub replay_gain: bool,
 }
 
 impl Default for Config {
@@ -70,7 +78,11 @@ impl Default for Config {
             liked: Vec::new(),
             playlists: Vec::new(),
             plays: Vec::new(),
+            queue: Vec::new(),
+            queue_pos: 0,
+            queue_ms: 0,
             close_action: 0,
+            replay_gain: false,
         }
     }
 }
@@ -119,6 +131,9 @@ impl Config {
                 "list".to_string()
             };
         }
+        if let Some(v) = root.get("replay_gain").and_then(J::as_bool) {
+            c.replay_gain = v;
+        }
         if let Some(v) = root.get("close_action").and_then(J::as_f64) {
             c.close_action = (v as u8).min(2);
         }
@@ -146,6 +161,15 @@ impl Config {
         }
         if let Some(list) = root.get("liked").and_then(J::as_arr) {
             c.liked = list.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+        }
+        if let Some(list) = root.get("queue").and_then(J::as_arr) {
+            c.queue = list.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+        }
+        if let Some(v) = root.get("queue_pos").and_then(J::as_f64) {
+            c.queue_pos = v.max(0.0) as usize;
+        }
+        if let Some(v) = root.get("queue_ms").and_then(J::as_f64) {
+            c.queue_ms = v.max(0.0) as u64;
         }
         if let Some(list) = root.get("plays").and_then(J::as_arr) {
             c.plays = list.iter().filter_map(|p| {
@@ -198,6 +222,7 @@ impl Config {
         s.push_str(&format!("  \"folders_open\": {},\n", self.folders_open));
         s.push_str(&format!("  \"view_mode\": \"{}\",\n", escape(&self.view_mode)));
         s.push_str(&format!("  \"play_mode\": \"{}\",\n", escape(&self.play_mode)));
+        s.push_str(&format!("  \"replay_gain\": {},\n", self.replay_gain));
         s.push_str(&format!("  \"close_action\": {},\n", self.close_action));
         s.push_str("  \"folders\": [");
         for (i, p) in self.folders.iter().enumerate() {
@@ -247,7 +272,17 @@ impl Config {
             s.push_str(&st.count.to_string());
             s.push('}');
         }
-        s.push_str("]\n}\n");
+        s.push_str("],\n");
+        s.push_str("  \"queue\": [");
+        for (i, p) in self.queue.iter().enumerate() {
+            if i > 0 { s.push_str(", "); }
+            s.push('"');
+            s.push_str(&escape(p));
+            s.push('"');
+        }
+        s.push_str("],\n");
+        s.push_str(&format!("  \"queue_pos\": {},\n", self.queue_pos));
+        s.push_str(&format!("  \"queue_ms\": {}\n}}\n", self.queue_ms));
         s
     }
 }

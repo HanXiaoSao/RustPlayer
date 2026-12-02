@@ -8,15 +8,32 @@ use winapi::shared::windef::{HDC, HGDIOBJ, HBITMAP, HWND, RECT};
 use winapi::um::wingdi::{CreateDIBSection, CreateCompatibleDC, DeleteDC, DeleteObject, SelectObject, BITMAPINFO, BI_RGB, DIB_RGB_COLORS};
 use winapi::um::winuser::GetClientRect;
 use crate::audio::Audio;
-use crate::render::gfx::{GdipRestoreGraphics, GdipSaveGraphics, GdipSetClipRect, GdipSetPixelOffsetMode, GdipSetSmoothingMode, clip_pop, clip_push, fill_rect_gdi};
+use crate::render::gfx::{
+    clip_pop, clip_push, fill_grad_region, fill_rect_gdi,
+    GdipRestoreGraphics, GdipSaveGraphics, GdipSetClipRect, GdipSetPixelOffsetMode, GdipSetSmoothingMode,
+};
 use crate::layout::{Layout, TITLE_H};
 use crate::state::State;
 use crate::theme::c_page;
 use crate::ui::content::{draw_main, draw_menu};
 use crate::ui::immersive::{ImmBg, draw_immersive};
-use crate::ui::player_bar::{draw_bar_chrome, draw_bar_live};
+use crate::ui::player_bar::{draw_bar_chrome, draw_bar_live, draw_vol_live};
 use crate::ui::sidebar::draw_sidebar;
 use crate::ui::top_bar::draw_titlebar;
+
+/// 背景填充的统一出口：有取色渐变就铺渐变，没有就退回纯色。
+///
+/// 增量重绘（`paint_panels`）**必须**走这里 —— 直接用纯色会在渐变背景上
+/// 盖出一个个方块，那是最容易露馅的低级错误。
+unsafe fn bg_fill(g: *mut c_void, bb: HDC, l: &Layout, s: &State,
+                  x: i32, y: i32, w: i32, h: i32) {
+    if s.bg_c1 != 0 {
+        fill_grad_region(g, l.w, l.h, s.bg_c1, s.bg_c2,
+                         x as f32, y as f32, w as f32, h as f32);
+    } else {
+        fill_rect_gdi(bb, x, y, w, h, c_page());
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Front buffer
@@ -73,10 +90,10 @@ impl BackBuffer {
 // ---------------------------------------------------------------------------
 pub(crate) unsafe fn paint_all(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut State, a: &Audio,
                     l: &Layout, imm: &mut ImmBg) {
-    GdipSetSmoothingMode(g, 2);
+    GdipSetSmoothingMode(g, 4);
     GdipSetPixelOffsetMode(g, 2);
     crate::render::gfx::bind_g(g);
-    fill_rect_gdi(bb, 0, 0, l.w as i32, l.h as i32, c_page());
+    bg_fill(g, bb, l, s, 0, 0, l.w as i32, l.h as i32);
     if s.mini {
         // 迷你模式只有一张小卡片：不画标题栏、侧栏、列表与底栏
         crate::ui::mini::draw(g, hdc, s, a, l);
@@ -95,9 +112,12 @@ pub(crate) unsafe fn paint_all(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut State,
     // 每帧多 200 个图元（2–3ms）换来一整块内存，划算。
     draw_bar_chrome(g, hdc, s, a, l);
     draw_bar_live(g, hdc, s, a, l);
+    // 音量浮层画在底栏之上、弹层之下（浮层会越过 bar_panel 顶边，不能裁在面板里）
+    draw_vol_live(g, s, a, l);
     draw_menu(g, hdc, s, l);
     crate::ui::queue::draw(g, hdc, s, l);
     // 右键菜单是最顶层：压过排序下拉与播放队列弹窗
+    crate::ui::player_bar::draw_bar_menu(g, hdc, s, l);
     crate::ui::ctx::draw(g, hdc, s, l);
     // 关闭确认框是模态覆盖层，压在所有东西之上
     crate::ui::confirm::draw(g, hdc, s, l);
@@ -122,7 +142,7 @@ unsafe fn unclip_panel(g: *mut c_void, dc: HDC, st: (i32, u32, bool)) {
 
 pub(crate) unsafe fn paint_panels(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut State, a: &Audio,
                        l: &Layout, imm: &mut ImmBg, dirty: &RECT) -> RECT {
-    GdipSetSmoothingMode(g, 2);
+    GdipSetSmoothingMode(g, 4);
     GdipSetPixelOffsetMode(g, 2);
     crate::render::gfx::bind_g(g);
 
@@ -141,7 +161,7 @@ pub(crate) unsafe fn paint_panels(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut Sta
 
     if s.immersive {
         // the immersive page owns the whole window; repaint it as one piece
-        fill_rect_gdi(bb, 0, 0, l.w as i32, l.h as i32, c_page());
+        bg_fill(g, bb, l, s, 0, 0, l.w as i32, l.h as i32);
         draw_immersive(g, hdc, bb, s, a, l, imm);
         draw_titlebar(g, hdc, s, l);
         acc.left = 0; acc.top = 0; acc.right = l.w as i32; acc.bottom = l.h as i32;
@@ -151,21 +171,21 @@ pub(crate) unsafe fn paint_panels(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut Sta
     let tp = l.title_panel();
     if touched(tp, &mut acc) {
         let st = clip_panel(g, bb, tp);
-        fill_rect_gdi(bb, 0, 0, l.w as i32, TITLE_H as i32, c_page());
+        bg_fill(g, bb, l, s, 0, 0, l.w as i32, TITLE_H as i32);
         draw_titlebar(g, hdc, s, l);
         unclip_panel(g, bb, st);
     }
     let side = l.side_panel();
     if touched(side, &mut acc) {
         let st = clip_panel(g, bb, side);
-        fill_rect_gdi(bb, side.left, side.top, side.right - side.left, side.bottom - side.top, c_page());
+        bg_fill(g, bb, l, s, side.left, side.top, side.right - side.left, side.bottom - side.top);
         draw_sidebar(g, hdc, s, l);
         unclip_panel(g, bb, st);
     }
     let main = l.main_panel();
     if touched(main, &mut acc) {
         let st = clip_panel(g, bb, main);
-        fill_rect_gdi(bb, main.left, main.top, main.right - main.left, main.bottom - main.top, c_page());
+        bg_fill(g, bb, l, s, main.left, main.top, main.right - main.left, main.bottom - main.top);
         draw_main(g, hdc, s, l);
         unclip_panel(g, bb, st);
     }
@@ -175,12 +195,15 @@ pub(crate) unsafe fn paint_panels(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut Sta
         draw_bar_chrome(g, hdc, s, a, l);
         draw_bar_live(g, hdc, s, a, l);
         unclip_panel(g, bb, st);
+        // 音量浮层越过 bar_panel 顶边，必须在裁剪之外补画
+        draw_vol_live(g, s, a, l);
     }
     // 弹窗跨多个面板，打开时上层统一走整帧重绘；这里只兜底增量路径
     if s.queue_open {
         crate::ui::queue::draw(g, hdc, s, l);
     }
     if s.ctx.is_some() {
+        crate::ui::player_bar::draw_bar_menu(g, hdc, s, l);
         crate::ui::ctx::draw(g, hdc, s, l);
     }
     acc

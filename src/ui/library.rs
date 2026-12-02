@@ -12,13 +12,13 @@ use crate::ui::playlists::{pl_head, pl_pill};
 use crate::ui::scroll;
 
 use crate::render::gfx::{
-    clip_end, ellipsize, fill_rect_gdi, fill_round, glyph_chevron, glyph_heart,
+    clip_end, ellipsize, fill_grad_region, fill_rect_gdi, fill_round, glyph_chevron, glyph_heart,
     glyph_play, text, text_center_y, text_right, text_right_center_y, text_w,
     COVER_RADIUS,
 };
 use crate::theme::{
     c_accent, c_dim, c_faint, c_mute, c_page, c_text, c_text2, control_fill, g_accent, g_dim,
-    g_text, ga, hov, rgb, th,
+    blend, g_text, ga, hov, rgb, th,
 };
 
 use crate::ui::content::{
@@ -58,7 +58,7 @@ pub(crate) unsafe fn draw_grid(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) 
 
     let top = l.grid_y();
     let view_h = l.grid_view_h();
-    let scroll = s.scroll_grid.clamp(0.0, s.grid_max_scroll(l));
+    let scroll = s.scroll_grid.clamp(0.0, s.grid_max_scroll(l)).round();
     let cw = l.card_w;
 
     // 封面走 GDI+ 的矩形裁剪，标题走 DC 裁剪：少一个，滚动时字就会爬到表头上
@@ -107,6 +107,8 @@ pub(crate) unsafe fn draw_grid(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) 
             label: &label, sub: &sub_label,
             cover: cover_ai.and_then(|ai| s.covers.get(&ai)),
             playing, hover,
+            // 只有悬停的那张跟着 card_scale 缓动，其余恒为 1.0
+            scale: if hover { s.card_scale } else { 1.0 },
             pressed: s.pressed_card == Some(slot),
             anim: s.anim,
         });
@@ -122,10 +124,14 @@ pub(crate) unsafe fn draw_table_header(hdc: HDC, top: f32, tx: f32, ax: f32, alx
     // 表头带高 38（table_top → list_top），文字落在**带的正中** top+19；
     // 水平方向与列内容同起点（时长右对齐），与行首字严格对齐
     let cy = top + 19.0;
-    text_center_y(hdc, "歌曲", tx as f32, cy, c_mute(), 10, 600);
-    text_center_y(hdc, "歌手", ax as f32, cy, c_mute(), 10, 600);
-    text_center_y(hdc, "专辑", alx as f32, cy, c_mute(), 10, 600);
-    text_right_center_y(hdc, "时长", right as f32, cy, c_mute(), 10, 600);
+    text_center_y(hdc, "歌曲", tx as f32, cy, c_faint(), 11, 500);
+    text_center_y(hdc, "歌手", ax as f32, cy, c_faint(), 11, 500);
+    text_center_y(hdc, "专辑", alx as f32, cy, c_faint(), 11, 500);
+    text_right_center_y(hdc, "时长", right as f32, cy, c_faint(), 11, 500);
+    // 表头底 1px 细线：不画的话表头与首行之间只有空白，滚动时容易看串行
+    let x0 = tx - 38.0;
+    fill_rect_gdi(hdc, x0 as i32, (top + 34.0) as i32,
+                  (right - x0) as i32 + 4, 1, rgb(blend(th().page, th().ink, 0.12)));
 }
 
 /// Flat table used by every song list. Only the rows inside the viewport are
@@ -143,7 +149,7 @@ pub(crate) unsafe fn draw_table(g: *mut c_void, hdc: HDC, s: &State, l: &Layout,
     // 行高不再统一（歌手分组会插入 34px 标题行），总高与定位全部走行表
     let content = s.rows_h;
     let max_scroll = (content - view_h).max(0.0);
-    let scroll = s.scroll_list.clamp(0.0, max_scroll);
+    let scroll = s.scroll_list.clamp(0.0, max_scroll).round();
 
     if s.rows.is_empty() {
         draw_table_header(hdc, top, tx, ax, alx, right);
@@ -160,7 +166,6 @@ pub(crate) unsafe fn draw_table(g: *mut c_void, hdc: HDC, s: &State, l: &Layout,
     // 行在两侧都裁到 list_top：GDI+ 管高亮块，DC 区域管文字
     let clip = scroll::main_clip(g, hdc, l, list_top, view_h);
     let mut i = s.row_at(scroll);
-    let mut no = s.track_no_before(i);
     while i < s.rows.len() {
         let y = list_top + s.row_top(i) - scroll;
         if y > list_top + view_h { break; }
@@ -183,11 +188,10 @@ pub(crate) unsafe fn draw_table(g: *mut c_void, hdc: HDC, s: &State, l: &Layout,
             }
             Row::Track(ti) => ti,
         };
-        no += 1;
 
         track_row(g, hdc, &TrackRow {
             track: &s.tracks[ti],
-            y, h, no,
+            y, h,
             cols: (tx, ax, alx, right),
             x0, w,
             cur: Some(ti) == s.current,
@@ -206,6 +210,8 @@ pub(crate) unsafe fn draw_table(g: *mut c_void, hdc: HDC, s: &State, l: &Layout,
                 },
                 _ => RowIcon::Heart,
             },
+            // 行首缩略图：复用已缓存的 160px 封面，缩到 30px 直出，不额外解码
+            cover: s.covers.get(&s.tracks[ti].album_idx),
         });
         i += 1;
     }
@@ -235,9 +241,15 @@ pub(crate) unsafe fn draw_table(g: *mut c_void, hdc: HDC, s: &State, l: &Layout,
         }
     }
 
-    // 表头最后画：不透明底 + 常驻，行不会穿透
-    fill_rect_gdi(hdc, l.main_x as i32 - 4, (top - 6.0) as i32,
-                  l.main_w as i32 + 8, 46, c_page());
+    // 表头最后画：不透明底 + 常驻，行不会穿透。
+    // 底必须是**同一份全窗渐变**，否则会在渐变背景上盖出一条色带。
+    if s.bg_c1 != 0 {
+        fill_grad_region(g, l.w, l.h, s.bg_c1, s.bg_c2,
+                         l.main_x - 4.0, top - 6.0, l.main_w + 8.0, 46.0);
+    } else {
+        fill_rect_gdi(hdc, l.main_x as i32 - 4, (top - 6.0) as i32,
+                      l.main_w as i32 + 8, 46, c_page());
+    }
     draw_table_header(hdc, top, tx, ax, alx, right);
     scroll::bar(g, l, list_top, view_h, scroll, max_scroll, content, s.scroll_fade);
 }
@@ -255,7 +267,7 @@ pub(crate) unsafe fn draw_queue_table(g: *mut c_void, hdc: HDC, s: &State, l: &L
     let list = s.queue_display();
     let content = list.len() as f32 * l.row_h;
     let max = (content - view_h).max(0.0);
-    let scroll = s.scroll_list.clamp(0.0, max);
+    let scroll = s.scroll_list.clamp(0.0, max).round();
 
     if list.is_empty() {
         draw_table_header(hdc, top, tx, ax, alx, right);
@@ -324,8 +336,13 @@ pub(crate) unsafe fn draw_queue_table(g: *mut c_void, hdc: HDC, s: &State, l: &L
     }
     clip_end(g, hdc, clip);
 
-    fill_rect_gdi(hdc, l.main_x as i32 - 4, top as i32 - 6,
-                  l.main_w as i32 + 8, 46, c_page());
+    if s.bg_c1 != 0 {
+        fill_grad_region(g, l.w, l.h, s.bg_c1, s.bg_c2,
+                         l.main_x - 4.0, top - 6.0, l.main_w + 8.0, 46.0);
+    } else {
+        fill_rect_gdi(hdc, l.main_x as i32 - 4, top as i32 - 6,
+                      l.main_w as i32 + 8, 46, c_page());
+    }
     draw_table_header(hdc, top, tx, ax, alx, right);
     scroll::bar(g, l, list_top, view_h, scroll, max, content, s.scroll_fade);
 }
@@ -470,7 +487,7 @@ pub(crate) unsafe fn draw_album_list(g: *mut c_void, hdc: HDC, s: &State, l: &La
     let view_h = ((l.main_y + l.main_h - 8.0) - list_top).max(0.0);
     let content = s.album_order.len() as f32 * l.row_h;
     let max_scroll = (content - view_h).max(0.0);
-    let scroll = s.scroll_list.clamp(0.0, max_scroll);
+    let scroll = s.scroll_list.clamp(0.0, max_scroll).round();
 
     let clip = scroll::main_clip(g, hdc, l, list_top, view_h);
 
@@ -500,8 +517,13 @@ pub(crate) unsafe fn draw_album_list(g: *mut c_void, hdc: HDC, s: &State, l: &La
     }
     clip_end(g, hdc, clip);
 
-    fill_rect_gdi(hdc, l.main_x as i32 - 4, (top - 6.0) as i32,
-                  l.main_w as i32 + 8, 46, c_page());
+    if s.bg_c1 != 0 {
+        fill_grad_region(g, l.w, l.h, s.bg_c1, s.bg_c2,
+                         l.main_x - 4.0, top - 6.0, l.main_w + 8.0, 46.0);
+    } else {
+        fill_rect_gdi(hdc, l.main_x as i32 - 4, (top - 6.0) as i32,
+                      l.main_w as i32 + 8, 46, c_page());
+    }
     // 表头与行首字同一条竖线（行文字从 x0+14 开始）
     let (_tx, _ax, _alx, right) = l.cols();
     let hx = l.main_x + 4.0 + 14.0;
