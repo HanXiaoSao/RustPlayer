@@ -17,7 +17,10 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use winapi::shared::minwindef::{DWORD, LPARAM, UINT, WPARAM};
 use winapi::shared::windef::{HICON, HWND, POINT};
 use winapi::um::errhandlingapi::{GetLastError, SetLastError};
+use winapi::um::handleapi::CloseHandle;
 use winapi::um::libloaderapi::GetModuleHandleW;
+use winapi::um::processthreadsapi::OpenProcess;
+use winapi::um::winnt::PROCESS_QUERY_INFORMATION;
 use winapi::um::shellapi::{
     Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO,
     NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
@@ -25,8 +28,8 @@ use winapi::um::shellapi::{
 use winapi::um::winuser::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetSystemMetrics,
     LoadIconW, LoadImageW, PostMessageW, SendMessageW, SetForegroundWindow, ShowWindow,
-    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GetShellWindow,
-    RegisterClassW, RegisterWindowMessageW, TrackPopupMenu, MF_SEPARATOR, MF_STRING, SW_HIDE, SW_MINIMIZE, SW_RESTORE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GetShellWindow, GetWindowThreadProcessId,
+    RegisterClassW, RegisterWindowMessageW, TrackPopupMenu, MF_SEPARATOR, MF_STRING, SW_HIDE, SW_RESTORE,
     TPM_NONOTIFY, TPM_RETURNCMD, WM_APP, WM_APPCOMMAND, WM_CLOSE, WM_CONTEXTMENU,
     WM_GETICON, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
     APPCOMMAND_MEDIA_NEXTTRACK, APPCOMMAND_MEDIA_PLAY_PAUSE, APPCOMMAND_MEDIA_PREVIOUSTRACK,
@@ -46,6 +49,8 @@ pub(crate) const ACT_NEXT: u8 = 13;
 pub(crate) const ACT_SHOW: u8 = 14;
 pub(crate) const ACT_HIDE: u8 = 15;
 pub(crate) const ACT_MENU: u8 = 16;
+/// 想隐藏到托盘但托盘不可用：主循环据此降级为迷你窗（不是"什么都不做"）
+pub(crate) const ACT_HIDE_FAILED: u8 = 17;
 
 /// 托盘菜单命令
 pub(crate) const MENU_SHOW: u32 = 41;
@@ -237,6 +242,27 @@ unsafe fn register(hwnd: HWND) -> bool {
 
 /// 建托盘图标。不注册全局热键：媒体键交给 WM_APPCOMMAND。
 /// 返回是否真的加进去了——加不上时调用方**不能**把窗口藏起来。
+/// 只读诊断：用 `PROCESS_QUERY_INFORMATION` 打开 shell 进程。
+///
+/// - 打开成功 = shell 与本进程同级或更低，**UIPI 不是拦路虎**（托盘失败另有原因）；
+/// - 打开失败且 `err=5` = shell 的完整性级别更高（通常是 explorer 被提权），
+///   普通进程发给它的窗口消息会被 UIPI 丢掉，`NIM_ADD` 必然 `ERROR_ACCESS_DENIED`。
+///
+/// 不提权、不改任何状态，只写一行日志。
+unsafe fn log_uipi_hint(shell: HWND) {
+    let mut pid: DWORD = 0;
+    GetWindowThreadProcessId(shell, &mut pid);
+    if pid == 0 { return; }
+    let h = OpenProcess(PROCESS_QUERY_INFORMATION, 0, pid);
+    let err = GetLastError();
+    if h.is_null() {
+        log(&format!("uipi: shell_pid={} query_ok=false err={}（err=5 即 shell 权限更高）", pid, err));
+    } else {
+        log(&format!("uipi: shell_pid={} query_ok=true（同级或更低，托盘失败另有原因）", pid));
+        CloseHandle(h);
+    }
+}
+
 pub(crate) unsafe fn init(hwnd: HWND) -> bool {
     let id = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
     TASKBAR_CREATED.store(id as usize, Ordering::SeqCst);
@@ -245,6 +271,7 @@ pub(crate) unsafe fn init(hwnd: HWND) -> bool {
     let shell = GetShellWindow();
     log(&format!("init: TaskbarCreated={} Shell_TrayWnd=0x{:X} ShellWindow=0x{:X} hwnd=0x{:X}",
                  id, tray_wnd as usize, shell as usize, hwnd as usize));
+    log_uipi_hint(shell);
     register(hwnd)
 }
 
@@ -262,7 +289,8 @@ pub(crate) unsafe fn set_tip(hwnd: HWND, text: &str) {
 }
 
 /// 隐藏到托盘，并弹一次气泡告诉用户"程序在哪"。
-/// 托盘不可用时**降级为最小化到任务栏**并返回 false —— 绝不静默无反应。
+/// 托盘不可用时**只返回 false**，由调用方决定怎么降级（现在是缩成迷你窗）——
+/// 这里不擅自最小化，避免"最小化动画 + 再改窗口尺寸"的双重跳动。
 pub(crate) unsafe fn hide_to_tray(hwnd: HWND, tip: &str) -> bool {
     if !ready() {
         // 首次可能 explorer 还没就绪：补注册一次再决定
@@ -270,8 +298,7 @@ pub(crate) unsafe fn hide_to_tray(hwnd: HWND, tip: &str) -> bool {
         register(hwnd);
     }
     if !ready() {
-        log("hide_to_tray: 注册仍失败，降级为最小化到任务栏");
-        ShowWindow(hwnd, SW_MINIMIZE);
+        log("hide_to_tray: 注册仍失败，交给主循环降级");
         return false;
     }
     ShowWindow(hwnd, SW_HIDE);
@@ -342,10 +369,9 @@ pub(crate) unsafe fn handle_message(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARAM)
     }
     if msg == WM_HIDE_TRAY {
         // 隐藏这个动作在窗口过程里直接做完：不依赖 Notice，才不会"点了没反应"。
-        // 成功 → 窗口进托盘；失败 → 降级成最小化到任务栏。两种都有可见结果。
-        let _ = hide_to_tray(hwnd, "RustPlayer");
-        // 事件循环只负责后续的省内存（紧凑模式），动作已经发生过了
-        PENDING.store(ACT_HIDE, Ordering::SeqCst);
+        // 成功 → 进托盘；失败 → 主循环降级成迷你窗（窗口还在，能控制播放）。
+        let ok = hide_to_tray(hwnd, "RustPlayer");
+        PENDING.store(if ok { ACT_HIDE } else { ACT_HIDE_FAILED }, Ordering::SeqCst);
         notify();
         return Some(0);
     }

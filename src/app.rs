@@ -1,7 +1,6 @@
 //! 控制层：扫描/重扫/选目录、播放与上一首下一首、队列辅助。
 use std::cell::RefCell;
-use std::collections::HashSet;
-use std::path::Path;
+use std::collections::HashMap;
 use std::ptr;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -11,95 +10,131 @@ use winapi::um::libloaderapi::{GetProcAddress, LoadLibraryW};
 use winapi::um::winuser::{GetWindowRect, InvalidateRect};
 use crate::config;
 use crate::audio::Audio;
-use crate::flac::{is_supported, scan_track};
 use crate::layout::Layout;
 use crate::lyrics::load_lrc;
 use crate::state::{PlayMode, Row, State, View, rebuild_albums};
 
-/// Depth-first walk over a music folder (all formats symphonia can decode). DirEntry::file_type does not follow
-/// reparse points, so a junction pointing back up the tree cannot loop us; the
-/// depth cap is the second belt for very deep libraries.
-pub(crate) fn collect_audio(dir: &Path, out: &mut Vec<String>, depth: u32) {
-    if depth > 16 {
+// 目录遍历搬到 `scan.rs`（纯逻辑、可在后台线程跑），这里不再重复一份。
+
+/// 启动后台扫描：后台线程枚举 + 解析，UI 线程每帧 `State::poll_scan` 收结果。
+/// 已经在扫时忽略重复触发（重扫键 / 拖入 / 启动可能同时发生）。
+pub(crate) fn begin_scan(state: &Rc<RefCell<State>>, paths: &[String]) {
+    if paths.is_empty() {
         return;
     }
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.flatten() {
-        let p = e.path();
-        let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        if is_dir {
-            collect_audio(&p, out, depth + 1);
-            continue;
+    let mut s = state.borrow_mut();
+    if s.scan.is_some() {
+        // 已经在扫：排队，等本轮结束后 apply_scan 自动补跑（不能丢这次请求）
+        s.queue_scan(paths);
+        return;
+    }
+    let known: Vec<String> = s
+        .alive
+        .iter()
+        .zip(s.tracks.iter())
+        .filter(|(a, _)| **a)
+        .map(|(_, t)| t.path.clone())
+        .collect();
+    let (progress, rx) = crate::scan::spawn(paths.to_vec(), known);
+    s.scan = Some(crate::state::ScanJob { rx, progress });
+}
+
+/// 同步扫描：只给命令行启动用（必须在 `play_at(start_index)` 之前把曲库备好）。
+pub(crate) fn scan_now(state: &Rc<RefCell<State>>, audio: &Audio, paths: &[String]) {
+    if paths.is_empty() {
+        return;
+    }
+    let known: Vec<String> = state.borrow().tracks.iter().map(|t| t.path.clone()).collect();
+    let progress = std::sync::Arc::new(crate::scan::Progress::default());
+    let out = crate::scan::run(paths, &known, &progress);
+    let mut s = state.borrow_mut();
+    apply_scan(&mut s, audio, out);
+}
+
+/// 把扫描结果合进曲库。**必须在 UI 线程、持有 `&mut State` 时调用**；
+/// 这一阶段只有内存操作，不做任何磁盘 IO，所以不会卡界面。
+pub(crate) fn apply_scan(s: &mut State, audio: &Audio, out: crate::scan::Outcome) {
+    let mut changed = false;
+
+    if !out.added.is_empty() {
+        // 只登记活槽位：死槽位的 path 已清空，混进来会让空字符串成为键
+        let mut by: HashMap<String, usize> = s
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| s.is_alive(*i))
+            .map(|(i, t)| (t.path.clone(), i))
+            .collect();
+        for t in out.added {
+            // 扫描期间可能已经被别的路径加进来了
+            if by.contains_key(&t.path) {
+                continue;
+            }
+            by.insert(t.path.clone(), s.tracks.len());
+            s.push_track(t);
+            changed = true;
         }
-        // 任何 symphonia 能解的格式都收：flac / mp3 / m4a / aac / wav / ogg
-        let p_str = p.to_string_lossy();
-        if is_supported(&p_str) {
-            out.push(p_str.to_string());
+    }
+
+    for t in out.updated {
+        if let Some(i) = s.tracks.iter().position(|x| x.path == t.path) {
+            s.tracks[i] = t;
+            changed = true;
         }
+    }
+
+    if !out.removed.is_empty() {
+        let lost = s.kill_tracks_by_path(&out.removed);
+        changed = true;
+        if lost {
+            // 正在播的歌被删了：停掉，别出现"界面没当前曲、声音还在放"
+            audio.shared.playing.store(false, Ordering::Relaxed);
+            audio.shared.gen.fetch_add(1, Ordering::Relaxed);
+            audio.shared.reset_for_track();
+        }
+    }
+
+    if changed {
+        rebuild_albums(s);
+        s.refresh_order();
+    }
+    // 上次队列存的是路径，要等曲库就绪后才能映射回下标；`restore_queue`
+    // 自己会把 `cfg.queue` 清空，所以每次调用都是安全的（第二次是空操作）。
+    if !s.cfg.queue.is_empty() {
+        s.restore_queue();
+    }
+
+    // 本轮扫描期间被排队的新请求（加文件夹 / 拖入）：立刻补跑一轮
+    if let Some(paths) = s.pending_scan.take() {
+        let known: Vec<String> = s
+            .alive
+            .iter()
+            .zip(s.tracks.iter())
+            .filter(|(a, _)| **a)
+            .map(|(_, t)| t.path.clone())
+            .collect();
+        let (progress, rx) = crate::scan::spawn(paths, known);
+        s.scan = Some(crate::state::ScanJob { rx, progress });
     }
 }
 
-pub(crate) fn add_paths(state: &Rc<RefCell<State>>, paths: &[String]) -> usize {
-    let mut added = 0;
+/// 开屏先用 `scan.bin` 把曲库秒填出来（纯读一个文件，不遍历目录），
+/// 后台扫描随后校准增删改。这样既不白等，也不会先看到空库闪一下。
+pub(crate) fn load_cached_tracks(state: &Rc<RefCell<State>>) {
+    let cache = crate::scan_cache::load();
+    if cache.is_empty() {
+        return;
+    }
     let mut s = state.borrow_mut();
-    // rescanning a folder must not duplicate the rows that are already there
-    let mut known: HashSet<String> = s.tracks.iter().map(|t| t.path.clone()).collect();
-    // 扫描指纹缓存：只在本次调用期间驻留，函数返回即释放，稳态内存为 0
-    let mut cache = crate::scan_cache::load();
-    let mut cache_dirty = false;
-    for p in paths {
-        let path = Path::new(p);
-        let mut files: Vec<String> = Vec::new();
-        if path.is_dir() {
-            // recursive: sub-folders are where most libraries actually live
-            collect_audio(path, &mut files, 0);
-            files.sort();
-        } else if is_supported(p) {
-            files.push(p.clone());
-        }
-        for f in files {
-            if known.contains(&f) { continue; }
-            let fp = crate::scan_cache::fingerprint(&f);
-            // 指纹一致 = 文件没动过：直接用上次解析的元数据，不再打开音频
-            let hit = fp.and_then(|(sz, mt)| {
-                cache.get(&f)
-                    .filter(|e| e.size == sz && e.mtime == mt)
-                    .map(|e| e.to_track(&f))
-            });
-            let t = match hit {
-                Some(t) => Some(t),
-                None => {
-                    let parsed = scan_track(&f);
-                    if let (Some(tr), Some((sz, mt))) = (parsed.as_ref(), fp) {
-                        cache.insert(f.clone(), crate::scan_cache::Entry::from_track(tr, sz, mt));
-                        cache_dirty = true;
-                    }
-                    parsed
-                }
-            };
-            if let Some(t) = t {
-                known.insert(f);
-                s.tracks.push(t);
-                added += 1;
-            }
-        }
+    if !s.tracks.is_empty() {
+        return;
     }
-    // 首次运行（缓存里还没有这些歌）时顺手补齐，第二次启动就能全命中
-    if cache_dirty {
-        for t in &s.tracks {
-            if cache.contains_key(&t.path) { continue; }
-            if let Some((sz, mt)) = crate::scan_cache::fingerprint(&t.path) {
-                cache.insert(t.path.clone(),
-                    crate::scan_cache::Entry::from_track(t, sz, mt));
-            }
-        }
-        crate::scan_cache::save(&cache, &known);
-    }
-    if added > 0 {
-        rebuild_albums(&mut s);
-        s.refresh_order();
-    }
-    added
+    let mut tracks: Vec<crate::flac::Track> = cache.iter().map(|(p, e)| e.to_track(p)).collect();
+    tracks.sort_by(|a, b| a.path.cmp(&b.path));
+    s.alive = vec![true; tracks.len()];
+    s.tracks = tracks;
+    rebuild_albums(&mut s);
+    s.refresh_order();
 }
 
 // ---------------------------------------------------------------------------
@@ -199,16 +234,18 @@ pub(crate) fn add_folder(state: &Rc<RefCell<State>>, owner: HWND, canvas: HWND) 
             s.set_view(View::Library);
         }
     }
-    add_paths(state, &[dir]);
+    // 扫描放后台：大目录不会再卡住窗口
+    begin_scan(state, &[dir]);
     unsafe { InvalidateRect(canvas, ptr::null(), 0); }
 }
 
+/// 重扫：新增 / 修改 / 删除都同步（后台执行，进度显示在标题条）。
 pub(crate) fn rescan_library(state: &Rc<RefCell<State>>, canvas: HWND) {
     let folders = state.borrow().cfg.folders.clone();
     if folders.is_empty() {
         return;
     }
-    add_paths(state, &folders);
+    begin_scan(state, &folders);
     unsafe { InvalidateRect(canvas, ptr::null(), 0); }
 }
 
@@ -220,6 +257,7 @@ pub(crate) fn reload_library(state: &Rc<RefCell<State>>, audio: &Audio, canvas: 
         let mut s = state.borrow_mut();
         s.dispose_all();
         s.tracks.clear();
+        s.alive.clear();
         s.albums.clear();
         s.current = None;
         s.recent.clear();
@@ -227,7 +265,7 @@ pub(crate) fn reload_library(state: &Rc<RefCell<State>>, audio: &Audio, canvas: 
         s.album_order.clear();
         s.shuffle.clear();
         s.shuffle_pos = 0;
-        s.failed.clear();
+        s.cache.failed.clear();
         s.lrc.clear();
         s.lrc_idx = -1;
         s.scroll_grid = 0.0;
@@ -237,7 +275,7 @@ pub(crate) fn reload_library(state: &Rc<RefCell<State>>, audio: &Audio, canvas: 
         s.hover_folder = None;
         s.hover_row = None;
         s.hover_card = None;
-        s.cover_gen += 1; // in-flight decodes belong to the old index space
+        s.cache.cover_gen += 1; // in-flight decodes belong to the old index space
         // an album page would point at an album that no longer exists
         if matches!(s.view, View::Album(_)) {
             s.view = View::Library;
@@ -245,14 +283,14 @@ pub(crate) fn reload_library(state: &Rc<RefCell<State>>, audio: &Audio, canvas: 
     }
     let folders = state.borrow().cfg.folders.clone();
     if !folders.is_empty() {
-        add_paths(state, &folders);
+        begin_scan(state, &folders);
     }
     unsafe { InvalidateRect(canvas, ptr::null(), 0); }
 }
 
 pub(crate) fn play_at(state: &Rc<RefCell<State>>, audio: &Audio, idx: usize) {
     let mut s = state.borrow_mut();
-    if idx >= s.tracks.len() { return; }
+    if !s.is_alive(idx) { return; }
     // 队列只跟着「从哪个列表开始播放」走：点到的歌已经在队列里（自动续播、
     // 上一首/下一首、在队列页点行）就不动它；点的是队列外的歌，才按当前列表重建。
     // 以前用 queue_key != context_key 判断，导致切视图后下一首自动播放就把队列
@@ -269,8 +307,9 @@ pub(crate) fn play_at(state: &Rc<RefCell<State>>, audio: &Audio, idx: usize) {
     let path = s.tracks[idx].path.clone();
     // 播放计数：只在这里加，自动续播也会经过，所以「听了几次」是准的
     s.note_play(idx);
-    // 真正开播了：恢复位置作废，界面改看音频时钟
+    // 真正开播了：恢复位置作废，界面改看音频时钟；上一次的设备错误提示也一笔勾销
     s.resume_ms = 0;
+    s.notice = None;
     // 托盘悬浮提示跟着当前曲目走（切歌即更新，不必等用户hover）
     let tip = {
         let t = &s.tracks[idx];
@@ -296,7 +335,6 @@ pub(crate) fn play_at(state: &Rc<RefCell<State>>, audio: &Audio, idx: usize) {
     // 先递增 gen（让旧曲目的解码立刻退出），再清时钟/缓冲，避免新曲目从旧进度开始
     audio.shared.gen.fetch_add(1, Ordering::Relaxed);
     audio.shared.reset_for_track();
-    audio.shared.cv.notify_all();
     audio.shared.set_rg(rg);
     audio.shared.playing.store(true, Ordering::Relaxed);
     let _ = audio.tx.send(path);
@@ -369,10 +407,12 @@ pub(crate) unsafe fn window_box(h: HWND) -> Option<config::WindowBox> {
     Some(config::WindowBox { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top })
 }
 
-pub(crate) fn want_set(s: &State, l: &Layout) -> Vec<usize> {
-    let mut w: Vec<usize> = Vec::with_capacity(24);
-    if let Some(ai) = s.album_of_current() { w.push(ai); }
-    if let View::Album(ai) = s.view { w.push(ai); }
+pub(crate) fn want_set(s: &State, l: &Layout) -> Vec<u64> {
+    let mut w: Vec<u64> = Vec::with_capacity(24);
+    if let Some(ai) = s.album_of_current().and_then(|ai| s.album_key_of_idx(ai)) { w.push(ai); }
+    if let View::Album(ai) = s.view {
+        if let Some(key) = s.album_key_of_idx(ai) { w.push(key); }
+    }
     if s.uses_grid() {
         let top = -160.0;
         let bot = l.grid_view_h() + 160.0;
@@ -394,7 +434,7 @@ pub(crate) fn want_set(s: &State, l: &Layout) -> Vec<usize> {
             let Row::Track(ti) = row else { continue };
             let y = s.row_y.get(i).copied().unwrap_or(0.0) - s.scroll_list;
             if y + crate::layout::ROW_H > top && y < bot {
-                if let Some(t) = s.tracks.get(*ti) { w.push(t.album_idx); }
+                if let Some(key) = s.album_key_of_track(*ti) { w.push(key); }
             }
         }
     }
@@ -402,4 +442,6 @@ pub(crate) fn want_set(s: &State, l: &Layout) -> Vec<usize> {
     w.dedup();
     w
 }
+
+// 扫描相关的单测在 `scan.rs`（纯逻辑模块），这里只做动作编排。
 

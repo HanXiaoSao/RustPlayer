@@ -5,6 +5,10 @@ use crate::state::View;
 // ---------------------------------------------------------------------------
 // Layout - sidebar / content / floating bar, under a self-drawn title strip
 // ---------------------------------------------------------------------------
+/// 侧栏一级导航项数（全部歌曲 / 歌手 / 专辑 / 最近播放 / 歌单）。
+/// 增删导航项只改这里：分隔线、队列入口、文件夹标题都会自动跟着走。
+pub(crate) const NAV_ITEMS: usize = 5;
+
 pub(crate) const TITLE_H: f32 = 56.0;
 /// 歌曲行高与歌手分组标题行高。列表的行不再等距（分组时混排两种高度），
 /// 所有滚动/命中都以 `State::row_y` 为准，这两个常量只用于构建行表。
@@ -18,8 +22,6 @@ pub(crate) const CTX_W: f32 = 208.0;
 pub(crate) const CTX_ITEM_H: f32 = 36.0;
 
 /// 内容区头部网格：标题独占一行，其余控件全部落在同一条控制行上。
-/// 以前模式组用 +35（27 高）、视图/排序用 +10（30 高），两簇中心差 23px，
-/// 横排在同一带里就是"上下错位"。现在只允许引用这三个常量。
 pub(crate) const HEAD_TITLE_TOP: f32 = 6.0;
 pub(crate) const HEAD_ROW_TOP: f32 = 34.0;
 pub(crate) const HEAD_ROW_H: f32 = 30.0;
@@ -124,15 +126,15 @@ impl Layout {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
             let (t, s, p) = (self.toggle_btn(), self.sort_btn(), self.play_all_btn());
-            for (name, r) in [("play_all", p), ("toggle", t), ("sort", s)] {
+            for (name, r) in [("sort", s), ("toggle", t), ("play_all", p)] {
                 debug_assert_eq!(r.top, p.top, "{} 与播放键不在同一基线", name);
                 debug_assert_eq!(r.bottom - r.top, HEAD_ROW_H as i32, "{} 高度不是控制行高", name);
             }
-            let gap = |a: RECT, b: RECT| b.left - a.right;
-            debug_assert!(gap(t, s) >= 8, "视图切换与排序间距过小");
+            debug_assert!(t.left - s.right >= 8, "排序与视图切换间距过小");
+            debug_assert!(p.left - t.right >= 8, "视图切换与播放全部间距过小");
             // 内容区窄于可用下限时不再保证（此时列表本身已不可用）
             if self.main_w >= HEAD_MIN_USABLE_W {
-                debug_assert!(p.right + 16 <= t.left, "播放键与右侧控件重叠：main_w={}", self.main_w);
+                debug_assert!(p.right <= self.content_right() as i32, "播放全部未对齐安全边界");
             }
         });
     }
@@ -146,11 +148,6 @@ impl Layout {
     }
     pub(crate) fn theme_btn(&self) -> RECT {
         rect(self.w - 8.0 - 3.0 * 40.0 - 40.0, 13.0, 34.0, 30.0)
-    }
-    /// 标题栏「设置」：紧贴主题键左侧，同尺寸同反馈
-    pub(crate) fn settings_btn(&self) -> RECT {
-        let b = self.theme_btn();
-        rect(b.left as f32 - 38.0, b.top as f32, 34.0, 30.0)
     }
     // ---- 关闭确认对话框（自绘，居中卡片） -------------------------------
     pub(crate) fn confirm_card(&self) -> RECT {
@@ -212,19 +209,21 @@ impl Layout {
         rect(self.side_x + 10.0, y, self.side_w - 20.0, 32.0)
     }
 
-    /// 音乐库分组与「播放队列」之间的细分隔线
+    /// 音乐库分组与「播放队列」之间的细分隔线。
+    /// 位置由导航项数推导，**不要再写死 y** —— 增删一项导航时这里会自动跟着走。
     pub(crate) fn nav_divider_y(&self) -> f32 {
-        self.side_y + 260.0
+        self.side_y + 38.0 + NAV_ITEMS as f32 * 36.0 + 6.0
     }
 
     /// 侧栏「播放队列」独立入口，位于音乐库与文件夹之间
     pub(crate) fn queue_nav_rect(&self) -> RECT {
-        rect(self.side_x + 10.0, self.side_y + 268.0, self.side_w - 20.0, 32.0)
+        let y = self.nav_divider_y() + 8.0;
+        rect(self.side_x + 10.0, y, self.side_w - 20.0, 32.0)
     }
 
     /// 「播放队列」与「文件夹」之间的第二道分隔线
     pub(crate) fn queue_divider_y(&self) -> f32 {
-        self.side_y + 310.0
+        self.queue_nav_rect().bottom as f32 + 6.0
     }
 
     /// 底栏控制行中线：传输键、右侧功能键统一对齐到这里。
@@ -309,11 +308,12 @@ impl Layout {
         let (_, ty, _, th) = self.volume(true);
         rect(cx - 17.0, ty - 12.0, 34.0, th + 24.0 + (cy - 26.0 - (ty + th)).max(0.0))
     }
-    /// 「更多」菜单：贴着按钮上方弹出，右边缘与按钮对齐
+    /// 「更多」菜单：贴着按钮上方弹出，右边缘与按钮对齐。
+    /// 高度必须跟菜单项数一致（现在 2 项），否则底部会留一条点不动的空白。
     pub(crate) fn bar_menu_rect(&self) -> RECT {
         let (mx, my) = self.more_btn_c();
         let w = 184.0f32;
-        let h = 3.0 * 36.0 + 12.0;
+        let h = crate::ui::player_bar::BAR_MENU_ITEMS as f32 * 36.0 + 12.0;
         rect(mx + 16.0 - w, my - h - 20.0, w, h)
     }
     pub(crate) fn bar_menu_item(&self, i: usize) -> RECT {
@@ -354,21 +354,20 @@ impl Layout {
         rect(right - 96.0, self.main_y + 12.0, 96.0, 30.0)
     }
 
-    /// 视图切换：与排序胶囊同基线、同高（HEAD_ROW_H），间距 8
+    /// 视图切换：图标键，放在排序与播放全部之间。
     pub(crate) fn toggle_btn(&self) -> RECT {
-        let b = self.sort_btn();
+        let b = self.play_all_btn();
         rect(b.left as f32 - HEAD_ROW_H - 8.0, b.top as f32, HEAD_ROW_H, HEAD_ROW_H)
     }
-    /// 排序胶囊：右缘对齐 content_right。宽度要同时容纳「排序：歌曲名」+ 右端 caret，
-    /// 132 时文字区只剩 94，"排序：歌手" 会贴到圆角上，看起来像溢出。
+    /// 排序靠左，播放全部固定在头部右侧锚点。
     pub(crate) fn sort_btn(&self) -> RECT {
         let w = if self.head_compact() { 100.0 } else { 140.0 };
-        rect(self.content_right() - w, self.main_y + HEAD_ROW_TOP, w, HEAD_ROW_H)
+        rect(self.main_x + 4.0, self.main_y + HEAD_ROW_TOP, w, HEAD_ROW_H)
     }
     /// sidebar folder rows, under the 文件夹 label
     pub(crate) fn folder_nav_rect(&self, i: usize) -> RECT {
-        rect(self.side_x + 10.0, self.side_y + 344.0 + i as f32 * 32.0,
-             self.side_w - 20.0, 28.0)
+        let y = self.folders_header().bottom as f32 + i as f32 * 32.0;
+        rect(self.side_x + 10.0, y, self.side_w - 20.0, 28.0)
     }
 
     /// 文件夹列表随窗口高度伸缩：多高就显示几行，不跟底部的「设置」抢位置。
@@ -383,10 +382,9 @@ impl Layout {
     // ------------------------------------------------------------------
     /// 歌单总览第一行的 y
     pub(crate) fn pl_rows_top(&self) -> f32 { self.main_y + 96.0 }
-    pub(crate) fn pl_row_h(&self) -> f32 { 56.0 }
+    pub(crate) fn pl_row_h(&self) -> f32 { ROW_H }
     pub(crate) fn pl_row(&self, i: usize) -> RECT {
-        rect(self.main_x + 4.0, self.pl_rows_top() + i as f32 * self.pl_row_h(),
-             self.main_w - 8.0, 52.0)
+        self.content_row(self.pl_rows_top() + i as f32 * self.pl_row_h())
     }
     pub(crate) fn pl_view_h(&self) -> f32 {
         (self.main_y + self.main_h - 8.0 - self.pl_rows_top()).max(0.0)
@@ -405,7 +403,7 @@ impl Layout {
     }
     /// 详情页头部：播放全部 / 添加歌曲 / 重命名（自右向左排）
     pub(crate) fn pl_play_all_btn(&self) -> RECT {
-        rect(self.content_right() - 104.0, self.main_y + 22.0, 104.0, 34.0)
+        self.play_all_btn()
     }
     pub(crate) fn pl_add_btn(&self) -> RECT {
         let p = self.pl_play_all_btn();
@@ -431,43 +429,54 @@ impl Layout {
     pub(crate) fn settings_rect(&self) -> RECT {
         rect(self.side_x + 10.0, self.side_y + self.side_h - 106.0, self.side_w - 20.0, 36.0)
     }
+    /// 设置根页：一行一个设置项（扫描音乐 / 主题 / 播放 / 关闭窗口）
+    pub(crate) fn settings_root_row(&self, i: usize) -> RECT {
+        self.content_row(self.main_y + 92.0 + i as f32 * ROW_H)
+    }
+    /// 子页面左上角的「返回」键
+    pub(crate) fn settings_back_btn(&self) -> RECT {
+        rect(self.main_x + 4.0, self.main_y + 12.0, 34.0, 30.0)
+    }
+    /// 子页面标题的起点（给返回键留出位置）
+    pub(crate) fn settings_sub_title_x(&self) -> f32 { self.main_x + 46.0 }
+    /// 主题页的配色方块：每行 3 个
+    pub(crate) fn settings_theme_cell(&self, i: usize) -> RECT {
+        let cw = ((self.main_w - 24.0) / 3.0).min(190.0);
+        let col = (i % 3) as f32;
+        let row = (i / 3) as f32;
+        rect(self.main_x + 4.0 + col * (cw + 8.0), self.main_y + 92.0 + row * 116.0, cw, 104.0)
+    }
+    /// 扫描音乐页：添加文件夹 / 重新扫描
     pub(crate) fn settings_add_btn(&self) -> RECT {
-        rect(self.main_x + 4.0, self.main_y + 118.0, 168.0, 36.0)
+        rect(self.main_x + 4.0, self.main_y + 92.0, 168.0, 36.0)
     }
     pub(crate) fn settings_rescan_btn(&self) -> RECT {
-        rect(self.main_x + 182.0, self.main_y + 118.0, 96.0, 36.0)
+        rect(self.main_x + 182.0, self.main_y + 92.0, 96.0, 36.0)
     }
-    /// 设置页「关闭窗口时」三选一的选项行（0 询问 / 1 最小化到托盘 / 2 直接退出）
-    pub(crate) fn settings_close_opt(&self, i: usize) -> RECT {
-        rect(self.main_x + 4.0, self.main_y + 496.0 + i as f32 * 28.0,
-             (self.main_w - 8.0).min(460.0), 26.0)
-    }
-
+    /// 扫描音乐页：已添加文件夹的一行
     pub(crate) fn settings_row(&self, i: usize) -> RECT {
-        rect(self.main_x + 4.0, self.main_y + 194.0 + i as f32 * 52.0,
-             (self.main_w - 8.0).min(620.0), 42.0)
+        self.content_row(self.settings_list_top() + i as f32 * ROW_H)
     }
     pub(crate) fn settings_remove(&self, i: usize) -> RECT {
         let r = self.settings_row(i);
         rect(r.right as f32 - 34.0, r.top as f32 + 9.0, 24.0, 24.0)
     }
-    /// 设置页文件夹列表的可视区：顶端 / 高度 / 滚动上限（行距 52、行高 42）。
-    /// 绘制与命中都从这里取，`take(8)` 那种硬上限已经删掉。
-    pub(crate) fn settings_list_top(&self) -> f32 { self.main_y + 194.0 }
-    /// 设置页三个二级标题的基线
-    pub(crate) fn settings_scan_head_y(&self) -> f32 { self.main_y + 92.0 }
-    pub(crate) fn settings_play_head_y(&self) -> f32 { self.main_y + 400.0 }
-    pub(crate) fn settings_close_head_y(&self) -> f32 { self.main_y + 470.0 }
-
-    /// 「音量均衡（ReplayGain）」开关行
-    pub(crate) fn settings_rg_toggle(&self) -> RECT {
-        rect(self.main_x + 4.0, self.main_y + 422.0, (self.main_w - 8.0).min(460.0), 28.0)
-    }
+    /// 扫描音乐页：文件夹列表的可视区（顶端 / 高度 / 滚动上限）
+    pub(crate) fn settings_list_top(&self) -> f32 { self.main_y + 172.0 }
     pub(crate) fn settings_list_h(&self) -> f32 {
-        (self.settings_close_head_y() - 12.0 - self.settings_list_top()).max(0.0)
+        (self.main_y + self.main_h - 28.0 - self.settings_list_top()).max(0.0)
     }
     pub(crate) fn settings_max_scroll(&self, n: usize) -> f32 {
-        (n as f32 * 52.0 - self.settings_list_h()).max(0.0)
+        (n as f32 * ROW_H - self.settings_list_h()).max(0.0)
+    }
+    /// 播放页：ReplayGain 开关
+    pub(crate) fn settings_rg_toggle(&self) -> RECT {
+        rect(self.main_x + 4.0, self.main_y + 92.0, (self.main_w - 8.0).min(460.0), 28.0)
+    }
+    /// 关闭窗口页：三选一的选项行（0 询问 / 1 最小化到托盘 / 2 直接退出）
+    pub(crate) fn settings_close_opt(&self, i: usize) -> RECT {
+        rect(self.main_x + 4.0, self.main_y + 92.0 + i as f32 * 30.0,
+             (self.main_w - 8.0).min(460.0), 28.0)
     }
     /// 多选浮动条：内容区底部居中的一条胶囊，浮在列表之上。
     pub(crate) fn sel_bar(&self) -> RECT {
@@ -517,21 +526,19 @@ impl Layout {
         rect(left, 15.0, w, 26.0)
     }
 
-    /// 库头「播放全部」：控制行上紧跟副标题的主操作胶囊（96×30）。
-    /// 窄窗（main_w < HEAD_COMPACT_W）退化成 30×30 的图标键，避免压到副标题。
+    /// 库头「播放全部」：控制行右侧固定锚点。窄窗退化为图标键。
     pub(crate) fn play_all_btn(&self) -> RECT {
         if self.head_compact() {
-            rect(self.main_x + 4.0, self.main_y + HEAD_ROW_TOP, 30.0, HEAD_ROW_H)
+            rect(self.content_right() - 30.0, self.main_y + HEAD_ROW_TOP, 30.0, HEAD_ROW_H)
         } else {
-            rect(self.main_x + 4.0, self.main_y + HEAD_ROW_TOP, 96.0, HEAD_ROW_H)
+            rect(self.content_right() - 96.0, self.main_y + HEAD_ROW_TOP, 96.0, HEAD_ROW_H)
         }
     }
-    /// 副标题左缘：「播放全部」胶囊在控制行最左端，副标题必须排在它右边，
-    /// 否则两者会画在同一个位置（x = main_x+4、同一行中线）—— 那就是重叠。
+    /// 副标题放在排序与右侧图标之间，控制行统一留出呼吸间距。
     pub(crate) fn head_sub_left(&self) -> f32 {
-        self.play_all_btn().right as f32 + 12.0
+        self.sort_btn().right as f32 + 12.0
     }
-    /// 副标题可用宽度：夹在「播放全部」与「视图切换」之间
+    /// 副标题可用宽度：夹在排序与视图切换之间
     pub(crate) fn head_sub_max(&self) -> f32 {
         (self.toggle_btn().left as f32 - self.head_sub_left() - 8.0).max(40.0)
     }
@@ -539,7 +546,8 @@ impl Layout {
     pub(crate) fn head_compact(&self) -> bool { self.main_w < HEAD_COMPACT_W }
     /// the whole 文件夹 caption row toggles the list, not just the arrow
     pub(crate) fn folders_header(&self) -> RECT {
-        rect(self.side_x + 8.0, self.side_y + 318.0, self.side_w - 16.0, 26.0)
+        let y = self.queue_divider_y() + 8.0;
+        rect(self.side_x + 8.0, y, self.side_w - 16.0, 26.0)
     }
     /// arrow inside the header, right aligned - drawing only
     pub(crate) fn folders_toggle(&self) -> RECT {
@@ -563,6 +571,10 @@ impl Layout {
     /// 内容区右侧安全边界：表格时长列、工具栏胶囊、A-Z 栏都从这条线往左排，
     /// 让「排序胶囊 / 播放全部胶囊 / 时长文字」的右缘落在同一条竖线上。
     pub(crate) fn content_right(&self) -> f32 { self.main_x + self.main_w - 48.0 }
+    /// 内容型列表共用的行矩形：同一左边距、全内容宽度与 ROW_H 行高。
+    pub(crate) fn content_row(&self, y: f32) -> RECT {
+        rect(self.main_x + 4.0, y, self.main_w - 8.0, ROW_H)
+    }
 
     /// x of the title / artist / album columns and the right edge for duration
     pub(crate) fn cols(&self) -> (f32, f32, f32, f32) {
@@ -622,4 +634,26 @@ pub(crate) fn rect(x: f32, y: f32, w: f32, h: f32) -> RECT {
 
 pub(crate) fn rect_hit(r: &RECT, x: f32, y: f32) -> bool {
     x >= r.left as f32 && x < r.right as f32 && y >= r.top as f32 && y < r.bottom as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_rows_share_dimensions_and_header_actions_are_ordered() {
+        let l = Layout::new(1280.0, 800.0);
+        let rows = [l.pl_row(0), l.settings_root_row(0), l.settings_row(0)];
+        for r in rows {
+            assert_eq!(r.right - r.left, l.main_w as i32 - 8);
+            assert_eq!(r.bottom - r.top, ROW_H as i32);
+        }
+
+        let sort = l.sort_btn();
+        let toggle = l.toggle_btn();
+        let play = l.play_all_btn();
+        assert!(sort.right < toggle.left);
+        assert!(toggle.right < play.left);
+        assert_eq!(play.right, l.content_right() as i32);
+    }
 }

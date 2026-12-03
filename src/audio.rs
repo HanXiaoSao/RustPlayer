@@ -7,7 +7,7 @@
 use std::fs::File;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use symphonia::core::audio::{AudioBufferRef, Signal};
@@ -63,9 +63,15 @@ impl Ring {
     }
 }
 
+/// 音频层错误码：由 cpal 回调 / 初始化 / 解码线程写入，UI 线程读走后清零。
+pub(crate) const ERR_NONE: u32 = 0;
+pub(crate) const ERR_NO_DEVICE: u32 = 1;
+pub(crate) const ERR_OPEN: u32 = 2;
+pub(crate) const ERR_STREAM: u32 = 3;
+pub(crate) const ERR_DECODE: u32 = 4;
+
 pub(crate) struct Shared {
     pub(crate) ring: Mutex<Ring>,
-    pub(crate) cv: Condvar,
     pub(crate) playing: AtomicBool,
     pub(crate) volume: AtomicU32,
     /// ReplayGain 线性系数（f32 bits），1.0 = 不调整；只允许衰减，避免削波
@@ -84,25 +90,42 @@ pub(crate) struct Shared {
     pub(crate) out_ch: AtomicU32,
     /// 解码线程读到文件尾（不代表缓冲已放完）
     pub(crate) ended: AtomicBool,
+    /// 错误码（`ERR_*`）。0 = 无。UI 线程用 `take_error` 取走后清零。
+    pub(crate) err: AtomicU32,
 }
 
 impl Shared {
-    /// 解码侧写入；缓冲满时阻塞，换曲（gen 变）或跳转时立刻返回 false。
+    /// 解码侧写入；缓冲满时**不持锁**、只短暂睡眠退让，换曲（gen 变）时立刻返回 false。
+    ///
+    /// 锁只在 `copy_from_slice` 期间持有（微秒级）；等空间时锁是放开的，
+    /// 所以播放回调的 `try_lock` 不会因为解码线程在等而失败。
     pub(crate) fn push_slice(&self, mut s: &[f32], gen: usize) -> bool {
         if s.is_empty() { return true; }
-        let mut ring = self.ring.lock().unwrap();
         loop {
             if self.gen.load(Ordering::Relaxed) != gen { return false; }
-            let n = ring.push_slice(s);
-            self.total_out.fetch_add(n, Ordering::Relaxed);
+            let n = {
+                let mut ring = match self.ring.lock() {
+                    Ok(r) => r,
+                    Err(e) => e.into_inner(),
+                };
+                let n = ring.push_slice(s);
+                self.total_out.fetch_add(n, Ordering::Relaxed);
+                n
+            };
             s = &s[n..];
             if s.is_empty() { break; }
-            // 缓冲满：等播放回调腾位置（它每回调都会 notify_all）
-            ring = self.cv.wait(ring).unwrap();
+            // 缓冲满：让出 CPU 等回调腾位置。这里不 notify（回调不再持有 Condvar）
+            thread::sleep(std::time::Duration::from_millis(2));
         }
-        drop(ring);
-        self.cv.notify_all();
         true
+    }
+
+    /// 丢弃未播样本（切歌 / seek）。只有非实时线程调用，允许短暂等锁。
+    pub(crate) fn clear_ring(&self) {
+        match self.ring.lock() {
+            Ok(mut r) => r.clear(),
+            Err(e) => e.into_inner().clear(),
+        }
     }
 
     pub(crate) fn set_volume(&self, v: f32) { self.volume.store(v.to_bits(), Ordering::Relaxed); }
@@ -123,7 +146,7 @@ impl Shared {
 
     /// 换曲时把时钟与曲目信息清零；解码线程和 `play_at` 都会调。
     pub(crate) fn reset_for_track(&self) {
-        self.ring.lock().unwrap().clear();
+        self.clear_ring();
         self.elapsed.store(0, Ordering::Relaxed);
         self.total_out.store(0, Ordering::Relaxed);
         self.duration_ms.store(0, Ordering::Relaxed);
@@ -145,8 +168,7 @@ impl Shared {
     /// 请求跳到 `ms` 毫秒处。缓冲里的旧音频立刻丢掉，避免跳完还响一小段旧位置。
     pub(crate) fn seek(&self, ms: u64) {
         self.seek_req.store(ms.min(NO_SEEK - 1), Ordering::Relaxed);
-        self.ring.lock().unwrap().clear();
-        self.cv.notify_all();
+        self.clear_ring();
     }
 }
 
@@ -250,11 +272,15 @@ pub(crate) fn decoder_thread(rx: Receiver<String>, shared: Arc<Shared>) {
     while let Ok(path) = rx.recv() {
         let gen = shared.gen.load(Ordering::Relaxed);
         shared.reset_for_track();
-        shared.cv.notify_all();
 
         let file = match File::open(&path) {
             Ok(f) => f,
-            Err(_) => { shared.ended.store(true, Ordering::Relaxed); continue; }
+            Err(_) => {
+                // 打不开文件：交给 UI 提示，不要静默当成"放完了"
+                shared.err.store(ERR_DECODE, Ordering::Relaxed);
+                shared.ended.store(true, Ordering::Relaxed);
+                continue;
+            }
         };
         let mss = MediaSourceStream::new(Box::new(file), Default::default());
         // 探测提示按真实扩展名给：写死 "flac" 会让 mp3/m4a/ogg 全部探测失败
@@ -265,16 +291,31 @@ pub(crate) fn decoder_thread(rx: Receiver<String>, shared: Arc<Shared>) {
         let probed = match symphonia::default::get_probe().format(
             &hint, mss, &FormatOptions::default(), &MetadataOptions::default()) {
             Ok(p) => p,
-            Err(_) => { shared.ended.store(true, Ordering::Relaxed); continue; }
+            Err(_) => {
+                shared.err.store(ERR_DECODE, Ordering::Relaxed);
+                shared.ended.store(true, Ordering::Relaxed);
+                continue;
+            }
         };
         let mut format = probed.format;
-        let track = match format.default_track() { Some(t) => t, None => continue };
+        let track = match format.default_track() {
+            Some(t) => t,
+            None => {
+                shared.err.store(ERR_DECODE, Ordering::Relaxed);
+                shared.ended.store(true, Ordering::Relaxed);
+                continue;
+            }
+        };
         let tid = track.id;
         let params = track.codec_params.clone();
         let mut decoder = match symphonia::default::get_codecs()
             .make(&params, &DecoderOptions::default()) {
             Ok(d) => d,
-            Err(_) => { shared.ended.store(true, Ordering::Relaxed); continue; }
+            Err(_) => {
+                shared.err.store(ERR_DECODE, Ordering::Relaxed);
+                shared.ended.store(true, Ordering::Relaxed);
+                continue;
+            }
         };
 
         let src_ch = params.channels.map(|c| c.count()).unwrap_or(2).max(1);
@@ -306,7 +347,7 @@ pub(crate) fn decoder_thread(rx: Receiver<String>, shared: Arc<Shared>) {
                 if seeked.is_ok() {
                     let _ = decoder.reset();
                     conv.reset();
-                    shared.ring.lock().unwrap().clear();
+                    shared.clear_ring();
                     let target = req
                         .saturating_mul(out_rate as u64)
                         .saturating_mul(out_ch as u64) / 1000;
@@ -367,7 +408,20 @@ pub(crate) fn decoder_thread(rx: Receiver<String>, shared: Arc<Shared>) {
 
 pub(crate) struct Audio { pub(crate) shared: Arc<Shared>, pub(crate) tx: Sender<String> }
 
-pub(crate) fn start_audio() -> Audio {
+impl Audio {
+    /// 取走最近一次音频错误码（取后清零）。0 = 无错误。
+    /// 只允许 UI 线程调用（它决定要不要弹提示）。
+    pub(crate) fn take_error(&self) -> u32 {
+        self.shared.err.swap(ERR_NONE, Ordering::Relaxed)
+    }
+}
+
+/// 输出流的持有者：`cpal::Stream` 一旦 Drop 就停止播放。
+/// 由 `main` 在整段生命周期内持有，所以既不需要 `Box::leak`，`Audio` 也不必可 Clone。
+/// 字段只靠 `Drop` 生效（从不读取），所以用下划线前缀表明这是有意为之。
+pub(crate) struct Output { pub(crate) _stream: Option<cpal::Stream> }
+
+pub(crate) fn start_audio() -> (Audio, Output) {
     let host = cpal::default_host();
     let device = host.default_output_device();
     // 输出格式跟设备（WASAPI 共享模式的混音格式）走：硬编码 44.1k 在 48k 设备上
@@ -380,7 +434,6 @@ pub(crate) fn start_audio() -> Audio {
 
     let shared = Arc::new(Shared {
         ring: Mutex::new(Ring::new(32_768)),
-        cv: Condvar::new(),
         playing: AtomicBool::new(false),
         volume: AtomicU32::new(0.8f32.to_bits()),
         rg: AtomicU32::new(1.0f32.to_bits()),
@@ -393,8 +446,10 @@ pub(crate) fn start_audio() -> Audio {
         out_rate: AtomicU32::new(out_rate),
         out_ch: AtomicU32::new(out_ch as u32),
         ended: AtomicBool::new(false),
+        err: AtomicU32::new(ERR_NONE),
     });
 
+    let mut out: Option<cpal::Stream> = None;
     if let Some(device) = device {
         let cfg = cpal::StreamConfig {
             channels: out_ch,
@@ -407,8 +462,7 @@ pub(crate) fn start_audio() -> Audio {
         let mut cur_gain: f32 = 0.0;
         let mut last_gen: usize = usize::MAX;
         // 每「采样」走多少增益；总样本数 = 150ms × 采样率 × 声道。
-        // 取 150ms 而不是 200ms：环形缓冲只有 16384 样本（48k 立体声 ≈ 170ms），
-        // 淡出必须能在缓冲放完之前走完，否则最后一段会被硬切。
+        // 环形缓冲 32768 交错样本（48k 立体声 ≈ 340ms），淡出留足余量。
         let ramp = (0.15 * out_rate as f32 * out_ch as f32).max(1.0);
         let step = 1.0 / ramp;
         let callback = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
@@ -426,11 +480,11 @@ pub(crate) fn start_audio() -> Audio {
             let drain = cur_gain > 0.0001;
             let mut got = 0usize;
             if playing || drain {
-                if let Ok(mut ring) = cb.ring.lock() {
+                // 实时安全：这里**绝不等待**。锁被解码线程短暂占用（正在拷样本）
+                // 就把这一整块填静音并计入 underrun，音频线程永不被挂起。
+                if let Ok(mut ring) = cb.ring.try_lock() {
                     got = ring.pop_into(data);
                 }
-                // 叫醒可能正在等缓冲空间的解码线程
-                cb.cv.notify_all();
             }
             for v in data[..got].iter_mut() {
                 if cur_gain < target { cur_gain = (cur_gain + step).min(target); }
@@ -446,15 +500,28 @@ pub(crate) fn start_audio() -> Audio {
                 cb.underruns.fetch_add(1, Ordering::Relaxed);
             }
         };
-        let err_fn = |e| eprintln!("audio error: {e}");
-        if let Ok(stream) = device.build_output_stream(cfg, callback, err_fn, None) {
-            let _ = stream.play();
-            Box::leak(Box::new(stream));
+        // 设备层错误（拔耳机 / 驱动重置）只记错误码，由 UI 线程取走并提示；
+        // 这里绝不能 eprintln（实时回调里做 IO 会拖慢音频线程）。
+        let err_cb = shared.clone();
+        // 类型由 `build_output_stream` 的签名推导，不写死 cpal 的错误类型名
+        let err_fn = move |_e| {
+            err_cb.err.store(ERR_STREAM, Ordering::Relaxed);
+        };
+        match device.build_output_stream(cfg, callback, err_fn, None) {
+            Ok(stream) => {
+                let _ = stream.play();
+                out = Some(stream);
+            }
+            Err(_) => {
+                shared.err.store(ERR_OPEN, Ordering::Relaxed);
+            }
         }
+    } else {
+        shared.err.store(ERR_NO_DEVICE, Ordering::Relaxed);
     }
 
     let (tx, rx) = channel::<String>();
     let d = shared.clone();
     thread::spawn(move || decoder_thread(rx, d));
-    Audio { shared, tx }
+    (Audio { shared, tx }, Output { _stream: out })
 }

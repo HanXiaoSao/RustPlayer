@@ -10,12 +10,13 @@ use winapi::shared::windef::{HDC, RECT};
 use crate::layout::Layout;
 use crate::render::gfx::{
     clip_end, ellipsize, fill_round, glyph_chevron, glyph_play,
-    rounded_path, text, text_center_y, text_w,
+    rounded_path, label, label_top, text_center_y, text_w,
     GdipCreatePen1, GdipDeletePath, GdipDeletePen, GdipDrawLine, GdipDrawPath,
 };
 use crate::state::State;
 use crate::theme::{c_dim, c_faint, c_mute, c_text, c_text2, control_fill, g_accent, g_dim, g_text, ga, hov, rgb, th};
 use crate::ui::content::draw_empty_state;
+use crate::ui::list::row_backdrop;
 use crate::ui::scroll;
 
 pub(crate) unsafe fn pl_pill(g: *mut c_void, hdc: HDC, r: RECT, label: &str,
@@ -27,6 +28,10 @@ pub(crate) unsafe fn pl_pill(g: *mut c_void, hdc: HDC, r: RECT, label: &str,
                  else if hot { ga(255, th().accent) }
                  else { g_accent() };
         fill_round(g, x, y, w, h, h * 0.5, bg);
+        if w < 60.0 {
+            glyph_play(g, x + w * 0.5, y + h * 0.5, 12.0, ga(255, th().on_accent));
+            return;
+        }
         glyph_play(g, x + 22.0, y + h * 0.5, 10.0, ga(255, th().on_accent));
         let tw = text_w(hdc, label, 11, 600) as f32;
         text_center_y(hdc, label, x + (w - tw) * 0.5 + 8.0, y + h * 0.5,
@@ -68,20 +73,17 @@ pub(crate) unsafe fn pl_head(g: *mut c_void, hdc: HDC, s: &State, l: &Layout,
             GdipDeletePen(pen);
         }
     } else {
-        let t = ellipsize(hdc, title, 22, 700, title_max.max(80));
-        text(hdc, &t, x0 as i32, (l.main_y + 6.0) as i32, c_text(), 22, 700);
+        label_top(hdc, title, x0, l.main_y + 6.0, title_max.max(80) as f32, c_text(), 22, 700);
     }
-    let sb = ellipsize(hdc, sub, 11, 400, title_max.max(100));
     // 22px 标题从 main_y+6 起、实际占约 30px，副标题放 38 会压到标题下缘（差 2px）。
     // 挪到 46：标题底 36、副标题顶 40，留 4px 呼吸。
-    text_center_y(hdc, &sb, x0, l.main_y + 46.0, c_mute(), 11, 400);
+    label(hdc, sub, x0, l.main_y + 46.0, title_max.max(100) as f32, c_mute(), 11, 400);
 }
 
 /// 歌单总览：一行一个歌单，悬停露删除键，右上是「新建歌单」。
 pub(crate) unsafe fn draw_playlists(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
-    let title = ellipsize(hdc, "歌单", 22, 700, 240);
-    text(hdc, &title, (l.main_x + 4.0) as i32,
-         (l.main_y + crate::layout::HEAD_TITLE_TOP) as i32, c_text(), 22, 700);
+    label_top(hdc, "歌单", l.main_x + 4.0, l.main_y + crate::layout::HEAD_TITLE_TOP,
+              240.0, c_text(), 22, 700);
     let sub = format!("{} 个歌单", s.cfg.playlists.len());
     text_center_y(hdc, &sub, l.main_x + 4.0,
                   l.main_y + crate::layout::HEAD_ROW_TOP + crate::layout::HEAD_ROW_H * 0.5,
@@ -108,10 +110,8 @@ pub(crate) unsafe fn draw_playlists(g: *mut c_void, hdc: HDC, s: &State, l: &Lay
         r.bottom -= sc as i32;
         if r.top as f32 > top + view_h { break; }
         let hot = s.hover_pl == Some(i);
-        if hot {
-            fill_round(g, r.left as f32, (r.top + 3) as f32, (r.right - r.left) as f32,
-                       (r.bottom - r.top - 6) as f32, 10.0, hov(th().hover_a));
-        }
+        row_backdrop(g, r.left as f32, r.top as f32, (r.right - r.left) as f32,
+                     (r.bottom - r.top) as f32, false, false, false, hot);
         let cy = (r.top + r.bottom) as f32 * 0.5;
         let ix = r.left as f32 + 26.0;
         fill_round(g, ix - 15.0, cy - 15.0, 30.0, 30.0, 9.0, hov(th().chip_a));

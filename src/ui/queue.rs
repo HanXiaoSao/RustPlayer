@@ -2,7 +2,7 @@
 use winapi::ctypes::c_void;
 use winapi::shared::windef::HDC;
 use crate::render::elevate::{elevate, Level};
-use crate::render::gfx::{clip_begin, clip_end, ellipsize, fill_round, text, text_center_y, text_right};
+use crate::render::gfx::{clip_begin, clip_end, label_top, fill_round, text, text_center_y, text_right};
 use crate::layout::{Layout, rect_hit};
 use crate::state::State;
 use crate::ui::list::row_backdrop;
@@ -111,12 +111,11 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
 
         let tx = bx + 16.0;
         let tw = (rw - 74.0) as i32;
-        let title = ellipsize(hdc, &t.title, 11, if cur { 600 } else { 400 }, tw);
-        text(hdc, &title, tx as i32, (by - 12.0) as i32,
-             if cur { c_accent() } else { c_text2() }, 11, if cur { 600 } else { 400 });
+        label_top(hdc, &t.title, tx, by - 12.0, tw as f32,
+                  if cur { c_accent() } else { c_text2() }, 11,
+                  if cur { 600 } else { 400 });
         let artist = if t.artist.is_empty() { "未知艺术家" } else { t.artist.as_str() };
-        let artist = ellipsize(hdc, artist, 9, 400, tw);
-        text(hdc, &artist, tx as i32, (by + 3.0) as i32, c_mute(), 9, 400);
+        label_top(hdc, artist, tx, by + 3.0, tw as f32, c_mute(), 9, 400);
         let dur = format!("{}:{:02}", t.duration / 60, t.duration % 60);
         text_right(hdc, &dur, (r.right - 44) as i32, (by - 6.0) as i32,
                    c_mute(), 9, 400);

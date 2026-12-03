@@ -180,7 +180,9 @@ impl ImmBg {
 pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &State, a: &Audio,
                          l: &Layout, imm: &mut ImmBg) {
     let (w, h) = (l.w, l.h);
-    let cover = s.album_of_current().and_then(|ai| s.covers.get(&ai));
+    let cover = s.album_of_current()
+        .and_then(|ai| s.album_key_of_idx(ai))
+        .and_then(|key| s.cache.covers.get(&key));
     // 1/6 分辨率：模糊底图本来就看不出细节，省 0.3MB
     imm.ensure(bb, (w / 6.0) as i32, (h / 6.0) as i32, cover);
     imm.paint(bb, w as i32, h as i32);
@@ -267,21 +269,14 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &State
         fill_round(g, px, py, pw * pct, 3.0, 1.5, g_accent());
         fill_round(g, px + pw * pct - 3.5, py - 2.0, 7.0, 7.0, 3.5, g_text());
     }
-    // 时间行在进度条下方：左时间 / 中音质胶囊 / 右时间（Lycia 的排布）
+    // 时间行在进度条下方：左时间 / 右时间。
+    // 原中间那枚「SQ / Hi-Res」胶囊既压在传输键上，又和"强调色只给主操作"冲突，
+    // 已整体删除（列表行同样不显示音质标签）。
     let rowy = py + 9.0;
     text(hdc, &format!("{}:{:02}", elapsed / 60, elapsed % 60),
          px as i32, rowy as i32, c_dim(), 10, 400);
     text_right(hdc, &format!("{}:{:02}", total / 60, total % 60),
                (px + pw) as i32, rowy as i32, c_dim(), 10, 400);
-    if let Some((label, col)) = s.current.and_then(|i| s.tracks.get(i))
-        .and_then(crate::ui::list::quality_tag) {
-        let tag = if label == "HR" { "Hi-Res Lossless" } else { "SQ Lossless" };
-        let tw2 = text_w(hdc, tag, 10, 500) as f32;
-        let bw = tw2 + 20.0;
-        let bx = cx - bw * 0.5;
-        fill_round(g, bx, rowy - 3.0, bw, 16.0, 8.0, hov(24));
-        text(hdc, tag, (bx + 10.0) as i32, (rowy + 1.0) as i32, ga(235, col), 10, 500);
-    }
 
     // transport
     let playing = a.shared.playing.load(Ordering::Relaxed);

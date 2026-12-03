@@ -3,11 +3,11 @@ use std::ptr;
 use winapi::ctypes::c_void;
 use winapi::shared::windef::{HDC, HWND};
 use winapi::um::winuser::{IsZoomed, GetFocus};
-use crate::render::gfx::{GdipCreatePen1, GdipDeletePath, GdipDeletePen, GdipDrawLine, GdipDrawPath, ellipse_path, fill_round, glyph_disc, glyph_search, glyph_sliders, rounded_path, text_center_y};
+use crate::render::gfx::{GdipCreatePen1, GdipDeletePath, GdipDeletePen, GdipDrawLine, GdipDrawPath, ellipse_path, fill_round, glyph_disc, glyph_search, rounded_path, text_center_y};
 use crate::layout::{Layout, TITLE_H, rect_hit};
 use crate::{EDIT_HOVER, EDIT_PRESSED, EDIT_HWND, l_hwnd};
 use crate::state::State;
-use crate::theme::{c_text, close_fill, control_fill, g_accent, g_dim, g_mute, g_text, ga, hov, is_dark, search_bg, th};
+use crate::theme::{c_mute, c_text, c_text2, close_fill, control_fill, g_accent, g_dim, g_mute, g_text, ga, hov, is_dark, search_bg, th};
 use crate::ui::Hit;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +15,36 @@ use crate::ui::Hit;
 // ---------------------------------------------------------------------------
 pub(crate) unsafe fn draw_titlebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     let cy = TITLE_H * 0.5;
-    glyph_disc(g, 26.0, cy, 8.0, g_accent());
-    text_center_y(hdc, "RustPlayer", 42.0, cy, c_text(), crate::theme::scale::F_MD, crate::theme::scale::W_SEMI);
+    // 沉浸页是纯内容页：品牌名会正好压在页面自己的「返回」键上，必须让位
+    if !s.immersive {
+        glyph_disc(g, 26.0, cy, 8.0, g_accent());
+        text_center_y(hdc, "RustPlayer", 42.0, cy, c_text(), crate::theme::scale::F_MD, crate::theme::scale::W_SEMI);
+
+        // 状态行：借品牌名右边的空档，不压搜索胶囊（窄窗时整段隐藏）。
+        // 错误提示优先于扫描进度 —— 一次性提示更有信息量。
+        if (l.search_box().left as f32) > 220.0 {
+            if let Some(n) = s.notice.as_deref() {
+                text_center_y(hdc, n, 116.0, cy, c_text2(),
+                              crate::theme::scale::F_XS, crate::theme::scale::W_MED);
+            } else if s.scan_running() {
+                let (done, total) = s.scan_counts();
+                let label = if total == 0 {
+                    "扫描中…".to_string()
+                } else {
+                    format!("扫描中 {done} / {total}")
+                };
+                text_center_y(hdc, &label, 116.0, cy, c_mute(),
+                              crate::theme::scale::F_XS, crate::theme::scale::W_REG);
+            }
+        }
+        // 标题条下沿 2px 进度线：不占布局、不需要命中区
+        if s.scan_running() {
+            let w = l.w * s.scan_ratio();
+            if w > 0.0 {
+                fill_round(g, 0.0, TITLE_H - 2.0, w, 2.0, 1.0, ga(200, th().accent));
+            }
+        }
+    }
 
     // search field - the strip is the only chrome we own, so it doubles as the
     // command bar. Only the backdrop is drawn here: the text, caret and IME live
@@ -72,16 +100,6 @@ pub(crate) unsafe fn draw_titlebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
 
     // 沉浸页有自己的左上返回 / 右下收起，标题栏这两个键在沉浸页隐藏
     if !s.immersive {
-    // 设置：紧贴主题键左侧（Lycia 的齿轮位置）
-    let gb = l.settings_btn();
-    if s.hover_btn == 16 || s.pressed_btn == 16 {
-        fill_round(g, gb.left as f32, gb.top as f32, (gb.right - gb.left) as f32,
-                   (gb.bottom - gb.top) as f32, 6.0,
-                   control_fill(s.hover_btn == 16, s.pressed_btn == 16));
-    }
-    glyph_sliders(g, (gb.left + gb.right) as f32 * 0.5, (gb.top + gb.bottom) as f32 * 0.5,
-                  16.0, if s.hover_btn == 16 { g_text() } else { g_dim() });
-
     // theme toggle: sun when dark, moon when light
     let tb = l.theme_btn();
     if s.hover_btn == 8 || s.pressed_btn == 8 {
@@ -170,10 +188,7 @@ pub(crate) fn hit(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bool {
     // self-drawn title strip: window buttons, or the drag handle
     if y < TITLE_H {
         // 沉浸页不显示主题 / 沉浸 / 隐藏三个键，命中也要一致
-        if !s.immersive {
-            if rect_hit(&l.theme_btn(), x, y) { h.btn = 8; }
-            else if rect_hit(&l.settings_btn(), x, y) { h.btn = 16; }
-        }
+        if !s.immersive && rect_hit(&l.theme_btn(), x, y) { h.btn = 8; }
         if h.btn == 0 {
             for i in 0..3 {
                 if rect_hit(&l.wbtn(i), x, y) { h.btn = 10 + i as u8; }

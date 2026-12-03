@@ -2,8 +2,10 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
 use crate::config;
 use crate::render::cover::{Cover, CoverDone, CoverJob};
+use crate::scan::{Outcome, Progress};
 use crate::flac::Track;
 use crate::layout::{Layout, ROW_H};
 use crate::edit_set_text;
@@ -91,8 +93,6 @@ pub(crate) enum View {
     Library,
     Recent,
     AllSongs,
-    /// 红心收藏：一条和本地音乐平行的歌单，数据来自 `State::liked`
-    Liked,
     /// 专辑总览：列表 / 宫格都是专辑卡（本地音乐的宫格是歌曲卡）
     Albums,
     /// 歌手视图：一行一位歌手（`State::artists` 的下标），点进去看他的歌
@@ -122,6 +122,8 @@ pub(crate) enum GridKind {
 #[derive(Clone)]
 pub(crate) struct Album {
     pub(crate) name: String,
+    /// stable runtime key: normalized album name + normalized primary artist
+    pub(crate) key: u64,
     /// display artist: the only one, or 多位艺术家 when the tag disagrees
     pub(crate) artist: String,
     /// distinct artists seen on this album, in file order
@@ -130,8 +132,37 @@ pub(crate) struct Album {
     pub(crate) tracks: Vec<usize>,
 }
 
+/// 所有「可以重建、不该持久化」的运行时缓存。
+///
+/// 分组的意义：`sync_covers` / `compact_covers` 只碰这一块，调用方写
+/// `s.cache.xxx` 一眼能看出「这不写盘、也能随时丢掉重算」，与 `cfg`（必须落盘）形成对照。
+#[derive(Default)]
+pub(crate) struct Caches {
+    pub(crate) covers: HashMap<u64, Cover>,
+    pub(crate) pending: HashSet<u64>,
+    pub(crate) failed: HashSet<u64>,
+    pub(crate) want: Vec<u64>,
+    pub(crate) cover_gen: u64,
+    pub(crate) seq: usize,
+    /// 全窗背景渐变（上下两端）。切歌 / 换主题时重算一次
+    pub(crate) bg_c1: u32,
+    pub(crate) bg_c2: u32,
+}
+
+/// 后台扫描任务：`Receiver` 在 UI 线程，`Progress` 两边共享（都是原子量）。
+pub(crate) struct ScanJob {
+    pub(crate) rx: Receiver<Outcome>,
+    pub(crate) progress: Arc<Progress>,
+}
+
 pub(crate) struct State {
     pub(crate) tracks: Vec<Track>,
+    /// 与 `tracks` 等长：`false` = 已删除的槽位。
+    ///
+    /// **槽位永不回收**：删除只打标记并清空重字段，`current` / `queue` / `recent` /
+    /// `sel` 等下标引用因此永远指向同一首歌，不需要任何重映射。
+    /// 真正回收发生在 `reload_library`（整库重建）与下次启动。
+    pub(crate) alive: Vec<bool>,
     pub(crate) albums: Vec<Album>,
     /// 歌手总览：(显示名, 曲目数)。只在 `refresh_order` 里重建，
     /// `View::Artist(i)` 用它的下标，`order` 再由名字过滤出来。
@@ -210,8 +241,7 @@ pub(crate) struct State {
     /// 25 transport mode switch, 26 search field, 28 folder fold, 29 locate,
     /// 30 album back
     pub(crate) hover_btn: u8,
-    /// paths of liked tracks - hearts and persistence both read this
-    pub(crate) liked: HashSet<String>,
+
     /// 显式播放队列快照：play_all 时整体覆盖，切视图/清空搜索都不会改变它。
     /// 弹窗与队列页都读这里，所以「搜索新歌手 → 播放全部」会替换旧队列。
     pub(crate) queue: Vec<usize>,
@@ -238,9 +268,6 @@ pub(crate) struct State {
     /// 底栏「更多」菜单是否打开，以及悬停到第几项
     pub(crate) bar_menu: bool,
     pub(crate) hover_bar_menu: Option<usize>,
-    /// 全窗背景渐变（上下两端）。切歌 / 换主题时重算一次，绘制时只是一次渐变填充
-    pub(crate) bg_c1: u32,
-    pub(crate) bg_c2: u32,
     /// 宫格卡片悬停缩放：当前值与目标值（1.0 → 1.025），由 `step_anim` 缓动
     pub(crate) card_scale: f32,
     pub(crate) card_scale_t: f32,
@@ -274,12 +301,8 @@ pub(crate) struct State {
     pub(crate) pressed_folder: Option<usize>,
     /// everything that has to survive a restart
     pub(crate) cfg: config::Config,
-    pub(crate) covers: HashMap<usize, Cover>,
-    pub(crate) pending: HashSet<usize>,
-    pub(crate) failed: HashSet<usize>,
-    pub(crate) want: Vec<usize>,
-    pub(crate) cover_gen: u64,
-    pub(crate) cover_seq: usize,
+    /// 所有「可重建、不持久化」的运行时缓存 —— 见 `Caches`。
+    pub(crate) cache: Caches,
     /// immsersive now-playing page
     pub(crate) immersive: bool,
     /// damped lyric offset inside the immersive page
@@ -299,6 +322,39 @@ pub(crate) struct State {
     /// 队列行拖拽重排：按下时记源行，移动时记落点（0..=len，>from 表示插到它后面）
     pub(crate) queue_drag: Option<usize>,
     pub(crate) queue_drop: usize,
+    /// 后台扫描任务：`Some` = 正在扫（标题条画进度、Esc / 设置页按钮取消）。
+    /// 结果由 `poll_scan` 取走，取走后归 `None`。
+    pub(crate) scan: Option<ScanJob>,
+    /// 扫描进行中被忽略的重扫请求（加文件夹 / 拖入）：本轮结束后自动补跑。
+    pub(crate) pending_scan: Option<Vec<String>>,
+    /// 一次性的状态提示（如音频设备断开）。显示在标题条，下一次成功起播时清除。
+    pub(crate) notice: Option<String>,
+    /// 设置页当前子页面：`0` = 根列表（一行一个设置项），其余是各自的独立页面
+    /// （1 扫描音乐 / 2 主题 / 3 播放 / 4 关闭窗口）。
+    pub(crate) settings_page: u8,
+    /// 页面切换动画起点（毫秒）。换视图 / 换设置子页时刷新。
+    pub(crate) anim_page_at: u64,
+    /// 浮层打开动画起点（毫秒）。菜单 / 弹窗打开时刷新。
+    pub(crate) anim_pop_at: u64,
+    /// 按压反馈的缩放：当前值 / 起点值 / 起点时刻 / 目标值。
+    /// 目标值在"按下"时是 0.97（按钮微微缩一下），松手回 1.0。
+    pub(crate) press_scale: f32,
+    pub(crate) press_from: f32,
+    pub(crate) press_at: u64,
+    pub(crate) press_target: f32,
+    /// 时间驱动的滚动 / 缩放插值（§2.3.4）：每条轴 = 起点值 + 起点时刻 + 上次目标。
+    pub(crate) card_from: f32,
+    pub(crate) card_at: u64,
+    pub(crate) card_last: f32,
+    pub(crate) scroll_grid_from: f32,
+    pub(crate) scroll_grid_at: u64,
+    pub(crate) scroll_grid_last: f32,
+    pub(crate) scroll_list_from: f32,
+    pub(crate) scroll_list_at: u64,
+    pub(crate) scroll_list_last: f32,
+    pub(crate) queue_scroll_from: f32,
+    pub(crate) queue_scroll_at: u64,
+    pub(crate) queue_scroll_last: f32,
 }
 
 /// Parent directory of a track path, as the folder views key on it.
@@ -341,27 +397,42 @@ pub(crate) fn norm_album(name: &str) -> String {
     }
 }
 
+pub(crate) fn stable_album_key(identity: &(String, String)) -> u64 {
+    let mut h: u64 = 14695981039346656037;
+    for b in identity.0.as_bytes().iter().chain(std::iter::once(&0)).chain(identity.1.as_bytes()) {
+        h ^= *b as u64;
+        h = h.wrapping_mul(1099511628211);
+    }
+    h
+}
+
 pub(crate) fn rebuild_albums(s: &mut State) {
     s.albums.clear();
-    let mut map: HashMap<String, usize> = HashMap::new();
+    let mut map: HashMap<(String, String), usize> = HashMap::new();
     for i in 0..s.tracks.len() {
+        // 已删除的槽位不参与聚合（字段已清空，但别让它变成一个"空专辑"）
+        if !s.alive.get(i).copied().unwrap_or(false) {
+            continue;
+        }
         let raw = s.tracks[i].album.trim().to_string();
-        let key = norm_album(&s.tracks[i].album);
+        let album_name = norm_album(&s.tracks[i].album);
         let artist_raw = s.tracks[i].artist.trim().to_string();
         let artist = if artist_raw.is_empty() { "未知艺术家".to_string() } else { artist_raw };
-        let ai = match map.get(&key) {
+        let identity = (album_name.clone(), norm_artist(&artist));
+        let ai = match map.get(&identity) {
             Some(v) => *v,
             None => {
                 // display the first spelling that actually appears in the tags
                 let name = if raw.is_empty() { "未知专辑".to_string() } else { raw };
                 s.albums.push(Album {
                     name,
+                    key: stable_album_key(&identity),
                     artist: artist.clone(),
                     artists: Vec::new(),
                     tracks: Vec::new(),
                 });
                 let ai = s.albums.len() - 1;
-                map.insert(key, ai);
+                map.insert(identity, ai);
                 ai
             }
         };
@@ -378,41 +449,14 @@ pub(crate) fn rebuild_albums(s: &mut State) {
             a.artists.first().cloned().unwrap_or_else(|| "未知艺术家".to_string())
         };
     }
-    // album indices just moved: every cached cover belongs to the old numbering.
-    // dispose_all frees the GDI+ bitmaps; clearing the map would leak them.
-    s.dispose_all();
-    s.failed.clear();
-    s.want.clear();
-    s.cover_gen += 1;
+    // album indices may change after a rescan, but cover cache keys use
+    // stable (normalized name, normalized artist) identities.
+    s.cache.failed.retain(|key| s.albums.iter().any(|a| a.key == *key));
+    s.cache.want.clear();
+    s.cache.cover_gen += 1;
 }
 
 impl State {
-    pub(crate) fn is_liked(&self, ti: usize) -> bool {
-        match self.tracks.get(ti) {
-            Some(t) => self.liked.contains(&t.path),
-            None => false,
-        }
-    }
-
-
-    /// Toggle the heart and write the config, so it is still there next start.
-    pub(crate) fn toggle_like(&mut self, ti: usize) -> bool {
-        let path = match self.tracks.get(ti) {
-            Some(t) => t.path.clone(),
-            None => return false,
-        };
-        let now = if self.liked.remove(&path) {
-            false
-        } else {
-            self.liked.insert(path);
-            true
-        };
-        self.cfg.liked = self.liked.iter().cloned().collect();
-        self.cfg.liked.sort();
-        self.cfg.save();
-        now
-    }
-
     /// Everything the user can currently see: search results win, otherwise the
     /// rows of the active view.
     pub(crate) fn visible_tracks(&self) -> Vec<usize> {
@@ -433,8 +477,8 @@ impl State {
             return self.order.clone();
         }
         // 只有"整个本地音乐"才回退成全库；我喜欢/文件夹筛选为空就是空
-        if self.view == View::Library && self.folder_filter.is_none() {
-            (0..self.tracks.len()).collect()
+        if matches!(self.view, View::Library | View::AllSongs) && self.folder_filter.is_none() {
+            (0..self.tracks.len()).filter(|&i| self.is_alive(i)).collect()
         } else {
             Vec::new()
         }
@@ -577,10 +621,11 @@ impl State {
     /// 用当前曲目的封面重算全窗背景渐变。切歌、切换主题、封面刚解码完成时都要调。
     pub(crate) fn refresh_bg(&mut self) {
         let Some(ai) = self.album_of_current() else { return };
-        if let Some(c) = self.covers.get(&ai) {
+        let Some(key) = self.album_key_of_idx(ai) else { return };
+        if let Some(c) = self.cache.covers.get(&key) {
             let (c1, c2) = crate::theme::bg_gradient(c.avg);
-            self.bg_c1 = c1;
-            self.bg_c2 = c2;
+            self.cache.bg_c1 = c1;
+            self.cache.bg_c2 = c2;
         }
     }
 
@@ -832,6 +877,9 @@ impl State {
         }
         let mut v: Vec<usize> = (0..self.tracks.len())
             .filter(|&i| {
+                if !self.is_alive(i) {
+                    return false;
+                }
                 let t = &self.tracks[i];
                 t.title.to_lowercase().contains(&q)
                     || t.artist.to_lowercase().contains(&q)
@@ -848,8 +896,7 @@ impl State {
     /// 和空态判断每帧都要问一次，原来那版每次 clone 一个全量 Vec。
     pub(crate) fn has_visible(&self) -> bool {
         if !self.search_query.trim().is_empty() {
-            // 搜索页不画这个键；0 结果时按下等于空播，无害
-            return !self.tracks.is_empty();
+            return !self.search_hits.is_empty();
         }
         if self.view == View::Settings { return false; }
         // 歌单总览 / 选择页没有"播放全部"：前者不是曲目列表，后者只会加歌
@@ -858,7 +905,8 @@ impl State {
         if self.view == View::Artists { return false; }
         if self.view == View::Albums { return !self.album_order.is_empty(); }
         if !self.order.is_empty() { return true; }
-        self.view == View::Library && self.folder_filter.is_none() && !self.tracks.is_empty()
+        matches!(self.view, View::Library | View::AllSongs)
+            && self.folder_filter.is_none() && !self.tracks.is_empty()
     }
 
     // ------------------------------------------------------------------
@@ -1139,6 +1187,9 @@ impl State {
         let mut slot: HashMap<String, usize> = HashMap::new();
         let mut groups: Vec<(String, String, Vec<usize>)> = Vec::new();
         for (i, t) in self.tracks.iter().enumerate() {
+            if !self.is_alive(i) {
+                continue;
+            }
             let dir = Path::new(&t.path)
                 .parent()
                 .map(|d| d.to_string_lossy().to_string())
@@ -1173,8 +1224,32 @@ impl State {
         self.folders = groups;
     }
 
+    /// 槽位是否仍指向一首存在的歌。越界一律当死亡处理（旧索引不该让我们 panic）。
+    pub(crate) fn is_alive(&self, i: usize) -> bool {
+        self.alive.get(i).copied().unwrap_or(false)
+    }
+
+    /// 曲库真实曲目数（不含已删除的槽位）。绘制计数用它，不要用 `tracks.len()`。
+    pub(crate) fn alive_count(&self) -> usize {
+        self.alive.iter().filter(|b| **b).count()
+    }
+
+    /// 追加一首歌并维护 `alive`。所有新增曲目都必须走这里。
+    pub(crate) fn push_track(&mut self, t: Track) {
+        self.tracks.push(t);
+        self.alive.push(true);
+    }
+
     pub(crate) fn album_of_current(&self) -> Option<usize> {
         self.current.and_then(|i| self.tracks.get(i)).map(|t| t.album_idx)
+    }
+
+    pub(crate) fn album_key_of_idx(&self, ai: usize) -> Option<u64> {
+        self.albums.get(ai).map(|a| a.key)
+    }
+
+    pub(crate) fn album_key_of_track(&self, ti: usize) -> Option<u64> {
+        self.tracks.get(ti).and_then(|t| self.album_key_of_idx(t.album_idx))
     }
 
     /// Rebuild the row order for the current view, applying the sort key.
@@ -1184,33 +1259,31 @@ impl State {
         let mut v: Vec<usize> = match self.view {
             View::Library => match &self.folder_filter {
                 Some(dir) => (0..self.tracks.len())
-                    .filter(|&i| dir_of(&self.tracks[i].path) == *dir)
+                    .filter(|&i| self.is_alive(i) && dir_of(&self.tracks[i].path) == *dir)
                     .collect(),
-                None => (0..self.tracks.len()).collect(),
+                None => (0..self.tracks.len()).filter(|&i| self.is_alive(i)).collect(),
             },
-            View::AllSongs => (0..self.tracks.len()).collect(),
+            View::AllSongs => (0..self.tracks.len()).filter(|&i| self.is_alive(i)).collect(),
             // 歌手总览的行是"歌手"，由下面的 self.artists 驱动，不是歌曲行
             View::Artists => Vec::new(),
             View::Artist(ai) => {
                 let who = self.artists.get(ai).map(|(n, _)| n.clone());
                 match who {
                     Some(name) => (0..self.tracks.len())
-                        .filter(|&i| norm_artist(&self.tracks[i].artist) == name)
+                        .filter(|&i| self.is_alive(i)
+                            && norm_artist(&self.tracks[i].artist) == name)
                         .collect(),
                     None => Vec::new(),
                 }
             }
             View::Recent => self.recent.clone(),
-            View::Liked => (0..self.tracks.len())
-                .filter(|&i| self.liked.contains(&self.tracks[i].path))
-                .collect(),
             // 专辑总览的行由 album_order 决定，这里没有"歌曲行"
             View::Albums => Vec::new(),
             // 队列页显示真实待播顺序，不能再按排序键重排，否则和"下一首"不一致
             View::Queue => self.queue.clone(),
             // 歌单总览没有"歌曲行"；添加页列出整个曲库（整行点一下就能加）
             View::Playlists => Vec::new(),
-            View::PlaylistAdd(_) => (0..self.tracks.len()).collect(),
+            View::PlaylistAdd(_) => (0..self.tracks.len()).filter(|&i| self.is_alive(i)).collect(),
             // 歌单按用户添加顺序显示，不排序：排序会打乱用户自己排好的顺序
             View::Playlist(pi) => {
                 let paths = self.cfg.playlists.get(pi).map(|p| p.tracks.clone())
@@ -1251,7 +1324,8 @@ impl State {
     fn rebuild_artists(&mut self) {
         use std::collections::HashMap;
         let mut idx: HashMap<String, (String, usize)> = HashMap::new();
-        for t in &self.tracks {
+        for (ti, t) in self.tracks.iter().enumerate() {
+            if !self.is_alive(ti) { continue; }
             let e = idx.entry(norm_artist(&t.artist))
                 .or_insert_with(|| {
                     let d = t.artist.trim();
@@ -1328,10 +1402,18 @@ impl State {
 
     pub(crate) fn set_view(&mut self, v: View) {
         if self.view != v {
+            // 换视图 = 一次页面过渡：淡入动画从这里起算（§2.3.3）
+            self.anim_page_at = crate::anim::now_ms();
+            // 设置子页面回到根列表：从别处再进设置时不会停在上次的子页
+            if v == View::Settings {
+                self.settings_page = 0;
+                self.scroll_list = 0.0;
+                self.scroll_list_t = 0.0;
+            }
             // the folder filter belongs to 本地音乐; the other lists are global.
             // Album pages keep it so going "back" returns to the same folder.
             if matches!(v, View::AllSongs | View::Artists | View::Recent
-                          | View::Liked | View::Albums | View::Queue | View::Playlists
+                          | View::Albums | View::Queue | View::Playlists
                           | View::Playlist(_) | View::PlaylistAdd(_)) {
                 self.folder_filter = None;
             }
@@ -1377,12 +1459,13 @@ impl State {
     }
 
     /// 宫格卡片显示的封面所属专辑。
-    pub(crate) fn grid_cover_of(&self, slot: usize) -> Option<usize> {
+    pub(crate) fn grid_cover_of(&self, slot: usize) -> Option<u64> {
         match self.grid_kind() {
-            GridKind::Albums => self.album_order.get(slot).copied(),
+            GridKind::Albums => self.album_order.get(slot).copied()
+                .and_then(|ai| self.album_key_of_idx(ai)),
             GridKind::Tracks => self.order.get(slot)
-                .and_then(|&ti| self.tracks.get(ti))
-                .map(|t| t.album_idx),
+                .copied()
+                .and_then(|ti| self.album_key_of_track(ti)),
         }
     }
 
@@ -1486,42 +1569,65 @@ impl State {
         self.grid_slot_y.get(slot).copied().unwrap_or(0.0)
     }
 
+    /// 时间驱动的追赶（§2.3.4）：目标 `target` 变了就从当前值重新起算，
+    /// 否则按时长 `dur` 从起点插到目标。返回 true = 还没跑完。
+    #[allow(clippy::too_many_arguments)]
+    fn chase(cur: &mut f32, from: &mut f32, at: &mut u64, last: &mut f32,
+             target: f32, now: u64, dur: u32) -> bool {
+        if (target - *last).abs() > 0.0001 {
+            *from = *cur;
+            *at = now;
+            *last = target;
+        }
+        let p = crate::anim::progress(*at, now, dur);
+        *cur = *from + (target - *from) * p;
+        p < 1.0
+    }
+
     /// 每帧推进一步缓动；返回 true 表示动画还没停，ticker 要继续叫醒。
     /// 只用位置追目标这一种插值，内存里没有轨迹，也没有分配。
     pub(crate) fn step_anim(&mut self) -> bool {
         let mut busy = false;
+        let now = crate::anim::now_ms();
 
-        let d = self.card_scale_t - self.card_scale;
-        if d.abs() > 0.0004 {
-            // 6 帧左右收敛：太快像跳变，太慢像粘手
-            self.card_scale += d * 0.35;
+        // ---- 统一动效（§2.3.3）：时间驱动，不受帧率影响 ------------------
+        // 按压反馈：按下时目标 0.97，松手回 1.0
+        let target = if self.pressed_btn != 0 { 0.97 } else { 1.0 };
+        if (target - self.press_target).abs() > 0.001 {
+            self.press_from = self.press_scale;
+            self.press_at = now;
+            self.press_target = target;
+        }
+        let p = crate::anim::progress(self.press_at, now, crate::anim::D_TAP);
+        self.press_scale = self.press_from + (self.press_target - self.press_from) * p;
+        if p < 1.0 {
             busy = true;
-        } else {
-            self.card_scale = self.card_scale_t;
+        }
+        // 页面切换 / 浮层进入的淡入还没跑完时也要继续重绘
+        if crate::anim::raw_progress(self.anim_page_at, now, crate::anim::D_PAGE) < 1.0 {
+            busy = true;
+        }
+        if crate::anim::raw_progress(self.anim_pop_at, now, crate::anim::D_POP) < 1.0 {
+            busy = true;
         }
 
-        let d = self.scroll_grid_t - self.scroll_grid;
-        if d.abs() > 0.35 {
-            self.scroll_grid += d * 0.45;
+        // 滚动 / 卡片缩放：统一改时间驱动（§2.3.4）。拖拽直接写 `cur`，
+        // 目标跟着变，`chase` 会重记起点但不会让位置滞后（cur == 目标时不动）。
+        if Self::chase(&mut self.card_scale, &mut self.card_from, &mut self.card_at,
+                       &mut self.card_last, self.card_scale_t, now, crate::anim::D_TAP) {
             busy = true;
-        } else {
-            self.scroll_grid = self.scroll_grid_t;
         }
-
-        let d = self.scroll_list_t - self.scroll_list;
-        if d.abs() > 0.35 {
-            self.scroll_list += d * 0.45;
+        if Self::chase(&mut self.scroll_grid, &mut self.scroll_grid_from, &mut self.scroll_grid_at,
+                       &mut self.scroll_grid_last, self.scroll_grid_t, now, crate::anim::D_SLIDE) {
             busy = true;
-        } else {
-            self.scroll_list = self.scroll_list_t;
         }
-
-        let d = self.queue_scroll_t - self.queue_scroll;
-        if d.abs() > 0.35 {
-            self.queue_scroll += d * 0.32;
+        if Self::chase(&mut self.scroll_list, &mut self.scroll_list_from, &mut self.scroll_list_at,
+                       &mut self.scroll_list_last, self.scroll_list_t, now, crate::anim::D_SLIDE) {
             busy = true;
-        } else {
-            self.queue_scroll = self.queue_scroll_t;
+        }
+        if Self::chase(&mut self.queue_scroll, &mut self.queue_scroll_from, &mut self.queue_scroll_at,
+                       &mut self.queue_scroll_last, self.queue_scroll_t, now, crate::anim::D_SLIDE) {
+            busy = true;
         }
 
         // 沉浸页歌词滚动：以前在 draw_immersive 里直接改 State（绘制不能写状态），
@@ -1603,46 +1709,47 @@ impl State {
     /// or released.
     pub(crate) fn sync_covers(&mut self, rx: &Receiver<CoverDone>, tx: &Sender<CoverJob>) {
         while let Ok(done) = rx.try_recv() {
-            if done.gen != self.cover_gen { continue; }
-            self.pending.remove(&done.album);
+            if done.gen != self.cache.cover_gen { continue; }
+            self.cache.pending.remove(&done.album);
             if done.pix.is_empty() {
                 // keep a record so a broken file is not re-decoded every frame
-                self.failed.insert(done.album);
+                self.cache.failed.insert(done.album);
                 continue;
             }
-            if !self.want.contains(&done.album) { continue; }
-            if let Some(c) = unsafe { Cover::new(done.pix, self.cover_seq) } {
-                self.cover_seq += 1;
+            if !self.cache.want.contains(&done.album) { continue; }
+            if let Some(c) = unsafe { Cover::new(done.pix, self.cache.seq) } {
+                self.cache.seq += 1;
                 // 当前曲的封面刚到：顺手刷新整窗背景渐变
-                if self.album_of_current() == Some(done.album) {
+                if self.album_of_current()
+                    .and_then(|ai| self.album_key_of_idx(ai)) == Some(done.album) {
                     let (c1, c2) = crate::theme::bg_gradient(c.avg);
-                    self.bg_c1 = c1;
-                    self.bg_c2 = c2;
+                    self.cache.bg_c1 = c1;
+                    self.cache.bg_c2 = c2;
                 }
-                self.covers.insert(done.album, c);
+                self.cache.covers.insert(done.album, c);
             }
         }
 
         // 列表视图的 want 只有「当前专辑」一张：此时把宫格留下的缓存全部清掉，
         // 稳态内存从 1.2MB 掉到 0.1MB。这不是每帧 churn——want 不变时这里是空操作。
-        if self.want.len() <= 2 {
-            let stale: Vec<usize> = self.covers.keys().copied()
-                .filter(|k| !self.want.contains(k)).collect();
+        if self.cache.want.len() <= 2 {
+            let stale: Vec<u64> = self.cache.covers.keys().copied()
+                .filter(|k| !self.cache.want.contains(k)).collect();
             for k in stale {
-                if let Some(mut c) = self.covers.remove(&k) { unsafe { c.dispose(); } }
+                if let Some(mut c) = self.cache.covers.remove(&k) { unsafe { c.dispose(); } }
             }
         }
 
         // 超出上限：从最老的、不在 want 里的开始淘汰
-        if self.covers.len() > Self::COVER_CACHE_MAX {
-            let mut outside: Vec<(usize, usize)> = self.covers.iter()
-                .filter(|(k, _)| !self.want.contains(k))
+        if self.cache.covers.len() > Self::COVER_CACHE_MAX {
+            let mut outside: Vec<(u64, usize)> = self.cache.covers.iter()
+                .filter(|(k, _)| !self.cache.want.contains(k))
                 .map(|(k, c)| (*k, c.id))
                 .collect();
             outside.sort_by_key(|&(_, id)| id);
-            let excess = self.covers.len() - Self::COVER_CACHE_MAX;
+            let excess = self.cache.covers.len() - Self::COVER_CACHE_MAX;
             for (k, _) in outside.into_iter().take(excess) {
-                if let Some(mut c) = self.covers.remove(&k) { unsafe { c.dispose(); } }
+                if let Some(mut c) = self.cache.covers.remove(&k) { unsafe { c.dispose(); } }
             }
         }
 
@@ -1652,19 +1759,139 @@ impl State {
             || (self.scroll_list - self.scroll_list_t).abs() > 0.5;
         if scrolling { return; }
 
-        if self.pending.len() < Self::COVER_PENDING_MAX {
-            for &ai in &self.want {
-                if self.pending.len() >= Self::COVER_PENDING_MAX { break; }
-                if self.covers.contains_key(&ai) || self.pending.contains(&ai)
-                    || self.failed.contains(&ai) { continue; }
-                let Some(ti) = self.albums.get(ai).and_then(|a| a.tracks.first()).copied() else { continue };
+        if self.cache.pending.len() < Self::COVER_PENDING_MAX {
+            for &ai in &self.cache.want {
+                if self.cache.pending.len() >= Self::COVER_PENDING_MAX { break; }
+                if self.cache.covers.contains_key(&ai) || self.cache.pending.contains(&ai)
+                    || self.cache.failed.contains(&ai) { continue; }
+                let Some(ti) = self.albums.iter()
+                    .find(|a| a.key == ai)
+                    .and_then(|a| a.tracks.first())
+                    .copied() else { continue };
                 let t = &self.tracks[ti];
                 if t.cover_len == 0 || t.cover_len > Self::COVER_BYTES_MAX { continue; }
-                self.pending.insert(ai);
+                self.cache.pending.insert(ai);
                 let _ = tx.send(CoverJob {
                     album: ai, path: t.path.clone(), offset: t.cover_offset,
-                    len: t.cover_len, gen: self.cover_gen,
+                    len: t.cover_len, gen: self.cache.cover_gen,
                 });
+            }
+        }
+    }
+
+    /// 重扫后把磁盘上已经不存在的文件标记为删除。
+    ///
+    /// **不移动任何下标**：只把 `alive[i]` 置 false 并清空重字段。其余引用
+    /// （`current` / `queue` / `recent` / `sel` / `ctx` …）只需摘掉死亡项，
+    /// 因此永远不会指到别的歌。真正回收发生在 `reload_library` 与下次启动。
+    ///
+    /// 返回 `true` = 当前播放的曲目被删掉了，调用方负责停掉音频。
+    /// 派生表（`order` / `rows` / `albums` / `artists` / `folders` / `az` /
+    /// `search_hits` / `album_order`）不在这里重建：调用方随后走
+    /// `rebuild_albums` + `refresh_order`。
+    pub(crate) fn kill_tracks_by_path(&mut self, gone: &HashSet<String>) -> bool {
+        if gone.is_empty() {
+            return false;
+        }
+        let mut killed = 0usize;
+        for i in 0..self.tracks.len() {
+            if !self.is_alive(i) || !gone.contains(&self.tracks[i].path) {
+                continue;
+            }
+            self.alive[i] = false;
+            // 清空重字段：槽位壳只占几十字节，字符串内存立刻还回去。
+            // `path` 也清空 —— 之后任何按路径查找都不会再命中这个槽位。
+            let t = &mut self.tracks[i];
+            t.path.clear();
+            t.title.clear();
+            t.artist.clear();
+            t.album.clear();
+            t.cover_offset = 0;
+            t.cover_len = 0;
+            t.gain = 0.0;
+            killed += 1;
+        }
+        if killed == 0 {
+            return false;
+        }
+
+        let lost = self.current.is_some_and(|i| !self.is_alive(i));
+        // 只摘死亡项，顺序与下标都不变
+        let alive = &self.alive;
+        let live = |i: &usize| alive.get(*i).copied().unwrap_or(false);
+        self.queue.retain(live);
+        self.shuffle.retain(live);
+        self.recent.retain(live);
+        self.sel.retain(live);
+        self.current = self.current.filter(|&i| live(&i));
+        self.selected = self.selected.filter(|&i| live(&i));
+        self.sel_anchor = self.sel_anchor.filter(|&i| live(&i));
+        self.ctx = self.ctx.filter(|(i, _, _)| live(i));
+        self.last_click = self.last_click.filter(|(i, _)| live(i));
+        if self.shuffle_pos >= self.shuffle.len() {
+            self.shuffle_pos = 0;
+        }
+
+        // 位置型交互态（悬停/按下/拖拽）删完就不知道指谁了，一律清空
+        self.queue_hover = None;
+        self.queue_pressed = None;
+        self.queue_drag = None;
+        self.queue_drop = 0;
+        self.queue_selected = None;
+        self.pressed_row = None;
+
+        lost
+    }
+
+    // ------------------------------------------------------------------
+    // 后台扫描：查询进度 + 非阻塞收结果
+    // ------------------------------------------------------------------
+
+    /// 是否正在扫描。绘制（标题条进度）与命中（重扫键变取消）都读它。
+    pub(crate) fn scan_running(&self) -> bool {
+        self.scan.is_some()
+    }
+
+    /// (已处理, 总数)。总数在枚举结束前是 0，绘制要能容忍。
+    pub(crate) fn scan_counts(&self) -> (usize, usize) {
+        self.scan.as_ref().map(|j| j.progress.counts()).unwrap_or((0, 0))
+    }
+
+    pub(crate) fn scan_ratio(&self) -> f32 {
+        self.scan.as_ref().map(|j| j.progress.ratio()).unwrap_or(0.0)
+    }
+
+    /// 请求取消：后台在下一个文件处停下，把已完成的部分交回来。
+    pub(crate) fn cancel_scan(&mut self) {
+        if let Some(j) = &self.scan {
+            j.progress.cancel();
+        }
+    }
+
+    /// 扫描进行中收到的重扫请求：合并路径，本轮结束后由 `apply_scan` 补跑。
+    pub(crate) fn queue_scan(&mut self, paths: &[String]) {
+        let slot = self.pending_scan.get_or_insert_with(Vec::new);
+        for p in paths {
+            if !slot.iter().any(|x| x.eq_ignore_ascii_case(p)) {
+                slot.push(p.clone());
+            }
+        }
+    }
+
+    /// 非阻塞收结果。拿到 `Some` 时任务已结束，`scan` 同时清空。
+    pub(crate) fn poll_scan(&mut self) -> Option<Outcome> {
+        let job = self.scan.as_ref()?;
+        match job.rx.try_recv() {
+            Ok(out) => {
+                self.scan = None;
+                crate::scan::ACTIVE.store(false, std::sync::atomic::Ordering::Relaxed);
+                Some(out)
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.scan = None;
+                crate::scan::ACTIVE.store(false, std::sync::atomic::Ordering::Relaxed);
+                None
             }
         }
     }
@@ -1672,17 +1899,17 @@ impl State {
     /// 最小化进入紧凑模式：只留「当前专辑」一张封面（100KB），其余全丢。
     /// 曲库、队列、配置一概不动——那些是恢复播放与界面所必需的。
     pub(crate) fn compact_covers(&mut self) {
-        let keep = self.album_of_current();
-        let stale: Vec<usize> = self.covers.keys().copied().filter(|k| Some(*k) != keep).collect();
+        let keep = self.album_of_current().and_then(|ai| self.album_key_of_idx(ai));
+        let stale: Vec<u64> = self.cache.covers.keys().copied().filter(|k| Some(*k) != keep).collect();
         for k in stale {
-            if let Some(mut c) = self.covers.remove(&k) { unsafe { c.dispose(); } }
+            if let Some(mut c) = self.cache.covers.remove(&k) { unsafe { c.dispose(); } }
         }
-        self.pending.clear();
+        self.cache.pending.clear();
     }
 
     pub(crate) fn dispose_all(&mut self) {
-        for (_, mut c) in self.covers.drain() { unsafe { c.dispose(); } }
-        self.pending.clear();
+        for (_, mut c) in self.cache.covers.drain() { unsafe { c.dispose(); } }
+        self.cache.pending.clear();
     }
 }
 
@@ -1772,6 +1999,14 @@ fn letter_slot(c: char) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn album_identity_splits_same_name_by_primary_artist() {
+        let a = (norm_album("Greatest Hits"), norm_artist("Artist A"));
+        let b = (norm_album("Greatest Hits"), norm_artist("Artist B"));
+        assert_ne!(stable_album_key(&a), stable_album_key(&b));
+        assert_eq!(stable_album_key(&a), stable_album_key(&a));
+    }
 
     /// 合唱只保留第一位主唱：这是"同一歌手被拆成两组"的根因，必须钉住。
     #[test]

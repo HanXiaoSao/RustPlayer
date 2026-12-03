@@ -6,10 +6,10 @@ use winapi::ctypes::c_void;
 use winapi::shared::windef::HDC;
 
 use crate::layout::Layout;
-use crate::render::gfx::{clip_end, ellipsize, fill_rect_gdi, text, text_center_y};
+use crate::render::gfx::{clip_end, label, label_top, fill_rect_gdi};
 use crate::state::{State, View};
 use crate::theme::{c_mute, c_page, c_text};
-use crate::ui::content::{draw_play_all, draw_table_header};
+use crate::ui::content::{draw_header_controls, draw_table_header};
 use crate::ui::list::{track_row, RowIcon, TrackRow};
 use crate::ui::scroll;
 use crate::ui::Hit;
@@ -24,15 +24,14 @@ pub(crate) unsafe fn draw_search(g: *mut c_void, hdc: HDC, s: &State, l: &Layout
     };
     // 标题既不能压到右侧的视图切换按钮，也不能长过原来的 164px 上限
     let title_max = ((l.toggle_btn().left as f32 - l.main_x - 16.0).clamp(80.0, 164.0)) as i32;
-    let title = ellipsize(hdc, &title, 22, 700, title_max.max(80));
+    // 标题与副标题都走统一文字出口
     // 副标题排在「播放全部」胶囊右侧（与 draw_library_header 同一规则）
-    let sub = ellipsize(hdc, &sub, 11, 400, l.head_sub_max() as i32);
-    text(hdc, &title, (l.main_x + 4.0) as i32,
-         (l.main_y + crate::layout::HEAD_TITLE_TOP) as i32, c_text(), 22, 700);
-    text_center_y(hdc, &sub, l.head_sub_left(),
-                  l.main_y + crate::layout::HEAD_ROW_TOP + crate::layout::HEAD_ROW_H * 0.5,
-                  c_mute(), 11, 400);
-    draw_play_all(g, hdc, s, l);
+    label_top(hdc, &title, l.main_x + 4.0, l.main_y + crate::layout::HEAD_TITLE_TOP,
+              title_max.max(80) as f32, c_text(), 22, 700);
+    label(hdc, &sub, l.head_sub_left(),
+          l.main_y + crate::layout::HEAD_ROW_TOP + crate::layout::HEAD_ROW_H * 0.5,
+          l.head_sub_max(), c_mute(), 11, 400);
+    draw_header_controls(g, hdc, s, l);
 
     let (tx, ax, alx, right) = l.cols();
     let top = l.list_top(View::Library);
@@ -71,9 +70,9 @@ pub(crate) unsafe fn draw_search(g: *mut c_void, hdc: HDC, s: &State, l: &Layout
             hover: s.hover_row == Some(i),
             picked: s.selected == Some(ti) || s.sel.contains(&ti),
             held: s.pressed_row == Some(i),
-            liked: s.is_liked(ti),
-            icon: RowIcon::Heart,
-            cover: s.covers.get(&s.tracks[ti].album_idx),
+            icon: RowIcon::None,
+            cover: s.album_key_of_track(ti).and_then(|key| s.cache.covers.get(&key)),
+            second: None,
         });
     }
     clip_end(g, hdc, clip);

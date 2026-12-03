@@ -27,8 +27,8 @@ use crate::ui::top_bar::draw_titlebar;
 /// 盖出一个个方块，那是最容易露馅的低级错误。
 unsafe fn bg_fill(g: *mut c_void, bb: HDC, l: &Layout, s: &State,
                   x: i32, y: i32, w: i32, h: i32) {
-    if s.bg_c1 != 0 {
-        fill_grad_region(g, l.w, l.h, s.bg_c1, s.bg_c2,
+    if s.cache.bg_c1 != 0 {
+        fill_grad_region(g, l.w, l.h, s.cache.bg_c1, s.cache.bg_c2,
                          x as f32, y as f32, w as f32, h as f32);
     } else {
         fill_rect_gdi(bb, x, y, w, h, c_page());
@@ -108,6 +108,12 @@ pub(crate) unsafe fn paint_all(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut State,
     draw_titlebar(g, hdc, s, l);
     draw_sidebar(g, hdc, s, l);
     draw_main(g, hdc, s, l);
+    // 页面过渡：新页面从底色里淡入（§2.3.3）。只盖内容区 ——
+    // 标题条与底栏不参与，避免整窗闪一下。
+    {
+        let p = crate::anim::progress(s.anim_page_at, crate::anim::now_ms(), crate::anim::D_PAGE);
+        crate::render::gfx::fade_overlay(g, l.main_x, l.main_y, l.main_w, l.main_h, p);
+    }
     // 底栏直接绘制：省下 ~0.7MB 的缓存位图。底栏本来就是低频重绘，
     // 每帧多 200 个图元（2–3ms）换来一整块内存，划算。
     draw_bar_chrome(g, hdc, s, a, l);
@@ -116,6 +122,14 @@ pub(crate) unsafe fn paint_all(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut State,
     draw_vol_live(g, s, a, l);
     draw_menu(g, hdc, s, l);
     crate::ui::queue::draw(g, hdc, s, l);
+    // 队列弹窗淡入（§2.3.3）：画完之后再盖底色蒙版
+    {
+        let p = crate::anim::progress(s.anim_pop_at, crate::anim::now_ms(), crate::anim::D_POP);
+        let r = l.queue_rect();
+        crate::render::gfx::fade_overlay(g, r.left as f32, r.top as f32,
+                                         (r.right - r.left) as f32,
+                                         (r.bottom - r.top) as f32, p);
+    }
     // 右键菜单是最顶层：压过排序下拉与播放队列弹窗
     crate::ui::player_bar::draw_bar_menu(g, hdc, s, l);
     crate::ui::ctx::draw(g, hdc, s, l);
@@ -202,8 +216,12 @@ pub(crate) unsafe fn paint_panels(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut Sta
     if s.queue_open {
         crate::ui::queue::draw(g, hdc, s, l);
     }
-    if s.ctx.is_some() {
+    // 弹层各自按**自己的开关**补画：曾经把「更多」挂在 ctx 上，
+    // 结果菜单开着时任何一次局部重绘都会把它擦掉、下一帧再画回来（肉眼就是闪）。
+    if s.bar_menu {
         crate::ui::player_bar::draw_bar_menu(g, hdc, s, l);
+    }
+    if s.ctx.is_some() {
         crate::ui::ctx::draw(g, hdc, s, l);
     }
     acc

@@ -38,6 +38,9 @@ pub(crate) struct Hit {
     pub(crate) queue_remove: Option<usize>,
     pub(crate) btn: u8,
     pub(crate) menu: Option<usize>,
+    /// 主题方案选择（设置→主题）。**不走 btn id**：按钮 id 已经快用完了，
+    /// 再分配一组必然撞号（上次 24..29 撞了 26 搜索框 / 28 文件夹折叠 / 29 定位）。
+    pub(crate) scheme: Option<usize>,
     /// 点了进度条时的相对位置（0..1）；由沉浸页命中写入
     pub(crate) prog: Option<f32>,
 }
@@ -49,9 +52,15 @@ pub(crate) struct Hit {
 pub(crate) fn hit_test(s: &State, l: &Layout, x: f32, y: f32) -> Hit {
     let mut h = Hit { nav: 0, card: None, row: None, heart: None, folder: None,
                      nav_folder: None, letter: None, queue_row: None, queue_remove: None, btn: 0, menu: None,
+                     scheme: None,
                      prog: None };
-    // 迷你模式只认自己那四个键，其余区域空手而归（窗口过程当标题栏拖拽）
-    if mini::hit(s, l, x, y, &mut h) { return h; }
+    // 迷你模式只认自己那四个键：其余区域必须**就此结束**。
+    // 以前只有命中控件才 return，点空白会继续走完整 hit_test —— 340×120 的
+    // 完整布局矩形全叠在一起，会误中窗口键 / 列表行，表现为"点一下卡死"。
+    if s.mini {
+        mini::hit(s, l, x, y, &mut h);
+        return h;
+    }
     // 关闭确认框是模态覆盖层：最先问它，点哪儿都不会穿透到底下控件
     if confirm::hit(s, l, x, y, &mut h) { return h; }
     // 右键菜单压在所有面板之上：菜单内空白吞掉，点外面收起并吃这一击
@@ -61,6 +70,20 @@ pub(crate) fn hit_test(s: &State, l: &Layout, x: f32, y: f32) -> Hit {
             Some(ctx::CtxHit::Inside) => h.btn = 54,
             _ => h.btn = 55,
         }
+        return h;
+    }
+    // 底栏「更多」菜单也是覆盖层：开着时任何点击先问它。
+    // 放在这里（而不是 hit_transport 里）才不会被侧栏 / 标题条先截住 ——
+    // 之前点旁边收不回菜单，就是那些面板先命中了。
+    if s.bar_menu {
+        for i in 0..crate::ui::player_bar::BAR_MENU_ITEMS {
+            if crate::layout::rect_hit(&l.bar_menu_item(i), x, y) {
+                h.btn = 40 + i as u8;
+                return h;
+            }
+        }
+        // 菜单内的空白吃掉这一击（不落到下面的行）；菜单外 = 收起
+        h.btn = if crate::layout::rect_hit(&l.bar_menu_rect(), x, y) { 54 } else { 43 };
         return h;
     }
     // 弹窗是覆盖层：内部先问它，外部点击只负责关闭，不穿透到底下控件

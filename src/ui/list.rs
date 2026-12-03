@@ -6,16 +6,16 @@
 use winapi::ctypes::c_void;
 use winapi::shared::windef::HDC;
 use crate::flac::Track;
-use crate::render::gfx::{cover_placeholder, ellipsize, fill_round, glyph_heart, text_center_y,
-                          text_right_center_y, GdipCreatePen1, GdipDeletePen, GdipDrawLine};
+use crate::render::gfx::{cover_placeholder, fill_round, label, label_right,
+                          GdipCreatePen1, GdipDeletePen, GdipDrawLine};
 use crate::theme::scale::{F_LG, F_SM, F_XS, W_MED, W_REG, W_SEMI};
-use crate::theme::{c_accent, c_dim, c_mute, c_text2, g_accent, g_dim, ga, hov, th};
+use crate::theme::{c_accent, c_dim, c_mute, c_text2, g_accent, g_dim, g_mute, g_text, ga, hov, th};
 
-/// 行尾图标：同一个位置、同一份命中（`Hit::heart`），语义由视图决定。
-/// 歌曲库是红心，歌单页是「移出」，添加页是「加入 / 已加入」。
+/// 行尾图标：同一个位置、同一份命中，语义由视图决定。
+/// 歌单页是「移出」，添加页是「加入 / 已加入」。**收藏（红心）已移除**。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RowIcon {
-    Heart,
+    None,
     Remove,
     Add,
     Check,
@@ -53,27 +53,14 @@ pub(crate) struct TrackRow<'a> {
     pub(crate) hover: bool,
     pub(crate) picked: bool,
     pub(crate) held: bool,
-    pub(crate) liked: bool,
-    /// 行尾图标形态（红心 / 移出 / 加入 / 已加入）
+    /// 行尾图标形态（移出 / 加入 / 已加入）
     pub(crate) icon: RowIcon,
     /// 该曲所属专辑的封面（画在序号位）。没有就退回显示序号。
     pub(crate) cover: Option<&'a crate::render::cover::Cover>,
+    /// 行尾第二图标：队列页要在红心右边再放一个移除叉
+    pub(crate) second: Option<RowIcon>,
 }
 
-/// 音质标签：24bit 或 >48kHz 记 Hi-Res，其余 16bit 记 SQ，压缩格式不给标签。
-/// 判断只用扫描时读到的 STREAMINFO，不额外读盘。
-pub(crate) fn quality_tag(t: &Track) -> Option<(&'static str, (u8, u8, u8))> {
-    if t.rate == 0 || t.bits == 0 { return None; }
-    // 强调色只留给主操作/选中/进度（§2.3.1）：SQ 不再用绿色，改中性灰；
-    // Hi-Res 保留一档淡金做区分，且只在真正的高规格文件上出现。
-    if t.bits >= 24 || t.rate > 48_000 {
-        Some(("HR", (0xC9, 0x9A, 0x4E)))
-    } else if t.bits >= 16 {
-        Some(("SQ", (0x8E, 0x8E, 0x93)))
-    } else {
-        None
-    }
-}
 
 pub(crate) unsafe fn track_row(g: *mut c_void, hdc: HDC, r: &TrackRow) {
     let (tx, ax, alx, right) = r.cols;
@@ -110,39 +97,29 @@ pub(crate) unsafe fn track_row(g: *mut c_void, hdc: HDC, r: &TrackRow) {
 
     let t = r.track;
     let weight = if r.cur { W_SEMI } else { W_MED };
+    let cy = mid as f32;
     // 标题独占整列宽：音质标签已移除。
     // 原来标签只在无损文件上出现，有标签的行标题被挤短、没标签的行又空一截，
     // 一列里长短不齐反而比不看音质更乱。
-    let title = ellipsize(hdc, &t.title, F_LG, weight, ((ax - tx - 12.0) as i32).max(24));
-    text_center_y(hdc, &title, tx, mid as f32,
-                  if r.cur { c_accent() } else { c_text2() }, F_LG, weight);
+    label(hdc, &t.title, tx, cy, ax - tx - 12.0,
+          if r.cur { c_accent() } else { c_text2() }, F_LG, weight);
 
     // 缺元数据时画一个安静的破折号，比满屏「未知艺术家」干净（歌手/专辑聚合仍归「未知」桶）
-    let artist = if t.artist.is_empty() { "—".to_string() } else { t.artist.clone() };
-    let artist = ellipsize(hdc, &artist, F_SM, W_MED, ((alx - ax - 12.0) as i32).max(24));
-    text_center_y(hdc, &artist, ax, mid as f32,
-                  if r.cur { c_dim() } else { c_mute() }, F_SM, W_MED);
+    label(hdc, if t.artist.is_empty() { "—" } else { &t.artist }, ax, cy,
+          alx - ax - 12.0, if r.cur { c_dim() } else { c_mute() }, F_SM, W_MED);
 
-    let album = if t.album.is_empty() { "—".to_string() } else { t.album.clone() };
-    let album = ellipsize(hdc, &album, F_SM, W_REG, ((right - alx - 100.0) as i32).max(24));
-    text_center_y(hdc, &album, alx, mid as f32, c_mute(), F_SM, W_REG);
+    label(hdc, if t.album.is_empty() { "—" } else { &t.album }, alx, cy,
+          right - alx - 100.0, c_mute(), F_SM, W_REG);
 
     let dur = format!("{}:{:02}", t.duration / 60, t.duration % 60);
     // 时长不再跟 accent 一起强调：强调色只留给标题与指示条
-    text_right_center_y(hdc, &dur, right, mid as f32, c_mute(), F_XS, W_REG);
+    label_right(hdc, &dur, right, cy, 60.0, c_mute(), F_XS, W_REG);
 
-    // 行尾图标夹在专辑列与时长之间：已收藏常亮，未收藏只在悬停显形，
-    // 这样一行没被喜欢过也能看出这里有个可点的红心。
+    // 行尾图标夹在专辑列与时长之间（收藏功能已移除，这里只剩歌单的移出/加入）
     let hcx = right - 52.0;
     let hcy = r.y + r.h * 0.5;
     match r.icon {
-        RowIcon::Heart => {
-            if r.liked {
-                glyph_heart(g, hcx, hcy, 8.0, g_accent());
-            } else if r.hover {
-                glyph_heart(g, hcx, hcy, 8.0, g_dim());
-            }
-        }
+        RowIcon::None => {}
         // 歌单页的「移出」：悬停才现形，避免满屏叉号
         RowIcon::Remove => {
             if r.hover {
@@ -158,6 +135,15 @@ pub(crate) unsafe fn track_row(g: *mut c_void, hdc: HDC, r: &TrackRow) {
         RowIcon::Check => {
             let col = g_accent();
             stroke_check(g, hcx, hcy, col);
+        }
+    }
+
+    // 第二个行尾键：队列页在红心右边再放一个「移除」，
+    // 与主图标同一套细线，但只在悬停 / 选中 / 正在播时出现
+    if let Some(RowIcon::Remove) = r.second {
+        if r.hover || r.picked || r.cur {
+            let col = if r.hover { g_text() } else { g_mute() };
+            stroke_cross(g, right - 8.0, hcy, 4.6, col);
         }
     }
 }

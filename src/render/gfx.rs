@@ -130,6 +130,23 @@ thread_local! {
 
 pub(crate) fn bind_g(g: *mut c_void) { CUR_G.with(|c| c.set(g)); }
 
+/// 淡入蒙版（§2.3.3 统一动效）。
+///
+/// GDI+ 里逐个图元加 alpha 很麻烦，这里换了个思路：弹层照常画完，
+/// 再用**底色**蒙版盖住它，alpha 随动画推进从 150 降到 0 —— 视觉上就是
+/// 弹层从背景里淡入。零额外依赖、一次填充。
+pub(crate) unsafe fn fade_overlay(g: *mut c_void, x: f32, y: f32, w: f32, h: f32, p: f32) {
+    if p >= 1.0 || w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    // 峰值只到 70（约 27% 不透明）：太高会变成"闪一下"，太低又没过渡感
+    let a = ((1.0 - p) * 70.0) as u8;
+    if a == 0 {
+        return;
+    }
+    fill_round(g, x, y, w, h, 0.0, crate::theme::ga(a, crate::theme::th().page));
+}
+
 thread_local! {
     /// GDI+ 实心画刷按颜色缓存。一屏几百个圆角矩形，以前每次都是 Create + Delete
     /// 一支画刷；颜色种类有限（主题色 + 几档叠层 alpha），缓存后稳态零创建。
@@ -137,7 +154,12 @@ thread_local! {
     static GP_BRUSH: RefCell<HashMap<u32, *mut c_void>> = RefCell::new(HashMap::new());
     /// GDI 实心画刷同理：页面底色、表头带每帧各一次。
     static GDI_BRUSH: RefCell<HashMap<u32, usize>> = RefCell::new(HashMap::new());
-}
+
+    /// 渐变画刷：整窗背景 + 三处表头底，每帧 4–5 次。
+    /// key 是 `(上端色, 下端色, 渐变范围宽高)` —— 背景色只在切歌/换主题时变，
+    /// 稳态下每次都命中，等于零分配。
+    static GP_GRAD: RefCell<HashMap<(u32, u32, u32, u32), *mut c_void>> = RefCell::new(HashMap::new());
+    }
 
 /// 取一支缓存的 GDI+ 实心画刷（**不要 Delete**：它归缓存所有）。
 pub(crate) unsafe fn solid_fill(color: u32) -> *mut c_void {
@@ -182,14 +204,25 @@ pub(crate) unsafe fn icon_slab(g: *mut c_void, cx: f32, cy: f32, size: f32, radi
 pub(crate) unsafe fn fill_grad_region(g: *mut c_void, fw: f32, fh: f32,
                                     c1: u32, c2: u32,
                                     x: f32, y: f32, w: f32, h: f32) {
-    let r: [f32; 4] = [0.0, 0.0, fw, fh];
-    let mut b: *mut c_void = ptr::null_mut();
-    // mode 1 = LinearGradientModeVertical：上浅下深，和 Lycia 一致
-    if GdipCreateLineBrushFromRect(r.as_ptr(), c1, c2, 1, 0, &mut b) != 0 || b.is_null() {
-        return;
-    }
+    // 缓存命中率接近 100%：背景色只在切歌 / 换主题时变，
+    // 绘制层每帧都要画 4–5 块（整窗 + 三处表头），不能每次都建刷子。
+    let key = (c1, c2, fw as u32, fh as u32);
+    let b = GP_GRAD.with(|c| {
+        let mut m = c.borrow_mut();
+        if let Some(&b) = m.get(&key) { return b; }
+        let r: [f32; 4] = [0.0, 0.0, fw, fh];
+        let mut b: *mut c_void = ptr::null_mut();
+        // mode 1 = LinearGradientModeVertical：上浅下深，和 Lycia 一致
+        if GdipCreateLineBrushFromRect(r.as_ptr(), c1, c2, 1, 0, &mut b) != 0 || b.is_null() {
+            b = ptr::null_mut();
+        }
+        // 上限 8 组：切歌会不断产生新 key，不设上限就是慢性泄漏
+        if m.len() >= 8 { m.clear(); }
+        m.insert(key, b);
+        b
+    });
+    if b.is_null() { return; }
     GdipFillRectangleI(g, b, x as i32, y as i32, w as i32 + 1, h as i32 + 1);
-    GdipDeleteBrush(b);
 }
 pub(crate) unsafe fn fill_round(g: *mut c_void, x: f32, y: f32, w: f32, h: f32, r: f32, color: u32) {
     let b = solid_fill(color);
@@ -368,6 +401,34 @@ pub(crate) unsafe fn text_w_cached(hdc: HDC, s: &str, size: i32, weight: i32) ->
         m.insert(key, w);
     });
     w
+}
+
+/// 一行文字的统一出口：**截断 + 垂直居中**一次做完。
+///
+/// 全项目原本有 38 处手写「`ellipsize(...)` 再 `text_center_y(...)`」三步曲，
+/// 每处还要自己算可用宽度。改一次字号要改 38 个地方，宽度算漏就是压到相邻列。
+/// 新代码一律走这里；已有调用点按文件逐步迁移。
+pub(crate) unsafe fn label(hdc: HDC, text: &str, x: f32, cy: f32,
+                           max_w: f32, color: u32, size: i32, weight: i32) {
+    if text.is_empty() { return; }
+    let s = ellipsize(hdc, text, size, weight, max_w.max(8.0) as i32);
+    text_center_y(hdc, &s, x, cy, color, size, weight);
+}
+
+/// 右对齐版（时长、计数、右列信息）。
+pub(crate) unsafe fn label_right(hdc: HDC, text: &str, x_right: f32, cy: f32,
+                                 max_w: f32, color: u32, size: i32, weight: i32) {
+    if text.is_empty() { return; }
+    let s = ellipsize(hdc, text, size, weight, max_w.max(8.0) as i32);
+    text_right_center_y(hdc, &s, x_right, cy, color, size, weight);
+}
+
+/// 顶部对齐版（`text` 的语义是"文字顶边 y"，用于多行块、卡片标题、列表副标题）。
+pub(crate) unsafe fn label_top(hdc: HDC, txt: &str, x: f32, y_top: f32,
+                               max_w: f32, color: u32, size: i32, weight: i32) {
+    if txt.is_empty() { return; }
+    let s = ellipsize(hdc, txt, size, weight, max_w.max(8.0) as i32);
+    text(hdc, &s, x as i32, y_top as i32, color, size, weight);
 }
 
 pub(crate) unsafe fn ellipsize(hdc: HDC, s: &str, size: i32, weight: i32, max_w: i32) -> String {
@@ -688,23 +749,6 @@ pub(crate) unsafe fn glyph_speaker(g: *mut c_void, cx: f32, cy: f32, s: f32, col
 }
 
 /// 空心红心：新图标集 #12，收藏与否仍由调用方传 accent / dim 区分（外接框约 1.0s×0.92s）
-pub(crate) unsafe fn glyph_heart(g: *mut c_void, cx: f32, cy: f32, s: f32, color: u32) {
-    let pen = icon_pen_line(color, s);
-    if pen.is_null() { return; }
-    let mut p: *mut c_void = ptr::null_mut();
-    GdipCreatePath(0, &mut p);
-    let (w, h) = (s * 1.00, s * 0.92);
-    let l = cx - w * 0.5;
-    let t = cy - h * 0.42;
-    GdipAddPathArc(p, l, t, w * 0.55, h * 0.62, 180.0, 180.0);
-    GdipAddPathArc(p, l + w * 0.45, t, w * 0.55, h * 0.62, 180.0, 180.0);
-    GdipAddPathLine(p, cx + w * 0.48, cy - h * 0.06, cx, cy + h * 0.52);
-    GdipAddPathLine(p, cx, cy + h * 0.52, cx - w * 0.48, cy - h * 0.06);
-    GdipClosePathFigure(p);
-    GdipDrawPath(g, pen, p);
-    GdipDeletePath(p);
-    GdipDeletePen(pen);
-}
 
 pub(crate) unsafe fn ellipse_path(x: f32, y: f32, w: f32, h: f32) -> *mut c_void {
     let mut p: *mut c_void = ptr::null_mut();

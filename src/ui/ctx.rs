@@ -11,7 +11,7 @@ use crate::render::gfx::{fill_round, text_center_y};
 use crate::state::State;
 use crate::theme::{control_fill, c_text, c_text2, ga, th};
 
-const ITEMS: [&str; 4] = ["播放", "下一首播放", "收藏", "复制标题"];
+const ITEMS: [&str; 3] = ["播放", "下一首播放", "复制标题"];
 
 /// 一次命中的结果：点在菜单项上 / 点在菜单空白处（吞掉，别透传） / 点在外面（收起）。
 pub(crate) enum CtxHit {
@@ -21,13 +21,12 @@ pub(crate) enum CtxHit {
 }
 
 pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
-    let Some((ti, x, y)) = s.ctx else { return };
+    let Some((_, x, y)) = s.ctx else { return };
     let m = l.ctx_rect(x, y, ITEMS.len());
     let (mx, my) = (m.left as f32, m.top as f32);
     let (mw, mh) = ((m.right - m.left) as f32, (m.bottom - m.top) as f32);
     elevate(g, mx, my, mw, mh, 10.0, Level::Card);
     fill_round(g, mx, my, mw, mh, 10.0, ga(255, th().menu));
-    let liked = s.tracks.get(ti).map(|t| s.liked.iter().any(|p| *p == t.path)).unwrap_or(false);
     for (i, label) in ITEMS.iter().enumerate() {
         let r = l.ctx_item(m, i);
         let hot = s.hover_ctx == Some(i);
@@ -36,12 +35,7 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
             fill_round(g, r.left as f32, r.top as f32, (r.right - r.left) as f32,
                        (r.bottom - r.top) as f32, 8.0, control_fill(true, false));
         }
-        let shown = if i == 2 {
-            if liked { "取消收藏" } else { "收藏" }
-        } else {
-            label
-        };
-        text_center_y(hdc, shown, (r.left + 14) as f32, (r.top + r.bottom) as f32 * 0.5,
+        text_center_y(hdc, label, (r.left + 14) as f32, (r.top + r.bottom) as f32 * 0.5,
                       if hot { c_text() } else { c_text2() }, 11, 400);
     }
 }

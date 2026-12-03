@@ -7,14 +7,14 @@ use winapi::shared::windef::HDC;
 
 use crate::layout::{rect_hit, Layout};
 use crate::render::elevate::{elevate, Level};
-use crate::render::gfx::{ellipsize, fill_round, text_center_y, text_w};
+use crate::render::gfx::{label, fill_round, text_center_y, text_w};
 use crate::state::State;
 use crate::theme::{c_dim, c_text, control_fill, g_bar, hov};
 use crate::ui::Hit;
 
-/// 动作按钮的 id 基址：60 下一首播放 / 61 加入队列 / 62 收藏 / 63 取消
+/// 动作按钮的 id 基址：60 下一首播放 / 61 加入队列 / 62 取消（收藏已移除）
 pub(crate) const BTN_BASE: u8 = 60;
-const LABELS: [&str; 4] = ["下一首播放", "加入队列", "收藏", "取消"];
+const LABELS: [&str; 3] = ["下一首播放", "加入队列", "取消"];
 
 pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     if !s.sel_bar_visible() { return; }
@@ -26,8 +26,7 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
 
     let cy = y + h * 0.5;
     let cnt = format!("已选 {} 首", s.sel_count());
-    let label = ellipsize(hdc, &cnt, 12, 600, 84);
-    text_center_y(hdc, &label, x + 14.0, cy, c_text(), 12, 600);
+    label(hdc, &cnt, x + 14.0, cy, 84.0, c_text(), 12, 600);
 
     for (i, name) in LABELS.iter().enumerate() {
         let r = l.sel_btn(i);

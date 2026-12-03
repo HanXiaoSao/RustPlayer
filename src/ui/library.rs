@@ -12,10 +12,11 @@ use crate::ui::playlists::{pl_head, pl_pill};
 use crate::ui::scroll;
 
 use crate::render::gfx::{
-    clip_end, ellipsize, fill_grad_region, fill_rect_gdi, fill_round, glyph_chevron, glyph_heart,
-    glyph_play, text, text_center_y, text_right, text_right_center_y, text_w,
+    clip_end, ellipsize, fill_grad_region, fill_rect_gdi, fill_round, glyph_chevron, label, label_right, label_top,
+    text, text_center_y, text_right, text_right_center_y, text_w,
     COVER_RADIUS,
 };
+use crate::theme::scale::{F_MD, F_XS, W_REG, W_SEMI};
 use crate::theme::{
     c_accent, c_dim, c_faint, c_mute, c_page, c_text, c_text2, control_fill, g_accent, g_dim,
     blend, g_text, ga, hov, rgb, th,
@@ -35,7 +36,6 @@ pub(crate) unsafe fn draw_grid(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) 
                 View::Artists => "歌手".to_string(),
                 View::Queue => "播放队列".to_string(),
                 View::Recent => "最近播放".to_string(),
-                View::Liked => "我喜欢".to_string(),
                 _ => s.library_title(),
             };
             (t, format!("{} 首歌", s.order.len()))
@@ -44,8 +44,6 @@ pub(crate) unsafe fn draw_grid(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) 
     draw_library_header(g, hdc, s, l, &title, &sub);
     if s.grid_len() == 0 {
         match s.view {
-            View::Liked => draw_empty_state(g, hdc, s, l, "还没有收藏",
-                "点任意一首歌右边的红心，就会收进这里", false),
             View::Albums => draw_empty_state(g, hdc, s, l, "还没有专辑",
                 "曲库里还没有带专辑标签的 FLAC", false),
             View::Recent => draw_empty_state(g, hdc, s, l, "还没有播放记录",
@@ -88,7 +86,7 @@ pub(crate) unsafe fn draw_grid(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) 
                 let ai = s.album_order[slot];
                 let a = &s.albums[ai];
                 (a.name.clone(), a.artist.clone(),
-                 s.album_of_current() == Some(ai), Some(ai))
+                 s.album_of_current() == Some(ai), s.album_key_of_idx(ai))
             }
             GridKind::Tracks => {
                 let ti = s.order[slot];
@@ -98,14 +96,14 @@ pub(crate) unsafe fn draw_grid(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) 
                 } else {
                     t.artist.clone()
                 };
-                (t.title.clone(), artist, s.current == Some(ti), Some(t.album_idx))
+                (t.title.clone(), artist, s.current == Some(ti), s.album_key_of_track(ti))
             }
         };
 
         cards::card(g, hdc, &cards::Card {
             x, y, w: cw,
             label: &label, sub: &sub_label,
-            cover: cover_ai.and_then(|ai| s.covers.get(&ai)),
+            cover: cover_ai.and_then(|ai| s.cache.covers.get(&ai)),
             playing, hover,
             // 只有悬停的那张跟着 card_scale 缓动，其余恒为 1.0
             scale: if hover { s.card_scale } else { 1.0 },
@@ -155,7 +153,6 @@ pub(crate) unsafe fn draw_table(g: *mut c_void, hdc: HDC, s: &State, l: &Layout,
         draw_table_header(hdc, top, tx, ax, alx, right);
         let msg = match s.view {
             View::Recent => "还没有播放记录",
-            View::Liked => "还没有收藏，点任意一行右边的红心",
             _ => "还没有音乐，点左下角「设置」添加文件夹",
         };
         text(hdc, msg, (l.main_x + 4.0) as i32, (list_top + 20.0) as i32,
@@ -198,7 +195,6 @@ pub(crate) unsafe fn draw_table(g: *mut c_void, hdc: HDC, s: &State, l: &Layout,
             hover: s.hover_row == Some(i),
             picked: s.selected == Some(ti) || s.sel.contains(&ti),
             held: s.pressed_row == Some(i),
-            liked: s.is_liked(ti),
             icon: match s.view {
                 // 歌单页：行尾是「移出」
                 View::Playlist(_) => RowIcon::Remove,
@@ -208,14 +204,28 @@ pub(crate) unsafe fn draw_table(g: *mut c_void, hdc: HDC, s: &State, l: &Layout,
                 } else {
                     RowIcon::Add
                 },
-                _ => RowIcon::Heart,
+                _ => RowIcon::None,
             },
             // 行首缩略图：复用已缓存的 160px 封面，缩到 30px 直出，不额外解码
-            cover: s.covers.get(&s.tracks[ti].album_idx),
+            cover: s.album_key_of_track(ti).and_then(|key| s.cache.covers.get(&key)),
+            second: None,
         });
         i += 1;
     }
     clip_end(g, hdc, clip);
+
+    // 底部渐隐遮罩（§2.3.4）：最后 24px 用几条 page 色带把行"溶"进背景。
+    // 内容不足一屏、或已经滚到底时不画（否则空列表底下也糊一条）。
+    if max_scroll > 0.5 && scroll < max_scroll - 0.5 {
+        let fb = list_top + view_h;
+        let steps = 6;
+        let fh = 4.0;
+        for k in 0..steps {
+            let a = ((k + 1) as u8 * 7).min(60); // 7 → 42，越往下越不透明
+            let yy = fb - (steps - k) as f32 * fh;
+            fill_round(g, l.main_x, yy, l.main_w, fh, 0.0, ga(a, th().page));
+        }
+    }
 
     // 吸顶的歌手标题：滚到组中间时，组名钉在列表顶部（被表头压住的部分不画）
     if !s.artist_groups.is_empty() {
@@ -243,8 +253,8 @@ pub(crate) unsafe fn draw_table(g: *mut c_void, hdc: HDC, s: &State, l: &Layout,
 
     // 表头最后画：不透明底 + 常驻，行不会穿透。
     // 底必须是**同一份全窗渐变**，否则会在渐变背景上盖出一条色带。
-    if s.bg_c1 != 0 {
-        fill_grad_region(g, l.w, l.h, s.bg_c1, s.bg_c2,
+    if s.cache.bg_c1 != 0 {
+        fill_grad_region(g, l.w, l.h, s.cache.bg_c1, s.cache.bg_c2,
                          l.main_x - 4.0, top - 6.0, l.main_w + 8.0, 46.0);
     } else {
         fill_rect_gdi(hdc, l.main_x as i32 - 4, (top - 6.0) as i32,
@@ -311,23 +321,17 @@ pub(crate) unsafe fn draw_queue_table(g: *mut c_void, hdc: HDC, s: &State, l: &L
             text_center_y(hdc, &format!("{}", i + 1), x0 + 14.0, mid as f32,
                           c_faint(), 11, 400);
         }
-        let name = ellipsize(hdc, &t.title, 13, if cur { 600 } else { 400 },
-                             ((ax - tx - 12.0) as i32).max(24));
-        text_center_y(hdc, &name, tx, mid as f32,
-                      if cur { c_accent() } else { c_text2() }, 13,
-                      if cur { 600 } else { 400 });
-        let artist = if t.artist.is_empty() { "未知艺术家".to_string() } else { t.artist.clone() };
-        let artist = ellipsize(hdc, &artist, 11, 400, ((alx - ax - 12.0) as i32).max(24));
-        text_center_y(hdc, &artist, ax, mid as f32, c_mute(), 11, 400);
-        let album = if t.album.is_empty() { "未知专辑".to_string() } else { t.album.clone() };
-        let album = ellipsize(hdc, &album, 11, 400, ((right - alx - 100.0) as i32).max(24));
-        text_center_y(hdc, &album, alx, mid as f32, c_mute(), 11, 400);
+        let cy = mid as f32;
+        let weight = if cur { W_SEMI } else { W_REG };
+        label(hdc, &t.title, tx, cy, ax - tx - 12.0,
+              if cur { c_accent() } else { c_text2() }, F_MD, weight);
+        label(hdc, if t.artist.is_empty() { "—" } else { &t.artist }, ax, cy,
+              alx - ax - 12.0, c_mute(), F_XS, W_REG);
+        label(hdc, if t.album.is_empty() { "—" } else { &t.album }, alx, cy,
+              right - alx - 100.0, c_mute(), F_XS, W_REG);
         let dur = format!("{}:{:02}", t.duration / 60, t.duration % 60);
-        text_right_center_y(hdc, &dur, right - 28.0, mid as f32,
-                            if cur { c_accent() } else { c_mute() }, 11, 400);
-        if s.is_liked(ti) {
-            glyph_heart(g, right - 66.0, y + l.row_h * 0.5, 8.0, g_accent());
-        }
+        label_right(hdc, &dur, right - 28.0, cy, 60.0,
+                    if cur { c_accent() } else { c_mute() }, F_XS, W_REG);
         // 与弹窗一致的移除键：同样只在悬停 / 选中 / 正在播时出现
         if hover || picked || cur {
             text_center_y(hdc, "×", right - 8.0, mid as f32,
@@ -336,8 +340,8 @@ pub(crate) unsafe fn draw_queue_table(g: *mut c_void, hdc: HDC, s: &State, l: &L
     }
     clip_end(g, hdc, clip);
 
-    if s.bg_c1 != 0 {
-        fill_grad_region(g, l.w, l.h, s.bg_c1, s.bg_c2,
+    if s.cache.bg_c1 != 0 {
+        fill_grad_region(g, l.w, l.h, s.cache.bg_c1, s.cache.bg_c2,
                          l.main_x - 4.0, top - 6.0, l.main_w + 8.0, 46.0);
     } else {
         fill_rect_gdi(hdc, l.main_x as i32 - 4, top as i32 - 6,
@@ -365,31 +369,22 @@ pub(crate) unsafe fn draw_track_list(g: *mut c_void, hdc: HDC, s: &State, l: &La
                           if hot { g_text() } else { g_dim() });
             let x0 = l.main_x + 46.0;
             let cs = 64.0;
-            if let Some(c) = s.covers.get(&ai) {
+            if let Some(c) = s.album_key_of_idx(ai).and_then(|key| s.cache.covers.get(&key)) {
                 c.paint(g, x0, y, cs, 10.0);
             } else {
                 fill_round(g, x0, y, cs, cs, COVER_RADIUS, hov(th().chip_a));
             }
             let tx = (x0 + cs + 16.0) as i32;
-            let name = ellipsize(hdc, &alb.name, 20, 700,
-                                 (l.main_x + l.main_w - 138.0) as i32 - tx);
-            text(hdc, &name, tx, y as i32 + 6, c_text(), 20, 700);
+            label_top(hdc, &alb.name, tx as f32, y + 6.0,
+                      l.main_x + l.main_w - 138.0 - tx as f32, c_text(), 20, 700);
             text(hdc, &format!("{}  ·  {} 首", alb.artist, alb.tracks.len()),
                  tx, y as i32 + 38, c_dim(), 11, 400);
 
-            // 宽度写死 104，文字用省略号兜底：测量放不进布局层，就别让布局和绘制各算一遍
-            let pw = 104.0;
-            let px = l.content_right() - pw;
-            fill_round(g, px, y + 14.0, pw, 34.0, 17.0,
-                       if s.pressed_btn == 4 { ga(200, th().accent) }
-                       else if s.hover_btn == 4 { ga(255, th().accent) } else { g_accent() });
-            glyph_play(g, px + 23.0, y + 31.0, 11.0, ga(255, th().on_accent));
-            let label = ellipsize(hdc, "播放全部", 11, 600, (pw - 44.0) as i32);
-            text_center_y(hdc, &label, (px + 38.0) as f32, y + 31.0,
-                          rgb(th().on_accent), 11, 600);
+            pl_pill(g, hdc, l.pl_play_all_btn(), "播放全部",
+                    s.hover_btn == 4, s.pressed_btn == 4, true);
         }
         View::AllSongs => draw_library_header(g, hdc, s, l, "全部歌曲",
-                                              &format!("{} 首歌", s.tracks.len())),
+                                              &format!("{} 首歌", s.alive_count())),
         // 歌手总览走自己的页面（一行一位歌手），不会走到这里
         View::Artists => return,
         View::Queue => {
@@ -401,8 +396,6 @@ pub(crate) unsafe fn draw_track_list(g: *mut c_void, hdc: HDC, s: &State, l: &La
         }
         View::Recent => draw_library_header(g, hdc, s, l, "最近播放",
                                             &format!("{} 首", s.recent.len())),
-        View::Liked => draw_library_header(g, hdc, s, l, "我喜欢",
-                                            &format!("{} 首", s.order.len())),
         View::Library => {
             let title = s.library_title();
             draw_library_header(g, hdc, s, l, &title,
@@ -445,9 +438,7 @@ pub(crate) unsafe fn draw_track_list(g: *mut c_void, hdc: HDC, s: &State, l: &La
     }
     if s.order.is_empty() {
         match s.view {
-            View::Library => draw_empty_library(g, hdc, s, l),
-            View::Liked => draw_empty_state(g, hdc, s, l, "还没有收藏",
-                "点任意一首歌右边的红心，就会收进这里", false),
+            View::Library | View::AllSongs => draw_empty_library(g, hdc, s, l),
             View::Queue => draw_empty_state(g, hdc, s, l, "队列是空的",
                 "在任意列表点「播放全部」，就会生成待播队列", false),
             View::Recent => draw_empty_state(g, hdc, s, l, "还没有播放记录",
@@ -475,7 +466,7 @@ pub(crate) unsafe fn draw_track_list(g: *mut c_void, hdc: HDC, s: &State, l: &La
 /// `album_order`，所以两种布局之间切换不会换数据。
 pub(crate) unsafe fn draw_album_list(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     draw_library_header(g, hdc, s, l, "专辑",
-                        &format!("{} 张专辑  ·  {} 首歌", s.album_order.len(), s.tracks.len()));
+                        &format!("{} 张专辑  ·  {} 首歌", s.album_order.len(), s.alive_count()));
     if s.album_order.is_empty() {
         draw_empty_state(g, hdc, s, l, "还没有专辑", "曲库里还没有带专辑标签的 FLAC", false);
         return;
@@ -508,17 +499,16 @@ pub(crate) unsafe fn draw_album_list(g: *mut c_void, hdc: HDC, s: &State, l: &La
         row_backdrop(g, x0, y, w, l.row_h, false, press, false, hover);
         // 列表一律不带封面：视觉浏览交给宫格，列表保持纯文字（省内存、滚动更快）
         let tx = x0 + 14.0;
-        let name = ellipsize(hdc, &a.name, 13, 600, (l.main_x + l.main_w - 210.0) as i32 - tx as i32);
-        text(hdc, &name, tx as i32, (y + 12.0) as i32, c_text2(), 13, 600);
-        let artist = ellipsize(hdc, &a.artist, 11, 400, (l.main_x + l.main_w - 210.0) as i32 - tx as i32);
-        text(hdc, &artist, tx as i32, (y + 32.0) as i32, c_mute(), 11, 400);
+        let w_max = l.main_x + l.main_w - 210.0 - tx;
+        label_top(hdc, &a.name, tx, y + 12.0, w_max, c_text2(), 13, 600);
+        label_top(hdc, &a.artist, tx, y + 32.0, w_max, c_mute(), 11, 400);
         let n = format!("{} 首", a.tracks.len());
         text_right(hdc, &n, l.content_right() as i32, (y + 20.0) as i32, c_mute(), 11, 400);
     }
     clip_end(g, hdc, clip);
 
-    if s.bg_c1 != 0 {
-        fill_grad_region(g, l.w, l.h, s.bg_c1, s.bg_c2,
+    if s.cache.bg_c1 != 0 {
+        fill_grad_region(g, l.w, l.h, s.cache.bg_c1, s.cache.bg_c2,
                          l.main_x - 4.0, top - 6.0, l.main_w + 8.0, 46.0);
     } else {
         fill_rect_gdi(hdc, l.main_x as i32 - 4, (top - 6.0) as i32,

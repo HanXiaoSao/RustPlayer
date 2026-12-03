@@ -46,8 +46,6 @@ pub struct Config {
     pub play_mode: String,
     /// music folders scanned on every start; the library lives here, not in a DB
     pub folders: Vec<String>,
-    /// absolute track paths; a path is a stable id even after re-scanning
-    pub liked: Vec<String>,
     /// 自建歌单；名字与曲目都持久化，删除即从文件里消失
     pub playlists: Vec<Playlist>,
     /// 播放次数（最多 50 条，按次数排序后截断）
@@ -62,6 +60,8 @@ pub struct Config {
     pub close_action: u8,
     /// 音量均衡（ReplayGain）：按标签把响度压到同一水平，只衰减不放大
     pub replay_gain: bool,
+    /// 配色方案 id（见 `theme::SCHEMES`）：烈焰 / 椒盐 / 铃音 / 紫罗兰 / 靛蓝 / 樱粉
+    pub theme: String,
 }
 
 impl Default for Config {
@@ -75,7 +75,6 @@ impl Default for Config {
             view_mode: "list".to_string(),
             play_mode: "loop".to_string(),
             folders: Vec::new(),
-            liked: Vec::new(),
             playlists: Vec::new(),
             plays: Vec::new(),
             queue: Vec::new(),
@@ -83,6 +82,7 @@ impl Default for Config {
             queue_ms: 0,
             close_action: 0,
             replay_gain: false,
+            theme: "coral".to_string(),
         }
     }
 }
@@ -134,6 +134,11 @@ impl Config {
         if let Some(v) = root.get("replay_gain").and_then(J::as_bool) {
             c.replay_gain = v;
         }
+        if let Some(v) = root.get("theme").and_then(J::as_str) {
+            if !v.is_empty() {
+                c.theme = v.to_string();
+            }
+        }
         if let Some(v) = root.get("close_action").and_then(J::as_f64) {
             c.close_action = (v as u8).min(2);
         }
@@ -158,9 +163,6 @@ impl Config {
         }
         if let Some(list) = root.get("folders").and_then(J::as_arr) {
             c.folders = list.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
-        }
-        if let Some(list) = root.get("liked").and_then(J::as_arr) {
-            c.liked = list.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
         }
         if let Some(list) = root.get("queue").and_then(J::as_arr) {
             c.queue = list.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
@@ -207,7 +209,7 @@ impl Config {
     }
 
     fn to_json(&self) -> String {
-        let mut s = String::with_capacity(256 + self.liked.len() * 48);
+        let mut s = String::with_capacity(256);
         s.push_str("{\n  \"version\": 1,\n");
         s.push_str(&format!("  \"dark\": {},\n", self.dark));
         s.push_str(&format!("  \"volume\": {:.3},\n", self.volume));
@@ -223,19 +225,10 @@ impl Config {
         s.push_str(&format!("  \"view_mode\": \"{}\",\n", escape(&self.view_mode)));
         s.push_str(&format!("  \"play_mode\": \"{}\",\n", escape(&self.play_mode)));
         s.push_str(&format!("  \"replay_gain\": {},\n", self.replay_gain));
+        s.push_str(&format!("  \"theme\": \"{}\",\n", escape(&self.theme)));
         s.push_str(&format!("  \"close_action\": {},\n", self.close_action));
         s.push_str("  \"folders\": [");
         for (i, p) in self.folders.iter().enumerate() {
-            if i > 0 {
-                s.push_str(", ");
-            }
-            s.push('"');
-            s.push_str(&escape(p));
-            s.push('"');
-        }
-        s.push_str("],\n");
-        s.push_str("  \"liked\": [");
-        for (i, p) in self.liked.iter().enumerate() {
             if i > 0 {
                 s.push_str(", ");
             }

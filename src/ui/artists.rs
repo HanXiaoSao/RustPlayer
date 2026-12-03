@@ -6,17 +6,17 @@ use winapi::ctypes::c_void;
 use winapi::shared::windef::HDC;
 
 use crate::layout::Layout;
-use crate::render::gfx::{clip_end, ellipsize, fill_round, text, text_center_y, text_w};
+use crate::render::gfx::{clip_end, fill_round, label, label_top, text_center_y, text_w};
 use crate::state::State;
 use crate::theme::{c_dim, c_faint, c_mute, c_text, c_text2, hov, th};
 use crate::ui::content::draw_empty_state;
+use crate::ui::list::row_backdrop;
 use crate::ui::scroll;
 
 pub(crate) unsafe fn draw_artists(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     let n = s.artists.len();
-    let title = ellipsize(hdc, "歌手", 22, 700, 240);
-    text(hdc, &title, (l.main_x + 4.0) as i32,
-         (l.main_y + crate::layout::HEAD_TITLE_TOP) as i32, c_text(), 22, 700);
+    label_top(hdc, "歌手", l.main_x + 4.0, l.main_y + crate::layout::HEAD_TITLE_TOP,
+              240.0, c_text(), 22, 700);
     let sub = format!("{} 位歌手", n);
     text_center_y(hdc, &sub, l.main_x + 4.0,
                   l.main_y + crate::layout::HEAD_ROW_TOP + crate::layout::HEAD_ROW_H * 0.5,
@@ -39,10 +39,8 @@ pub(crate) unsafe fn draw_artists(g: *mut c_void, hdc: HDC, s: &State, l: &Layou
         r.bottom -= sc as i32;
         if r.top as f32 > top + view_h { break; }
         let hot = s.hover_row == Some(i);
-        if hot {
-            fill_round(g, r.left as f32, (r.top + 3) as f32, (r.right - r.left) as f32,
-                       (r.bottom - r.top - 6) as f32, 10.0, hov(th().hover_a));
-        }
+        row_backdrop(g, r.left as f32, r.top as f32, (r.right - r.left) as f32,
+                     (r.bottom - r.top) as f32, false, false, false, hot);
         let cy = (r.top + r.bottom) as f32 * 0.5;
         let ix = r.left as f32 + 26.0;
         // 头像位：一个圆底盘 + 首字母，和歌单的"三条横线"图标区分开
@@ -52,10 +50,9 @@ pub(crate) unsafe fn draw_artists(g: *mut c_void, hdc: HDC, s: &State, l: &Layou
             text_center_y(hdc, &init, ix - text_w(hdc, &init, 12, 600) as f32 * 0.5, cy,
                           if hot { c_text() } else { c_dim() }, 12, 600);
         }
-        let name = ellipsize(hdc, &s.artists[i].0, 13, 600,
-                             (r.right - r.left - 150).max(60));
-        text_center_y(hdc, &name, r.left as f32 + 52.0, cy,
-                      if hot { c_text() } else { c_text2() }, 13, 600);
+        label(hdc, &s.artists[i].0, r.left as f32 + 52.0, cy,
+              (r.right - r.left - 150) as f32,
+              if hot { c_text() } else { c_text2() }, 13, 600);
         let cnt = format!("{} 首", s.artists[i].1);
         let cw = text_w(hdc, &cnt, 10, 400) as f32;
         text_center_y(hdc, &cnt, (r.right as f32) - 20.0 - cw, cy, c_faint(), 10, 400);

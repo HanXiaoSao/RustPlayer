@@ -37,7 +37,7 @@ native-windows-gui = { version = "1", default-features = false, features = ["ext
 
 # 只保留实际用到的 Win32 子系统：GDI/GDI+ 绘制、窗口消息、模块句柄与堆。
 # （早期 Direct2D/DirectWrite 版本已移除，d2d1/dwrite/dxgiformat/dcommon 不再需要）
-winapi = { version = "0.3", features = ["wingdi", "winuser", "libloaderapi", "heapapi", "psapi", "processthreadsapi", "winbase", "wincodec", "combaseapi", "objbase", "wtypesbase", "winnt", "shellapi", "errhandlingapi"] }
+winapi = { version = "0.3", features = ["wingdi", "winuser", "libloaderapi", "heapapi", "psapi", "processthreadsapi", "winbase", "wincodec", "combaseapi", "objbase", "wtypesbase", "winnt", "shellapi", "errhandlingapi", "handleapi"] }
 
 # 发布构建：这一步只影响 `cargo run --release` 的启动速度与帧耗时，不影响 debug 调试。
 # - lto = "thin"：跨 crate 内联（symphonia 解码热路径受益最大），编译时间只多几秒

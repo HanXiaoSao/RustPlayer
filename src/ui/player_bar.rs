@@ -10,11 +10,11 @@ use winapi::shared::windef::HDC;
 
 use crate::audio::Audio;
 use crate::render::elevate::{elevate, Level};
-use crate::render::gfx::{ellipsize, fill_round, glyph_disc, glyph_expand, glyph_list, glyph_loop,
+use crate::render::gfx::{label, fill_round, glyph_disc, glyph_expand, glyph_list, glyph_loop,
     glyph_pause, glyph_play, glyph_shuffle, glyph_single, glyph_skip, glyph_speaker, icon_slab,
     text_center_y, text_right_center_y};
 use crate::state::PlayMode;
-use crate::layout::{rect_hit, Layout};
+use crate::layout::Layout;
 use crate::state::State;
 use crate::theme::{argb, c_dim, c_mute, c_text, c_text2, control_fill, g_accent, g_bar, g_dim,
     g_mute, g_text, ga, hov, th};
@@ -25,7 +25,7 @@ use crate::ui::Hit;
 unsafe fn draw_bar_art(g: *mut c_void, hdc: HDC, s: &State, a: &Audio, l: &Layout) {
     let (cx, cy, cs) = l.bar_cover();
     if let Some(alb) = s.album_of_current() {
-        if let Some(c) = s.covers.get(&alb) {
+        if let Some(c) = s.album_key_of_idx(alb).and_then(|key| s.cache.covers.get(&key)) {
             c.paint(g, cx, cy, cs, 10.0);
         } else {
             fill_round(g, cx, cy, cs, cs, 10.0, hov(16));
@@ -41,12 +41,10 @@ unsafe fn draw_bar_art(g: *mut c_void, hdc: HDC, s: &State, a: &Audio, l: &Layou
     let ty = l.bar_title_y();
     if let Some(i) = s.current {
         if let Some(t) = s.tracks.get(i) {
-            let title = ellipsize(hdc, &t.title, 14, 600, tw);
-            text_center_y(hdc, &title, tx, ty, c_text(), 14, 600);
-            let artist = if t.artist.is_empty() { "未知艺术家".to_string() } else { t.artist.clone() };
+            label(hdc, &t.title, tx, ty, tw as f32, c_text(), 14, 600);
             // 副行右端要给时长让位（时长 44 + 8 间距），否则长歌手下会撞在一起
-            let artist = ellipsize(hdc, &artist, 12, 400, (tw - 52).max(40));
-            text_center_y(hdc, &artist, tx, l.bar_sub_y(), c_dim(), 12, 400);
+            label(hdc, if t.artist.is_empty() { "未知艺术家" } else { &t.artist },
+                  tx, l.bar_sub_y(), (tw - 52) as f32, c_dim(), 12, 400);
         }
     } else {
         text_center_y(hdc, "未在播放", tx, ty + 9.0, c_mute(), 14, 400);
@@ -89,6 +87,8 @@ const _FMT_MS: fn(u32) -> String = fmt_ms;
 
 pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Audio, l: &Layout) {
     let (bx, by, bw, bh) = (l.bar_x, l.bar_y, l.bar_w, l.bar_h);
+    // 按下时的整体缩放（§2.3.3 统一动效）：松手回 1.0，按下 0.97
+    let psc = s.press_scale;
     // 药丸外壳：圆角 = 高度一半（Apple Music / Lycia 的悬浮播放条）
     elevate(g, bx, by, bw, bh, bh * 0.5, Level::Raised);
     fill_round(g, bx, by, bw, bh, bh * 0.5, g_bar());
@@ -112,9 +112,9 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
         let on = s.play_mode != PlayMode::Loop;
         let icol = if on { g_accent() } else if hot { g_text() } else { g_mute() };
         match s.play_mode {
-            PlayMode::Shuffle => glyph_shuffle(g, mxc, myc, 16.0, icol),
-            PlayMode::Single => glyph_single(g, mxc, myc, 16.0, icol),
-            PlayMode::Loop => glyph_loop(g, mxc, myc, 16.0, icol),
+            PlayMode::Shuffle => glyph_shuffle(g, mxc, myc, 16.0 * psc, icol),
+            PlayMode::Single => glyph_single(g, mxc, myc, 16.0 * psc, icol),
+            PlayMode::Loop => glyph_loop(g, mxc, myc, 16.0 * psc, icol),
         }
     }
 
@@ -125,21 +125,22 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
         if hot || down {
             fill_round(g, x - 20.0, pcy - 20.0, 40.0, 40.0, 20.0, hov(if down { 26 } else { 16 }));
         }
-        glyph_skip(g, x, pcy, 19.0, dir, if hot || down { g_text() } else { g_dim() });
+        glyph_skip(g, x, pcy, 19.0 * psc, dir, if hot || down { g_text() } else { g_dim() });
     }
 
     // 播放键：底栏唯一实心焦点，46px；悬停外扩一圈淡 accent 光环
     if s.hover_btn == 1 && s.pressed_btn != 1 {
-        fill_round(g, pcx - 26.0, pcy - 26.0, 52.0, 52.0, 26.0, ga(28, th().accent));
+        fill_round(g, pcx - 26.0 * psc, pcy - 26.0 * psc, 52.0 * psc, 52.0 * psc,
+                   26.0 * psc, ga(28, th().accent));
     }
-    fill_round(g, pcx - 23.0, pcy - 23.0, 46.0, 46.0, 23.0,
+    fill_round(g, pcx - 23.0 * psc, pcy - 23.0 * psc, 46.0 * psc, 46.0 * psc, 23.0 * psc,
                if s.pressed_btn == 1 { ga(200, th().accent) }
                else if s.hover_btn == 1 { ga(255, th().accent) } else { g_accent() });
     let on_accent = argb(255, 0x19, 0x14, 0x0C);
     if playing {
-        glyph_pause(g, pcx, pcy, 19.0, on_accent);
+        glyph_pause(g, pcx, pcy, 19.0 * psc, on_accent);
     } else {
-        glyph_play(g, pcx + 2.0, pcy, 19.0, on_accent);
+        glyph_play(g, pcx + 2.0 * psc, pcy, 19.0 * psc, on_accent);
     }
 
     // ---- 右区：沉浸 / 音量 / 队列 / 更多（四键等距 44）------------------
@@ -154,12 +155,12 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
         icon_slab(g, cx2, cy2, 32.0, 9.0, fill);
         let col = if on { g_accent() } else if hot { g_text() } else { g_mute() };
         match id {
-            37 => glyph_expand(g, cx2, cy2, 16.0, col),
+            37 => glyph_expand(g, cx2, cy2, 16.0 * psc, col),
             48 => {
                 // 音量键：按当前音量画三段喇叭（0 静音只画一个喇叭本体）
-                glyph_speaker(g, cx2, cy2, 16.0, col);
+                glyph_speaker(g, cx2, cy2, 16.0 * psc, col);
             }
-            5 => glyph_list(g, cx2, cy2, 16.0, col),
+            5 => glyph_list(g, cx2, cy2, 16.0 * psc, col),
             _ => {
                 for d in [-4.5f32, 0.0, 4.5] {
                     fill_round(g, cx2 + d - 1.4, cy2 - 1.4, 2.8, 2.8, 1.4, col);
@@ -199,6 +200,10 @@ pub(crate) unsafe fn draw_vol_live(g: *mut c_void, s: &State, a: &Audio, l: &Lay
 /// 让 `render::paint_all` 的调用点不必改结构。
 pub(crate) unsafe fn draw_bar_live(_g: *mut c_void, _hdc: HDC, _s: &State, _a: &Audio, _l: &Layout) {}
 
+/// 底栏「更多」菜单的项数。**绘制、命中、菜单高度必须都取这个数**：
+/// 之前绘制画 2 项、命中按 3 项算，底部多出一条点不动的空白。
+pub(crate) const BAR_MENU_ITEMS: usize = 2;
+
 /// 底栏「更多」菜单：浮在播放条上方，与右键菜单同一套底盘与三档反馈。
 pub(crate) unsafe fn draw_bar_menu(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     if !s.bar_menu { return; }
@@ -207,10 +212,8 @@ pub(crate) unsafe fn draw_bar_menu(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
     let (w, h) = ((m.right - m.left) as f32, (m.bottom - m.top) as f32);
     elevate(g, x, y, w, h, 10.0, Level::Raised);
     fill_round(g, x, y, w, h, 10.0, ga(255, th().menu));
-    let liked = s.current.and_then(|i| s.tracks.get(i))
-        .map(|t| s.liked.iter().any(|p| *p == t.path)).unwrap_or(false);
-    let items = [if liked { "取消收藏" } else { "收藏" }, "查看专辑", "复制标题"];
-    for (i, label) in items.iter().enumerate() {
+    const ITEMS: [&str; BAR_MENU_ITEMS] = ["查看专辑", "复制标题"];
+    for (i, label) in ITEMS.iter().enumerate() {
         let r = l.bar_menu_item(i);
         if s.hover_bar_menu == Some(i) {
             fill_round(g, r.left as f32, r.top as f32, (r.right - r.left) as f32,
@@ -219,6 +222,9 @@ pub(crate) unsafe fn draw_bar_menu(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
         text_center_y(hdc, label, (r.left + 14) as f32,
                       (r.top + r.bottom) as f32 * 0.5, c_text2(), 12, 400);
     }
+    // 浮层淡入（§2.3.3）
+    let p = crate::anim::progress(s.anim_pop_at, crate::anim::now_ms(), crate::anim::D_POP);
+    crate::render::gfx::fade_overlay(g, x, y, w, h, p);
 }
 
 /// 底栏左侧：点封面进沉浸页。
@@ -229,13 +235,6 @@ pub(crate) fn hit_artwork(_s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
 /// 底栏中部与右区：播放/上一首/下一首/模式/沉浸/音量/队列/更多（覆盖式写入）。
 pub(crate) fn hit_transport(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
     let dist = |cx: f32, cy: f32| ((x - cx) * (x - cx) + (y - cy) * (y - cy)).sqrt();
-    // 「更多」菜单开着时优先级最高：点项、点外面关闭，都不能漏到传输键上
-    if s.bar_menu {
-        for i in 0..3 {
-            if rect_hit(&l.bar_menu_item(i), x, y) { h.btn = 40 + i as u8; return; }
-        }
-        if !rect_hit(&l.bar_menu_rect(), x, y) { h.btn = 43; return; }
-    }
     // 音量浮层展开时：先把整个浮层接住，避免点到"空白"穿透到底下的行
     if s.vol_open {
         let (tx, ty, tw, th) = l.volume(true);

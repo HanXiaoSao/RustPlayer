@@ -10,7 +10,7 @@ use winapi::shared::windef::HDC;
 use crate::audio::Audio;
 use crate::layout::Layout;
 use crate::render::gfx::{
-    ellipsize, fill_round, glyph_pause, glyph_play, glyph_skip, text,
+    label_top, fill_round, glyph_pause, glyph_play, glyph_skip, text,
 };
 use crate::state::State;
 use crate::theme::{c_mute, c_text, control_fill, g_accent, g_bar, g_text, ga, hov, th};
@@ -47,7 +47,9 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, a: &Audio, l: &La
     fill_round(g, 0.0, 0.0, l.w, l.h, 0.0, g_bar());
 
     // 封面
-    let cover = s.album_of_current().and_then(|ai| s.covers.get(&ai));
+    let cover = s.album_of_current()
+        .and_then(|ai| s.album_key_of_idx(ai))
+        .and_then(|key| s.cache.covers.get(&key));
     if let Some(c) = cover {
         c.paint(g, PAD, PAD, COVER, 8.0);
     } else {
@@ -57,12 +59,10 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, a: &Audio, l: &La
     // 曲目信息
     if let Some(i) = s.current {
         if let Some(t) = s.tracks.get(i) {
-            let avail = (l.w - TEXT_X - PAD - 24.0) as i32;
-            let title = ellipsize(hdc, &t.title, 13, 600, avail.max(40));
-            text(hdc, &title, TEXT_X as i32, 16, c_text(), 13, 600);
+            let avail = (l.w - TEXT_X - PAD - 24.0).max(40.0);
+            label_top(hdc, &t.title, TEXT_X, 16.0, avail, c_text(), 13, 600);
             let artist = if t.artist.is_empty() { "未知艺术家" } else { t.artist.as_str() };
-            let artist = ellipsize(hdc, artist, 11, 400, avail.max(40));
-            text(hdc, &artist, TEXT_X as i32, 37, c_mute(), 11, 400);
+            label_top(hdc, artist, TEXT_X, 37.0, avail, c_mute(), 11, 400);
         }
     } else {
         text(hdc, "没有正在播放的曲目", TEXT_X as i32, 20, c_mute(), 11, 400);

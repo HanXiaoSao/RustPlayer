@@ -43,7 +43,7 @@ const IID_FACTORY: GUID = GUID {
 };
 
 pub(crate) struct CoverJob {
-    pub(crate) album: usize,
+    pub(crate) album: u64,
     pub(crate) path: String,
     pub(crate) offset: u64,
     pub(crate) len: u32,
@@ -51,7 +51,7 @@ pub(crate) struct CoverJob {
 }
 
 pub(crate) struct CoverDone {
-    pub(crate) album: usize,
+    pub(crate) album: u64,
     pub(crate) gen: u64,
     pub(crate) pix: Vec<u8>,
 }

@@ -6,7 +6,7 @@ use winapi::ctypes::c_void;
 use winapi::shared::windef::HDC;
 use crate::render::cover::Cover;
 use crate::render::elevate::{elevate, Level};
-use crate::render::gfx::{cover_placeholder, COVER_RADIUS, ellipsize, fill_round, glyph_play, text};
+use crate::render::gfx::{cover_placeholder, fill_round, glyph_play, label_top, COVER_RADIUS};
 use crate::theme::{c_mute, c_text, c_text2, g_accent, ga, hov, th};
 
 /// 一张卡片的全部可变信息。位置与尺寸由 `State::grid_card_x/y` 与本帧滚动量算出，
@@ -50,12 +50,10 @@ pub(crate) unsafe fn card(g: *mut c_void, hdc: HDC, c: &Card) {
     }
 
     // 标题右侧给"正在播放"的小圆点留位，避免盖住最后一个字
-    let tw = (cw - if c.playing { 14.0 } else { 0.0 }) as i32;
-    let name = ellipsize(hdc, c.label, 13, 500, tw);
-    text(hdc, &name, x as i32, (y + cw + 10.0) as i32,
-         if c.hover || c.playing { c_text() } else { c_text2() }, 13, 500);
-    let artist = ellipsize(hdc, c.sub, 11, 400, cw as i32);
-    text(hdc, &artist, x as i32, (y + cw + 28.0) as i32, c_mute(), 11, 400);
+    let tw = cw - if c.playing { 14.0 } else { 0.0 };
+    label_top(hdc, c.label, x, y + cw + 10.0, tw,
+              if c.hover || c.playing { c_text() } else { c_text2() }, 13, 500);
+    label_top(hdc, c.sub, x, y + cw + 28.0, cw, c_mute(), 11, 400);
     if c.playing {
         fill_round(g, x + cw - 9.0, y + cw + 14.0, 6.0, 6.0, 3.0, g_accent());
     }

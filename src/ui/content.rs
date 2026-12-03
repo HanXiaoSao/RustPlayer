@@ -3,8 +3,12 @@ use std::ptr;
 use winapi::ctypes::c_void;
 use winapi::shared::windef::HDC;
 use crate::render::elevate::{elevate, Level};
-use crate::render::gfx::{GdipCreatePen1, GdipDeletePath, GdipDeletePen, GdipDrawLine, GdipDrawPath, clip_begin, clip_end, ellipse_path, ellipsize, fill_round, glyph_note, glyph_play, text, text_center_y, text_w};
-use crate::layout::{Layout, rect, rect_hit};
+use crate::render::gfx::{
+    clip_begin, clip_end, ellipse_path, fill_round, glyph_note, glyph_play, label, label_top,
+    text, text_center_y, text_w,
+    GdipCreatePen1, GdipDeletePath, GdipDeletePen, GdipDrawLine, GdipDrawPath,
+};
+use crate::layout::{Layout, rect_hit};
 use crate::state::{Mode, Row, SortKey, State, View};
 use crate::theme::scale::F_LG;
 use crate::theme::{c_accent, c_dim, c_faint, c_mute, c_text, c_text2, control_fill, g_accent, g_dim, g_text, ga, hov, th};
@@ -40,6 +44,52 @@ pub(crate) unsafe fn draw_play_all(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
     text_center_y(hdc, "播放", bx + 40.0, by + bh * 0.5, fg, 12, 600);
 }
 
+pub(crate) unsafe fn draw_header_controls(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
+    draw_play_all(g, hdc, s, l);
+    let t = l.toggle_btn();
+    let hot = s.hover_btn == 6;
+    let press = s.pressed_btn == 6;
+    fill_round(g, t.left as f32, t.top as f32, (t.right - t.left) as f32,
+               (t.bottom - t.top) as f32, 8.0, control_fill(hot, press));
+    let cx = (t.left + t.right) as f32 * 0.5;
+    let cy = (t.top + t.bottom) as f32 * 0.5;
+    let icol = if hot { g_text() } else { g_dim() };
+    match s.mode {
+        Mode::Grid => {
+            for dy in [-1.0f32, 1.0] {
+                for dx in [-1.0f32, 1.0] {
+                    fill_round(g, cx + dx * 5.0 - 2.5, cy + dy * 5.0 - 2.5, 5.0, 5.0, 1.5, icol);
+                }
+            }
+        }
+        Mode::List => {
+            for i in 0..3 {
+                fill_round(g, cx - 6.0, cy - 5.0 + i as f32 * 5.0, 12.0, 1.8, 0.9, icol);
+            }
+        }
+    }
+
+    let b = l.sort_btn();
+    let bhot = s.hover_btn == 7 || s.menu_open;
+    let bpress = s.pressed_btn == 7;
+    fill_round(g, b.left as f32, b.top as f32, (b.right - b.left) as f32,
+               (b.bottom - b.top) as f32, 6.0, control_fill(bhot, bpress));
+    let key = s.sort.label();
+    let label_text = if l.head_compact() { key.to_string() } else { format!("排序：{}", key) };
+    let cy = (b.top + b.bottom) as f32 * 0.5;
+    label(hdc, &label_text, (b.left + 16) as f32, cy,
+          (b.right - 40 - b.left - 16) as f32,
+          if bhot { c_text() } else { c_dim() }, 11, 400);
+    let mut pen: *mut c_void = ptr::null_mut();
+    if GdipCreatePen1(g_dim(), 1.4, 2, &mut pen) == 0 && !pen.is_null() {
+        let ax = (b.right - 14) as f32;
+        let ay = cy - 2.0;
+        GdipDrawLine(g, pen, ax - 4.0, ay, ax, ay + 4.0);
+        GdipDrawLine(g, pen, ax, ay + 4.0, ax + 4.0, ay);
+        GdipDeletePen(pen);
+    }
+}
+
 /// 歌单页的胶囊键：accent 实心是主操作（播放全部），其余是描边幽灵键。
 pub(crate) unsafe fn draw_library_header(g: *mut c_void, hdc: HDC, s: &State, l: &Layout,
                                 title: &str, sub: &str) {
@@ -49,7 +99,6 @@ pub(crate) unsafe fn draw_library_header(g: *mut c_void, hdc: HDC, s: &State, l:
 
     // 标题既不能压到右侧的视图切换按钮，也不能长过原来的 164px 上限
     let title_max = ((l.toggle_btn().left as f32 - l.main_x - 16.0).clamp(80.0, 164.0)) as i32;
-    let title = ellipsize(hdc, title, 22, 700, title_max.max(80));
     // 副标题：队列页没有「播放全部」胶囊，从常规左缘起画；其余页面排在胶囊右侧
     let queue_page = s.view == View::Queue;
     let sub_x = if queue_page { tx0 } else { l.head_sub_left() };
@@ -60,71 +109,17 @@ pub(crate) unsafe fn draw_library_header(g: *mut c_void, hdc: HDC, s: &State, l:
     } else {
         l.head_sub_max() as i32
     };
-    let sub = ellipsize(hdc, sub, 11, 400, sub_max);
-    text(hdc, &title, tx0 as i32,
-         (l.main_y + crate::layout::HEAD_TITLE_TOP) as i32, c_text(), 22, 700);
+    label_top(hdc, title, tx0, l.main_y + crate::layout::HEAD_TITLE_TOP,
+              title_max.max(80) as f32, c_text(), 22, 700);
     // 副标题与模式组、视图/排序共用同一条控制行中线
-    text_center_y(hdc, &sub, sub_x,
-                  l.main_y + crate::layout::HEAD_ROW_TOP + crate::layout::HEAD_ROW_H * 0.5,
-                  c_mute(), 11, 400);
+    label(hdc, sub, sub_x,
+          l.main_y + crate::layout::HEAD_ROW_TOP + crate::layout::HEAD_ROW_H * 0.5,
+          sub_max as f32, c_mute(), 11, 400);
 
     // 队列页没有"播放全部 / 视图切换 / 排序"：队列顺序不可被改写
     if s.view == View::Queue { return; }
 
-    draw_play_all(g, hdc, s, l);
-
-    // view mode toggle: four squares / three lines
-    {
-        let t = l.toggle_btn();
-        let hot = s.hover_btn == 6;
-        let press = s.pressed_btn == 6;
-        fill_round(g, t.left as f32, t.top as f32, (t.right - t.left) as f32,
-                   (t.bottom - t.top) as f32, 8.0,
-                   control_fill(hot, press));
-        let cx = (t.left + t.right) as f32 * 0.5;
-        let cy = (t.top + t.bottom) as f32 * 0.5;
-        let icol = if hot { g_text() } else { g_dim() };
-        match s.mode {
-            Mode::Grid => {
-                for dy in [-1.0f32, 1.0] {
-                    for dx in [-1.0f32, 1.0] {
-                        fill_round(g, cx + dx * 5.0 - 2.5, cy + dy * 5.0 - 2.5, 5.0, 5.0, 1.5, icol);
-                    }
-                }
-            }
-            Mode::List => {
-                for i in 0..3 {
-                    fill_round(g, cx - 6.0, cy - 5.0 + i as f32 * 5.0, 12.0, 1.8, 0.9, icol);
-                }
-            }
-        }
-    }
-
-    // sort button: current key + caret
-    let b = l.sort_btn();
-    let bhot = s.hover_btn == 7 || s.menu_open;
-    let bpress = s.pressed_btn == 7;
-    fill_round(g, b.left as f32, b.top as f32, (b.right - b.left) as f32,
-               (b.bottom - b.top) as f32, 6.0,
-               control_fill(bhot, bpress));
-    // 常用宽度显示「排序：xxx」；窄窗只留排序值，96 宽也放得下并居中
-    let key = s.sort.label();
-    let label_text = if l.head_compact() { key.to_string() } else { format!("排序：{}", key) };
-    // 下拉式排版：文字左对齐（左内边距 16），caret 贴右侧内边距 14。
-    // 居中会让短文案离 caret 太远，看着像"文字偏左、右边空一大块"。
-    let cy = (b.top + b.bottom) as f32 * 0.5;
-    let label = ellipsize(hdc, &label_text, 11, 400, (b.right - 40 - b.left - 16).max(24));
-    text_center_y(hdc, &label, (b.left + 16) as f32, cy,
-                  if bhot { c_text() } else { c_dim() }, 11, 400);
-    // caret：垂直居中于胶囊（原来固定 +13，比中心高 2px）
-    let mut pen: *mut c_void = ptr::null_mut();
-    if GdipCreatePen1(g_dim(), 1.4, 2, &mut pen) == 0 && !pen.is_null() {
-        let ax = (b.right - 14) as f32;
-        let ay = cy - 2.0;
-        GdipDrawLine(g, pen, ax - 4.0, ay, ax, ay + 4.0);
-        GdipDrawLine(g, pen, ax, ay + 4.0, ax + 4.0, ay);
-        GdipDeletePen(pen);
-    }
+    draw_header_controls(g, hdc, s, l);
 }
 
 pub(crate) unsafe fn draw_menu(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
@@ -152,6 +147,9 @@ pub(crate) unsafe fn draw_menu(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) 
                        g_accent());
         }
     }
+    // 浮层淡入（§2.3.3）
+    let p = crate::anim::progress(s.anim_pop_at, crate::anim::now_ms(), crate::anim::D_POP);
+    crate::render::gfx::fade_overlay(g, mx, my, mw, mh, p);
 }
 
 pub(crate) unsafe fn draw_main(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
@@ -179,7 +177,7 @@ pub(crate) unsafe fn draw_main(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) 
         }
     }
     if matches!(s.view, View::Library | View::AllSongs | View::Artists
-                        | View::Recent | View::Liked | View::Albums | View::Queue) {
+                        | View::Recent | View::Albums | View::Queue) {
         draw_locate(g, s, l);
     }
     // 多选浮动条画在所有列表内容之上
@@ -226,7 +224,7 @@ pub(crate) unsafe fn draw_empty_library(g: *mut c_void, hdc: HDC, s: &State, l: 
     } else if s.cfg.folders.is_empty() {
         "选一个存放 FLAC 的文件夹，扫一遍就能听了"
     } else {
-        "这些文件夹里没有找到 .flac 文件"
+        "这些文件夹里没有找到支持的音频文件"
     };
     draw_empty_state(g, hdc, s, l, "还没有音乐", hint, true);
 }
@@ -392,8 +390,9 @@ pub(crate) fn az_jump(s: &mut State, l: &Layout, idx: usize) {
 /// Global search results: one flat list across every folder.
 /// 内容区工具栏：专辑页返回 + 播放全部、视图切换、排序、菜单。
 pub(crate) fn hit_toolbar(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bool {
+    let searching = !s.search_query.is_empty();
     // 歌单三页的自有按钮：命中就 return，未命中继续往下走（行命中在后面）
-    match s.view {
+    if !searching { match s.view {
         View::Playlist(_) => {
             if rect_hit(&l.album_back_btn(), x, y) { h.btn = 46; return true; }
             if rect_hit(&l.pl_play_all_btn(), x, y) { h.btn = 41; return true; }
@@ -417,20 +416,19 @@ pub(crate) fn hit_toolbar(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) ->
             return false;
         }
         _ => {}
-    }
-    if let View::Album(_) = s.view {
+    }}
+    if !searching && matches!(s.view, View::Album(_)) {
         if rect_hit(&l.album_back_btn(), x, y) { h.btn = 30; }
-        // 与 draw_track_list 的胶囊同宽同位置（104 宽，右缘对齐 content_right）
-        let pill = rect(l.content_right() - 104.0, l.main_y + 22.0, 104.0, 34.0);
-        if rect_hit(&pill, x, y) { h.btn = 4; }
+        if rect_hit(&l.pl_play_all_btn(), x, y) { h.btn = 4; }
     }
 
-    // toolbar is only present when the header is a library header
-    if !matches!(s.view, View::Album(_) | View::Settings) {
+    let has_header_controls = searching
+        || matches!(s.view, View::Library | View::AllSongs | View::Recent | View::Albums);
+    if has_header_controls {
         if rect_hit(&l.toggle_btn(), x, y) { h.btn = 6; }
         else if rect_hit(&l.sort_btn(), x, y) { h.btn = 7; }
     }
-    if s.menu_open {
+    if s.menu_open && has_header_controls {
         for i in 0..SortKey::all().len() {
             if rect_hit(&l.menu_item(i), x, y) { h.menu = Some(i); h.btn = 0; }
         }
@@ -441,9 +439,10 @@ pub(crate) fn hit_toolbar(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) ->
 /// 内容区头部：「播放全部」按钮的命中（模式切换只在底栏）。
 pub(crate) fn hit_mode(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bool {
     // 队列页的头部操作全部禁用：队列顺序即待播顺序，不能被"播放全部/排序"改写
-    if s.view == View::Queue { return false; }
+    let searching = !s.search_query.is_empty();
+    if s.view == View::Queue && !searching { return false; }
     // 歌单页 / 歌手页的播放全部在 hit_toolbar（自定义胶囊或干脆没有），这里不重复接
-    if matches!(s.view, View::Playlists | View::Playlist(_) | View::PlaylistAdd(_)
+    if !searching && matches!(s.view, View::Playlists | View::Playlist(_) | View::PlaylistAdd(_)
                             | View::Artists | View::Artist(_)) {
         return false;
     }
@@ -451,7 +450,7 @@ pub(crate) fn hit_mode(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bo
     if s.has_visible()
         && (!s.search_query.trim().is_empty()
             || matches!(s.view, View::Library | View::AllSongs | View::Recent
-                              | View::Liked | View::Albums | View::Queue))
+                              | View::Albums | View::Queue))
         && rect_hit(&l.play_all_btn(), x, y)
     {
         h.btn = 27;
@@ -489,7 +488,7 @@ pub(crate) fn hit_az(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bool
 pub(crate) fn hit_locate(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
     if s.current.is_some()
         && matches!(s.view, View::Library | View::AllSongs | View::Artists
-                          | View::Recent | View::Liked | View::Albums | View::Queue)
+                          | View::Recent | View::Albums | View::Queue)
         && rect_hit(&l.locate_btn(), x, y) {
         h.btn = 29;
     }
@@ -497,7 +496,7 @@ pub(crate) fn hit_locate(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
 /// 内容区行：空库按钮、网格卡片、列表行。卡片/行都用**槽位**下标，
 /// 由调用方按 `grid_kind` / 视图解释成专辑或歌曲。
 pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
-    if s.view == View::Library && s.order.is_empty() {
+    if matches!(s.view, View::Library | View::AllSongs) && s.order.is_empty() {
         // empty folder, or nothing scanned at all: one button, either surface
         if rect_hit(&l.empty_add_btn(), x, y) { h.btn = 20; }
         return;
