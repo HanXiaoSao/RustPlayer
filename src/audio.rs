@@ -672,8 +672,8 @@ mod tests {
         assert_eq!(s24_f32(i24(0)), 0.0);
         assert!((s24_f32(i24(8_388_607)) - 1.0).abs() < 1e-6);
         assert_eq!(s24_f32(i24(-8_388_608)), -1.0);
-        // 后端 i32 未符号扩展的 0xFFFFFF 必须还原成 -1
-        assert_eq!(s24_f32(i24(0x00FF_FFFF)), -1.0);
+        // 未符号扩展的后端值 0x00FF_FFFF = 24 位补码的 -1 LSB（不是 -FS）
+        assert!((s24_f32(i24(0x00FF_FFFF)) + 1.0 / 8_388_608.0).abs() < 1e-9);
     }
 
     #[test]
