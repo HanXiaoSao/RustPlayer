@@ -229,7 +229,9 @@ pub(crate) fn add_folder(state: &Rc<RefCell<State>>, owner: HWND, canvas: HWND) 
         let mut s = state.borrow_mut();
         if !s.cfg.folders.iter().any(|x| x.eq_ignore_ascii_case(&dir)) {
             s.cfg.folders.push(dir.clone());
-            s.cfg.save();
+            if !s.cfg.save() {
+                s.notice = Some("配置保存失败，已保留旧配置（歌单/队列未受影响）".to_string());
+            }
         }
         if s.view == View::Settings {
             s.set_view(View::Library);

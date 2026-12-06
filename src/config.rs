@@ -184,20 +184,23 @@ impl Config {
         c
     }
 
-    pub fn save(&self) {
+    /// 写入成功返回 true。**任何失败都保留旧文件**：以前失败后直接
+    /// `fs::write(&path, ...)` 覆盖正式配置，写到一半失败就会截断歌单/队列。
+    pub fn save(&self) -> bool {
         let dir = Self::dir();
         if fs::create_dir_all(&dir).is_err() {
-            return;
+            return false;
         }
         let body = self.to_json();
         let path = Self::path();
         let tmp = dir.join("config.json.tmp");
         // write-then-rename so a crash mid-write cannot truncate the old file
-        if fs::write(&tmp, body.as_bytes()).is_ok() && fs::rename(&tmp, &path).is_ok() {
-            return;
+        let ok = fs::write(&tmp, body.as_bytes()).is_ok() && fs::rename(&tmp, &path).is_ok();
+        if !ok {
+            // 失败时清掉半成品；绝不回退到"直接覆盖正式文件"
+            let _ = fs::remove_file(&tmp);
         }
-        let _ = fs::write(&path, body.as_bytes());
-        let _ = fs::remove_file(&tmp);
+        ok
     }
 
     fn to_json(&self) -> String {
