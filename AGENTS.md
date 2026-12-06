@@ -260,7 +260,7 @@ src/
 
 **按责任分层、不按目录数量分层**：本项目约 1.3 万行、单人维护，拆成八个顶层目录收益低于成本；边界靠 §2.1 与 review 守。
 
-**文件规模参考**（`wc -l`，允许 ±5 漂移）：`main.rs` 2339 / `state.rs` 1818 / `layout.rs` 586 / `render/gfx.rs` 584 / `ui/content.rs` 549 / `config.rs` 538 / `audio.rs` 520 / `app.rs` 448 / `flac.rs` 443 / `ui/library.rs` 426 / `tray.rs` 400 / `ui/settings.rs` 391 / `ui/immersive.rs` 377 / `scan.rs` 264 / `theme.rs` 296 / `render/cover.rs` 237 / `render/mod.rs` 221 / `audio_ring.rs` 209 / `ui/player_bar.rs` 183 / `ui/queue.rs` 183 / `ui/playlists.rs` 156 / `ui/sidebar.rs` 158 / `scan_cache.rs` 166 / `ui/list.rs` 145 / `ui/top_bar.rs` 134 / `ui/confirm.rs` 133 / `ticker.rs` 123 / `ui/search.rs` 106 / `lyrics.rs` 104 / `ui/ids.rs` 99 / `ui/mod.rs` 97 / `pinyin.rs` 93 / `ui/ctx.rs` 86 / `ui/artists.rs` 63 / `anim.rs` 59 / `ui/selbar.rs` 58 / `mem.rs` 40 / `ui/scroll.rs` 38 / `ui/icons.rs` 32。
+**文件规模参考**（`wc -l`，允许 ±5 漂移）：`main.rs` 2339 / `state.rs` 1818 / `layout.rs` 586 / `render/gfx.rs` 584 / `ui/content.rs` 549 / `config.rs` 538 / `audio.rs` 520 / `app.rs` 448 / `flac.rs` 443 / `ui/library.rs` 426 / `tray.rs` 400 / `ui/settings.rs` 391 / `ui/immersive.rs` 377 / `scan.rs` 264 / `theme.rs` 296 / `render/cover.rs` 237 / `render/mod.rs` 221 / `audio_ring.rs` 209 / `ui/player_bar.rs` 201 / `ui/queue.rs` 183 / `ui/playlists.rs` 156 / `ui/sidebar.rs` 158 / `scan_cache.rs` 166 / `ui/list.rs` 145 / `ui/top_bar.rs` 134 / `ui/confirm.rs` 133 / `ticker.rs` 123 / `ui/search.rs` 106 / `lyrics.rs` 104 / `ui/ids.rs` 99 / `ui/mod.rs` 97 / `pinyin.rs` 93 / `ui/ctx.rs` 86 / `ui/artists.rs` 63 / `anim.rs` 59 / `ui/selbar.rs` 58 / `mem.rs` 40 / `ui/scroll.rs` 38 / `ui/icons.rs` 32。
 
 ---
 

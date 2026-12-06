@@ -27,7 +27,7 @@ cargo build --release
 cargo run --release
 ```
 
-需要 Windows 10 1809 及以上、Rust stable。`cargo test` 有 18 项单测（布局几何、音频环、节拍分类、主题合成、拼音、歌词等）。
+需要 Windows 10 1809 及以上、Rust stable。`cargo test` 有 33 项单测（布局几何、音频环与下混、扫描完整性、节拍分类、主题合成等；`pinyin.rs` / `lyrics.rs` 暂无单测）。
 
 ## 使用
 
