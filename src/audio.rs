@@ -151,6 +151,16 @@ struct Conv {
     hist: Vec<f32>,
 }
 
+/// 一次回调是否记 1 次欠载：
+/// - `0 < got < len`：部分欠载，记 1 次；
+/// - `got == 0`：只有还在播放且并非正常 EOF 才记 1 次；
+/// - 满帧 / 暂停 / EOF：记 0 次。
+///
+/// 旧实现在 got==0 时两个分支各加一次，污染 underruns 判读。
+fn count_underrun(playing: bool, ended: bool, got: usize, len: usize) -> bool {
+    playing && if got == 0 { !ended } else { got < len }
+}
+
 /// ITU-R BS.775 的 5.1/7.1 → 立体声权重；LFE 明确丢弃（不是漏映射）。
 fn layout_weight(c: Channels) -> f32 {
     if c.contains(Channels::FRONT_LEFT) || c.contains(Channels::FRONT_RIGHT) {
@@ -523,7 +533,10 @@ pub(crate) fn start_audio(on_decoder_thread: impl Fn() + Send + 'static) -> (Aud
                     data[got - n + i] *= 1.0 - (i + 1) as f32 / n as f32;
                 }
                 if playing {
+                    // 恢复增益归零：淡出行为与以前一致，计数则走唯一入口
                     xrun_gain = 0.0;
+                }
+                if count_underrun(playing, cb.ended.load(Ordering::Relaxed), got, data.len()) {
                     cb.underruns.fetch_add(1, Ordering::Relaxed);
                 }
             }
@@ -538,9 +551,8 @@ pub(crate) fn start_audio(on_decoder_thread: impl Fn() + Send + 'static) -> (Aud
             if !playing && got == 0 { cur_gain = 0.0; }
             if got > 0 {
                 cb.elapsed.fetch_add(got, Ordering::Relaxed);
-            } else if playing && !cb.ended.load(Ordering::Relaxed) {
-                cb.underruns.fetch_add(1, Ordering::Relaxed);
             }
+            // got==0 的计数已在上面的欠载分支完成，这里不再加，避免一次回调记两次
         };
         // 设备层错误（拔耳机 / 驱动重置）只记错误码，由 UI 线程取走并提示；
         // 这里绝不能 eprintln（实时回调里做 IO 会拖慢音频线程）。
@@ -639,5 +651,15 @@ mod tests {
             * std::f32::consts::FRAC_1_SQRT_2;
         assert!((l - expected).abs() < 1e-3, "left={l}");
         assert!((r - expected).abs() < 1e-3, "right={r}");
+    }
+
+    #[test]
+    fn underrun_counts_once_per_callback() {
+        assert!(count_underrun(true, false, 0, 480));      // 空环
+        assert!(count_underrun(true, false, 120, 480));    // 部分欠载
+        assert!(!count_underrun(true, false, 480, 480));   // 满帧
+        assert!(!count_underrun(true, true, 0, 480));      // 正常 EOF
+        assert!(!count_underrun(false, false, 0, 480));    // 暂停
+        assert!(!count_underrun(false, false, 120, 480));  // 暂停 + 部分
     }
 }
