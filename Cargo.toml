@@ -1,0 +1,50 @@
+[package]
+name = "RustPlayer"
+version = "0.1.0"
+edition = "2021"
+# `cargo run` used to fail with "could not determine which binary to run" because
+# the crate exposed three targets. The two stage-0 baselines (RustPlayerGdi,
+# RustPlayerD2d) and their sources are gone, so this crate builds exactly one
+# binary; `default-run` keeps `cargo run` unambiguous if a second one ever returns.
+default-run = "RustPlayer"
+
+# The single entry point of the application.
+[[bin]]
+name = "RustPlayer"
+path = "src/main.rs"
+
+[build-dependencies]
+# Stage 4: compiles assets/icon.ico into the PE resource section (RT_ICON).
+winresource = "0.1"
+
+[dependencies]
+# 音频解码：symphonia 的纯 Rust 解码器。
+# default-features 关闭，只开实际要认的容器/编码，避免把 mkv/caf 一起编进来。
+#   flac   无损（主格式）
+#   alac   Apple 无损（装在 .m4a 里）
+#   mp3    有损，但市占最高
+#   aac    .aac / .m4a 里的 AAC
+#   isomp4  .m4a/.mp4 容器（AAC + ALAC 都靠它解封装）
+#   wav    PCM
+#   ogg+vorbis  .ogg/.oga
+symphonia = { version = "0.5", default-features = false, features = ["flac", "alac", "mp3", "aac", "isomp4", "wav", "pcm", "ogg", "vorbis"] }
+cpal = "0.18"
+
+# NWG 1.x no longer ships a built-in Direct2D `canvas` control.
+# `extern-canvas` is its supported canvas control for external renderers.
+# notice：托盘/媒体键消息从窗口过程唤醒事件循环（`Event::OnNotice`）
+native-windows-gui = { version = "1", default-features = false, features = ["extern-canvas", "notice"] }
+
+# 只保留实际用到的 Win32 子系统：GDI/GDI+ 绘制、窗口消息、模块句柄与堆。
+# （早期 Direct2D/DirectWrite 版本已移除，d2d1/dwrite/dxgiformat/dcommon 不再需要）
+winapi = { version = "0.3", features = ["wingdi", "winuser", "libloaderapi", "heapapi", "psapi", "processthreadsapi", "winbase", "wincodec", "combaseapi", "objbase", "wtypesbase", "winnt", "shellapi", "errhandlingapi", "handleapi"] }
+
+# 发布构建：这一步只影响 `cargo run --release` 的启动速度与帧耗时，不影响 debug 调试。
+# - lto = "thin"：跨 crate 内联（symphonia 解码热路径受益最大），编译时间只多几秒
+# - codegen-units = 1：整个 crate 一个代码生成单元，GDI+ 包装层能被内联进绘制循环
+# - strip = "symbols"：去掉调试符号，二进制体积小一半，附带最小化页错误
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

@@ -1,0 +1,99 @@
+//! 可点击元素的唯一编号表（`Hit.btn`）。
+//!
+//! 这些数字同时被 `ui/*`（产出命中）和 `main.rs`（消费命中）使用，**必须只有一个定义**。
+//! 2026-12 的事故就是反例：底栏「更多」复用了歌单页的 40/41/43，点菜单项变成"新建歌单"，
+//! 点菜单外又先被 `40..=46` 分支截住，菜单永远关不掉 —— 表现是"整窗点不动"。
+//!
+//! 规则：
+//! 1. 新增可点击元素优先给 `Hit` 加专用字段（`Hit.menu` / `Hit.scheme` 就是这样）；
+//! 2. 确实要占 `btn` 时在这里登记；
+//! 3. 调用点禁止出现裸数字（`0` 表示"没命中"，可以直接写）。
+
+// ---- 底栏 ---------------------------------------------------------------
+pub(crate) const PLAY: u8 = 1;
+pub(crate) const PREV: u8 = 2;
+pub(crate) const NEXT: u8 = 3;
+pub(crate) const BAR_ART: u8 = 14;
+pub(crate) const PLAY_MODE: u8 = 36;
+pub(crate) const VOL_BTN: u8 = 48;
+/// 音量竖向滑轨本体（拖拽在 main 里处理）
+pub(crate) const VOL_TRACK: u8 = 49;
+/// 右下角播放队列弹窗开关
+pub(crate) const QUEUE_POPUP: u8 = 5;
+
+// ---- 标题条 -------------------------------------------------------------
+pub(crate) const THEME: u8 = 8;
+pub(crate) const WIN_MIN: u8 = 10;
+pub(crate) const WIN_MAX: u8 = 11;
+pub(crate) const WIN_CLOSE: u8 = 12;
+/// 标题条空白处：拖动窗口
+pub(crate) const CAPTION: u8 = 13;
+pub(crate) const SEARCH_FIELD: u8 = 26;
+/// 顶栏齿轮：打开设置页（侧栏底部的设置入口已删除）
+pub(crate) const SETTINGS_BTN: u8 = 15;
+
+// ---- 内容区头部 / 列表 ---------------------------------------------------
+pub(crate) const PLAY_ALL: u8 = 27;
+pub(crate) const SORT: u8 = 7;
+pub(crate) const ADD_FOLDER: u8 = 20;
+pub(crate) const LOCATE: u8 = 29;
+pub(crate) const FOLDERS_FOLD: u8 = 28;
+pub(crate) const ALBUM_BACK: u8 = 30;
+pub(crate) const ALBUM_PLAY_ALL: u8 = 4;
+
+// ---- 设置页 -------------------------------------------------------------
+pub(crate) const SET_SCAN: u8 = 17;
+pub(crate) const SET_THEME: u8 = 18;
+pub(crate) const SET_PLAY: u8 = 19;
+pub(crate) const SET_CLOSE: u8 = 21;
+pub(crate) const SET_BACK: u8 = 23;
+pub(crate) const RESCAN: u8 = 22;
+pub(crate) const REPLAY_GAIN: u8 = 66;
+/// 关闭行为三选一：0 询问 / 1 托盘 / 2 退出
+pub(crate) const CLOSE_ASK: u8 = 56;
+pub(crate) const CLOSE_TRAY: u8 = 57;
+pub(crate) const CLOSE_QUIT: u8 = 58;
+
+// ---- 歌单三页 -----------------------------------------------------------
+pub(crate) const PL_NEW: u8 = 40;
+pub(crate) const PL_PLAY_ALL: u8 = 41;
+pub(crate) const PL_ADD: u8 = 42;
+pub(crate) const PL_RENAME: u8 = 43;
+pub(crate) const PL_DELETE: u8 = 44;
+pub(crate) const PL_DONE: u8 = 45;
+pub(crate) const PL_BACK: u8 = 46;
+
+// ---- 沉浸页 -------------------------------------------------------------
+/// 右下角「收起」
+pub(crate) const IMM_CORNER: u8 = 9;
+pub(crate) const IMM_BACK: u8 = 47;
+pub(crate) const IMM_PROGRESS: u8 = 38;
+/// 歌词行：命中后跳到该句
+pub(crate) const IMM_LYRIC: u8 = 39;
+
+// ---- 队列 ---------------------------------------------------------------
+pub(crate) const QUEUE_CLOSE: u8 = 33;
+/// 点弹窗外：只收起
+pub(crate) const QUEUE_DISMISS: u8 = 34;
+pub(crate) const QUEUE_CLEAR_POPUP: u8 = 64;
+pub(crate) const QUEUE_CLEAR_PAGE: u8 = 65;
+
+// ---- 右键菜单 -----------------------------------------------------------
+pub(crate) const CTX_PLAY: u8 = 50;
+pub(crate) const CTX_NEXT: u8 = 51;
+pub(crate) const CTX_COPY: u8 = 52;
+/// 菜单内部空白：吞掉这一击
+pub(crate) const CTX_INSIDE: u8 = 54;
+/// 菜单外部：收起
+pub(crate) const CTX_OUTSIDE: u8 = 55;
+
+// ---- 多选浮动条 ---------------------------------------------------------
+pub(crate) const SEL_NEXT: u8 = 60;
+pub(crate) const SEL_QUEUE: u8 = 61;
+pub(crate) const SEL_CANCEL: u8 = 62;
+
+// ---- 关闭确认框 ---------------------------------------------------------
+pub(crate) const CONFIRM_TRAY: u8 = 70;
+pub(crate) const CONFIRM_QUIT: u8 = 71;
+pub(crate) const CONFIRM_CHECK: u8 = 72;
+pub(crate) const CONFIRM_OUTSIDE: u8 = 73;
