@@ -12,13 +12,12 @@ use winapi::shared::windef::HDC;
 
 use crate::layout::{rect_hit, Layout};
 use crate::render::gfx::{
-    clip_begin, clip_end, fill_round, label, label_top, rounded_path, text, text_center_y, text_right,
+    clip_begin, clip_end, fill_round, label, label_top, rounded_path, text, text_center_y,
     GdipCreatePen1, GdipDeletePath, GdipDeletePen, GdipDrawLine, GdipDrawPath,
 };
 use crate::state::{State, View};
 use crate::theme::{
-    c_faint, c_mute, c_text, c_text2, g_accent, g_dim, g_mute, g_text, ga, hov, is_dark, th,
-    DARK_T, LIGHT_T, SCHEMES,
+    c_faint, c_mute, c_text, c_text2, g_accent, g_dim, g_mute, g_text, ga, hov, th,
 };
 use crate::ui::Hit;
 use crate::ui::ids;
@@ -26,25 +25,18 @@ use crate::ui::ids;
 /// 设置子页面编号（与 `State::settings_page` 一致）
 pub(crate) const PAGE_ROOT: u8 = 0;
 pub(crate) const PAGE_SCAN: u8 = 1;
-pub(crate) const PAGE_THEME: u8 = 2;
-pub(crate) const PAGE_PLAYBACK: u8 = 3;
 pub(crate) const PAGE_CLOSE: u8 = 4;
 
-/// 根页的四个设置项：显示顺序
-const ROOT_ITEMS: [&str; 4] = ["扫描音乐", "主题", "播放", "关闭窗口"];
+/// 根页两项：黑白两色下只留扫描音乐与关闭窗口
+const ROOT_ITEMS: [&str; 2] = ["扫描音乐", "关闭窗口"];
 /// 根页每一行对应的按钮 id（20 已被「添加文件夹」占用，这里跳开）
-const ROOT_BTNS: [u8; 4] = [ids::SET_SCAN, ids::SET_THEME, ids::SET_PLAY, ids::SET_CLOSE];
+const ROOT_BTNS: [u8; 2] = [ids::SET_SCAN, ids::SET_CLOSE];
 /// 子页面左上角「返回」
 const BTN_BACK: u8 = ids::SET_BACK;
-/// 主题格子的**悬停** id（只用于 hover 高亮；点击走 `Hit.scheme`，不占 btn id）。
-/// 84 起是从未分配过的号段——上次用 24..29 撞了 26/28/29，教训在这里。
-const HOVER_SCHEME0: u8 = 84;
 
 pub(crate) unsafe fn draw_settings(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     match s.settings_page {
         PAGE_SCAN => draw_scan(g, hdc, s, l),
-        PAGE_THEME => draw_theme(g, hdc, s, l),
-        PAGE_PLAYBACK => draw_playback(g, hdc, s, l),
         PAGE_CLOSE => draw_close(g, hdc, s, l),
         _ => draw_root(g, hdc, s, l),
     }
@@ -76,13 +68,11 @@ unsafe fn sub_header(g: *mut c_void, hdc: HDC, s: &State, l: &Layout, title: &st
 /// 根页：一行一个设置项，右侧副标题说明当前状态，右边一个「›」表示可进入
 unsafe fn draw_root(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     text(hdc, "设置", (l.main_x + 4.0) as i32, (l.main_y + 6.0) as i32, c_text(), 22, 700);
-    text(hdc, "外观  ·  播放  ·  曲库", (l.main_x + 4.0) as i32,
+    text(hdc, "深色 / 浅色在顶栏切换", (l.main_x + 4.0) as i32,
          (l.main_y + 42.0) as i32, c_mute(), 11, 400);
 
     let subs = [
         format!("{} 个文件夹  ·  {} 首歌", s.cfg.folders.len(), s.alive_count()),
-        format!("{}  ·  {}", crate::theme::scheme().name, if is_dark() { "深色" } else { "浅色" }),
-        if s.cfg.replay_gain { "音量均衡 已开启" } else { "音量均衡 未开启" }.to_string(),
         match s.cfg.close_action {
             1 => "最小化到托盘".to_string(),
             2 => "直接退出".to_string(),
@@ -193,114 +183,6 @@ unsafe fn draw_scan(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     clip_end(g, hdc, clip);
 }
 
-/// 主题：配色方案宫格。点一下即时生效并落盘。
-unsafe fn draw_theme(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
-    sub_header(g, hdc, s, l, "主题");
-    text(hdc, "整套配色的主色与背景色（铃音 / 椒盐 那种）", (l.main_x + 4.0) as i32,
-         (l.main_y + 62.0) as i32, c_mute(), 11, 400);
-
-    let cur = crate::theme::scheme_index();
-    let dark = is_dark();
-    let base = if dark { DARK_T.page } else { LIGHT_T.page };
-    for (i, sc) in SCHEMES.iter().enumerate() {
-        let r = l.settings_theme_cell(i);
-        let hot = s.hover_btn == HOVER_SCHEME0 + i as u8;
-        let on = i == cur;
-        let (rw, rh) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
-        let accent = if dark { sc.accent_dark } else { sc.accent_light };
-        let _ = base;
-        // 扁平化后方案只提供主色：卡片表面统一用弹层底色，靠主色块区分
-        let bg = if dark { (0x1C, 0x1C, 0x21) } else { (0xFF, 0xFF, 0xFF) };
-        fill_round(g, r.left as f32, r.top as f32, rw, rh, 12.0,
-                   crate::theme::ga(255, bg));
-        // 一圈极淡描边，卡片更利落
-        let mut bpen: *mut c_void = ptr::null_mut();
-        if GdipCreatePen1(hov(26), 1.0, 2, &mut bpen) == 0 && !bpen.is_null() {
-            let bp = rounded_path(r.left as f32 + 0.5, r.top as f32 + 0.5, rw - 1.0, rh - 1.0, 12.0);
-            GdipDrawPath(g, bpen, bp);
-            GdipDeletePath(bp);
-            GdipDeletePen(bpen);
-        }
-        if on {
-            // 选中态使用当前深浅模式下的方案色，避免浅色模式仍拿深色主色绘制。
-            fill_round(g, r.left as f32 + 1.0, r.top as f32 + 1.0, rw - 2.0, rh - 2.0, 12.0,
-                       crate::theme::ga(32, accent));
-            let (cx, cy) = (r.right as f32 - 18.0, r.top as f32 + 18.0);
-            let mut pen: *mut c_void = ptr::null_mut();
-            if GdipCreatePen1(crate::theme::ga(255, accent), 1.8, 2, &mut pen) == 0
-                && !pen.is_null() {
-                GdipDrawLine(g, pen, cx - 4.0, cy, cx - 1.0, cy + 3.5);
-                GdipDrawLine(g, pen, cx - 1.0, cy + 3.5, cx + 4.5, cy - 3.5);
-                GdipDeletePen(pen);
-            }
-        } else if hot {
-            fill_round(g, r.left as f32, r.top as f32, rw, rh, 12.0, hov(10));
-        }
-        // 主色条 + 深浅两版
-        fill_round(g, r.left as f32 + 14.0, r.top as f32 + 14.0, 26.0, 26.0, 13.0,
-                   crate::theme::ga(255, sc.accent_dark));
-        fill_round(g, r.left as f32 + 46.0, r.top as f32 + 14.0, 26.0, 26.0, 13.0,
-                   crate::theme::ga(255, sc.accent_light));
-        text(hdc, sc.name, r.left + 14, r.top + 50,
-             if on { c_text() } else { c_text2() }, 13, 600);
-        text(hdc, if on { "使用中" } else { sc.id }, r.left + 14,
-             r.top + 72, if on { c_mute() } else { c_faint() }, 10, 400);
-    }
-}
-
-/// 播放：ReplayGain + 播放统计
-unsafe fn draw_playback(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
-    sub_header(g, hdc, s, l, "播放");
-
-    let tb = l.settings_rg_toggle();
-    let ton = s.cfg.replay_gain;
-    let thot = s.hover_btn == ids::REPLAY_GAIN;
-    if thot {
-        fill_round(g, tb.left as f32, tb.top as f32, (tb.right - tb.left) as f32,
-                   (tb.bottom - tb.top) as f32, 8.0, hov(14));
-    }
-    let (bx, by) = (tb.left as f32 + 12.0, (tb.top + tb.bottom) as f32 * 0.5);
-    let mut pen: *mut c_void = ptr::null_mut();
-    if GdipCreatePen1(if ton { g_accent() } else { g_mute() }, 1.4, 2, &mut pen) == 0
-        && !pen.is_null() {
-        let p = rounded_path(bx - 7.0, by - 7.0, 14.0, 14.0, 3.0);
-        GdipDrawPath(g, pen, p);
-        GdipDeletePath(p);
-        GdipDeletePen(pen);
-    }
-    if ton {
-        let mut p2: *mut c_void = ptr::null_mut();
-        if GdipCreatePen1(g_accent(), 1.8, 2, &mut p2) == 0 && !p2.is_null() {
-            GdipDrawLine(g, p2, bx - 3.5, by, bx - 0.5, by + 3.5);
-            GdipDrawLine(g, p2, bx - 0.5, by + 3.5, bx + 4.5, by - 3.5);
-            GdipDeletePen(p2);
-        }
-    }
-    text_center_y(hdc, "音量均衡（ReplayGain）", bx + 16.0, by,
-                  if ton { c_text() } else { c_text2() }, 11, 400);
-    text(hdc, "按标签把响度压到同一水平；只衰减不放大，不会削波",
-         (l.main_x + 4.0) as i32, (tb.bottom as f32 + 4.0) as i32, c_faint(), 10, 400);
-
-    // ---- 播放统计 ----------------------------------------------------
-    let sy = l.main_y + 160.0;
-    if sy + 40.0 < l.main_y + l.main_h {
-        text(hdc, "播放统计", (l.main_x + 4.0) as i32, sy as i32, c_text2(), 12, 700);
-        let top = s.top_played(5);
-        if top.is_empty() {
-            text(hdc, "还没有播放记录，放几首就会出现在这里",
-                 (l.main_x + 4.0) as i32, (sy + 26.0) as i32, c_faint(), 11, 400);
-        } else {
-            for (i, (title, n)) in top.iter().enumerate() {
-                let y = sy + 26.0 + i as f32 * 22.0;
-                if y + 16.0 > l.main_y + l.main_h { break; }
-                label_top(hdc, title, l.main_x + 4.0, y, 300.0, c_text2(), 11, 400);
-                text_right(hdc, &format!("{} 次", n), (l.main_x + 380.0) as i32,
-                           y as i32, c_faint(), 10, 400);
-            }
-        }
-    }
-}
-
 /// 关闭窗口：点关闭键时做什么
 unsafe fn draw_close(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     sub_header(g, hdc, s, l, "关闭窗口");
@@ -357,20 +239,6 @@ pub(crate) fn hit_settings(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -
                     if rect_hit(&r, x, y) { h.folder = Some(i); break; }
                 }
             }
-        }
-        PAGE_THEME => {
-            for i in 0..SCHEMES.len() {
-                if rect_hit(&l.settings_theme_cell(i), x, y) {
-                    // 悬停反馈走 hover_btn（84+，空闲号段）；**选择本身走
-                    // Hit.scheme** —— 不占 btn id，避免再撞号
-                    h.scheme = Some(i);
-                    h.btn = HOVER_SCHEME0 + i as u8;
-                    break;
-                }
-            }
-        }
-        PAGE_PLAYBACK => {
-            if rect_hit(&l.settings_rg_toggle(), x, y) { h.btn = ids::REPLAY_GAIN; }
         }
         PAGE_CLOSE => {
             for i in 0..3 {

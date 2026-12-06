@@ -82,12 +82,13 @@ pub(crate) static DARK_T: Theme = Theme {
     cover_ph: 14,
     text: (0xF2, 0xF2, 0xF5),
     text2: (0xD6, 0xD6, 0xDC),
-    dim: (0x9A, 0x9A, 0xA4),
-    mute: (0x6A, 0x6A, 0x74),
-    faint: (0x52, 0x52, 0x5C),
-    // 珊瑚红：比 Apple 的 #FA2D48 柔一档，在冷调深灰底上不刺眼
-    accent: (0xFF, 0x5C, 0x72),
-    on_accent: (0x1A, 0x0C, 0x10),
+    // 深色图标要够亮：mute/faint 抬到能在 #101012 上清楚辨认
+    dim: (0xB8, 0xB8, 0xC2),
+    mute: (0x92, 0x92, 0x9E),
+    faint: (0x78, 0x78, 0x84),
+    // 黑白两色：深色模式主色 = 白，按钮上的字 = 深
+    accent: (0xF2, 0xF2, 0xF5),
+    on_accent: (0x10, 0x10, 0x12),
     ink: (255, 255, 255),
     scrim_rgb: (0, 0, 0),
     shadow_rgb: (0, 0, 0),
@@ -108,11 +109,12 @@ pub(crate) static LIGHT_T: Theme = Theme {
     cover_ph: 9,
     text: (0x11, 0x18, 0x27),
     text2: (0x1F, 0x29, 0x37),
-    dim: (0x4B, 0x55, 0x63),
-    mute: (0x6B, 0x72, 0x80),
-    faint: (0x9C, 0xA3, 0xAF),
-    // 浅色底上直接用 Apple Music 的品红：对比度足够，也不发灰
-    accent: (0xE8, 0x3B, 0x50),
+    dim: (0x37, 0x41, 0x51),
+    // 亮色下 faint 原来 #9CA3AF 在白底上几乎糊掉（序号/时长/占位提示）
+    mute: (0x5B, 0x64, 0x72),
+    faint: (0x74, 0x7C, 0x8A),
+    // 黑白两色：浅色模式主色 = 黑，按钮上的字 = 白
+    accent: (0x11, 0x18, 0x27),
     on_accent: (0xFF, 0xFF, 0xFF),
     ink: (0, 0, 0),
     scrim_rgb: (255, 255, 255),
@@ -124,69 +126,12 @@ pub(crate) static LIGHT_T: Theme = Theme {
 pub(crate) static DARK_MODE: AtomicBool = AtomicBool::new(true);
 
 // ---------------------------------------------------------------------------
-// 配色方案（Scheme）—— 铃音 / 椒盐 那种"换个主题换整套配色"的做法。
-//
-// 一个方案 = 主色与深/浅模式各自的整套背景色调。文字继续按深浅模式
-// 保持可读；面板、选中态与控件统一由当前方案合成。
+// 只有深 / 浅两色：没有彩色方案，主色就是各模式的前景墨色。
 // ---------------------------------------------------------------------------
 
-pub(crate) struct Scheme {
-    pub(crate) id: &'static str,
-    pub(crate) name: &'static str,
-    /// 深色模式主色
-    pub(crate) accent_dark: (u8, u8, u8),
-    /// 浅色模式主色
-    pub(crate) accent_light: (u8, u8, u8),
-}
-
-pub(crate) static SCHEMES: [Scheme; 6] = [
-    Scheme { id: "coral",  name: "烈焰",   accent_dark: (0xFF, 0x5C, 0x72), accent_light: (0xE8, 0x3B, 0x50) },
-    Scheme { id: "linden", name: "椒盐",   accent_dark: (0xB8, 0xD3, 0x4A), accent_light: (0x86, 0xA8, 0x1E) },
-    Scheme { id: "mint",   name: "铃音",   accent_dark: (0x35, 0xC7, 0xA8), accent_light: (0x14, 0x9C, 0x82) },
-    Scheme { id: "lilac",  name: "紫罗兰", accent_dark: (0xA7, 0x8B, 0xFA), accent_light: (0x7A, 0x5A, 0xE0) },
-    Scheme { id: "cobalt", name: "靛蓝",   accent_dark: (0x4C, 0x8D, 0xFF), accent_light: (0x2C, 0x6C, 0xE0) },
-    Scheme { id: "sakura", name: "樱粉",   accent_dark: (0xFF, 0x7A, 0xA8), accent_light: (0xE0, 0x4F, 0x86) },
-];
-
-static SCHEME_IDX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// 当前配色方案。索引写进配置，重启后还原。
-pub(crate) fn scheme() -> &'static Scheme {
-    let i = SCHEME_IDX.load(Ordering::Relaxed);
-    &SCHEMES[i.min(SCHEMES.len() - 1)]
-}
-
-pub(crate) fn scheme_index() -> usize {
-    SCHEME_IDX.load(Ordering::Relaxed).min(SCHEMES.len() - 1)
-}
-
-pub(crate) fn set_scheme(i: usize) {
-    SCHEME_IDX.store(i.min(SCHEMES.len() - 1), Ordering::Relaxed);
-}
-
-/// 按 id 还原（配置里存的是 id，方案顺序变了也不会指错）。
-pub(crate) fn set_scheme_by_id(id: &str) {
-    if let Some(i) = SCHEMES.iter().position(|s| s.id == id) {
-        set_scheme(i);
-    }
-}
-
-/// 当前调色板。**按值返回**：强调色与面板颜色来自配色方案，
-/// 所以每次取都要合成一份副本（几十字节，可忽略）。
+/// 当前调色板。按值返回，调用方照常用 `th().accent`。
 pub(crate) fn th() -> Theme {
-    let dark = DARK_MODE.load(Ordering::Relaxed);
-    compose_theme(if dark { DARK_T } else { LIGHT_T }, dark, scheme())
-}
-
-fn compose_theme(mut t: Theme, dark: bool, s: &Scheme) -> Theme {
-    t.accent = if dark { s.accent_dark } else { s.accent_light };
-    // 主色亮就用深字、暗就用白字：不同方案的主色明度差很多，写死会翻车
-    let lum = 0.299 * t.accent.0 as f32 + 0.587 * t.accent.1 as f32 + 0.114 * t.accent.2 as f32;
-    t.on_accent = if lum > 150.0 { (0x1A, 0x1A, 0x1E) } else { (0xFF, 0xFF, 0xFF) };
-    // 扁平化：页面/列表/底栏统一中性底色，方案只负责主色与强调。
-    // 选中块、悬停底、分割线是独立角色，不参与换肤——换肤只换一个按钮色，
-    // 不再把整窗染成另一套灰。
-    t
+    if DARK_MODE.load(Ordering::Relaxed) { DARK_T } else { LIGHT_T }
 }
 
 /// GDI text carries no alpha, so "faded" has to mean blended into the page.
@@ -276,21 +221,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scheme_changes_surface_palette_in_both_color_modes() {
-        let coral = &SCHEMES[0];
-        let mint = &SCHEMES[2];
-        let dark_coral = compose_theme(DARK_T, true, coral);
-        let dark_mint = compose_theme(DARK_T, true, mint);
-        let light_coral = compose_theme(LIGHT_T, false, coral);
-        let light_mint = compose_theme(LIGHT_T, false, mint);
-        // 扁平化后表面是中性色：方案只换主色，不换整窗灰
-        assert_eq!(light_coral.page, light_mint.page);
-        assert_eq!(light_coral.line, light_mint.line);
-        assert_ne!(dark_coral.accent, dark_mint.accent);
-        assert_ne!(light_coral.accent, light_mint.accent);
-        // 主色上的字色随明度自动选，不许写死（椒盐的深/浅两档对比最明显）
-        let dark_linden = compose_theme(DARK_T, true, &SCHEMES[1]);
-        let light_linden = compose_theme(LIGHT_T, false, &SCHEMES[1]);
-        assert_ne!(dark_linden.on_accent, light_linden.on_accent);
+    fn black_and_white_only() {
+        // 只有深浅两色，主色就是各自的前景色：深色白、浅色黑
+        assert_ne!(DARK_T.page, LIGHT_T.page);
+        assert_eq!(DARK_T.accent, DARK_T.text);
+        assert_eq!(LIGHT_T.accent, LIGHT_T.text);
+        // 深色图标色要亮到能在底色上辨认
+        assert!(DARK_T.mute.0 > DARK_T.page.0 + 0x40);
     }
 }

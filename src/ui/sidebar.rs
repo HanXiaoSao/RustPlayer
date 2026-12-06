@@ -22,7 +22,6 @@ fn nav_active(s: &State, i: usize) -> bool {
         (0, View::Library)
             | (0, View::AllSongs)
             | (1, View::Artists)
-            | (1, View::Artist(_))
             | (2, View::Albums)
             | (2, View::Album(_))
             | (3, View::Recent)

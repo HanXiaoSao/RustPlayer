@@ -5,19 +5,18 @@ use winapi::ctypes::c_void;
 use winapi::shared::windef::HDC;
 
 use crate::layout::{Layout, HEADER_H};
-use crate::state::{norm_artist, Row, State, View};
+use crate::state::{Row, State, View};
 use crate::ui::list::{row_backdrop, track_row, RowIcon, TrackRow};
 use crate::ui::playlists::{pl_head, pl_pill};
 use crate::ui::scroll;
 
 use crate::render::gfx::{
-    clip_end, draw_icon, ellipsize, fill_rect_gdi, fill_round, label, label_right, label_top,
+    clip_end, draw_icon, ellipsize, fill_rect_gdi, fill_round, label_top,
     text, text_center_y, text_right, text_right_center_y, text_w,
     COVER_RADIUS,
 };
-use crate::theme::scale::{F_MD, F_XS, W_MED, W_REG, W_SEMI};
 use crate::theme::{
-    c_dim, c_faint, c_mute, c_page, c_text, control_fill, g_dim, g_hover_bg, g_text,
+    c_dim, c_faint, c_mute, c_page, c_text, control_fill, g_dim, g_text,
     ga, hov, th,
 };
 
@@ -81,7 +80,8 @@ pub(crate) unsafe fn draw_table(g: *mut c_void, hdc: HDC, s: &State, l: &Layout,
         // 歌手分组标题：一行细分隔线 + 歌手名 + 曲目数，不参与选中/播放
         let ti = match s.rows[i] {
             Row::Header(gi) => {
-                let (name, count) = &s.artist_groups[gi];
+                // 行表与分组表由 `refresh_order` 一起重建；万一不同步，跳过而不是 panic
+                let Some((name, count)) = s.artist_groups.get(gi) else { i += 1; continue };
                 let cy = y + h * 0.5;
                 fill_round(g, x0 + 6.0, y + h - 1.0, w - 12.0, 1.0, 0.5, hov(12));
                 let name_s = ellipsize(hdc, name, 12, 700, 260);
@@ -95,8 +95,10 @@ pub(crate) unsafe fn draw_table(g: *mut c_void, hdc: HDC, s: &State, l: &Layout,
             Row::Track(ti) => ti,
         };
 
+        // 曲目可能在两帧之间被重扫删掉：拿不到就跳过这一行，不让 UI 线程 panic
+        let Some(track) = s.tracks.get(ti) else { i += 1; continue };
         track_row(g, hdc, &TrackRow {
-            track: &s.tracks[ti],
+            track,
             y, h,
             cols: (tx, ax, alx, right),
             x0, w,
@@ -176,8 +178,6 @@ pub(crate) unsafe fn draw_queue_table(g: *mut c_void, hdc: HDC, s: &State, l: &L
     let list_top = top + 38.0;
     let view_h = ((l.main_y + l.main_h - 8.0) - list_top).max(0.0);
     let (tx, ax, alx, right) = l.cols();
-    let x0 = l.main_x;
-    let w = l.main_w;
 
     let list = s.queue_display();
     let content = list.len() as f32 * l.row_h;
@@ -214,41 +214,23 @@ pub(crate) unsafe fn draw_queue_table(g: *mut c_void, hdc: HDC, s: &State, l: &L
         let y = list_top + i as f32 * l.row_h - scroll;
         if y > list_top + view_h + 4.0 || y + l.row_h < list_top - 4.0 { continue; }
 
-        let cur = Some(ti) == s.current;
-        let hover = s.hover_row == Some(i);
-        let picked = s.selected == Some(ti);
-        let held = s.pressed_row == Some(i);
-        row_backdrop(g, x0, y, w - 44.0, l.row_h, held, picked, hover);
-        let mid = (y + l.row_h * 0.5) as i32;
-        let n = format!("{}", i + 1);
-        let nw = text_w(hdc, &n, F_XS, W_REG) as f32;
-        text_center_y(hdc, &n, x0 + 20.0 - nw * 0.5, mid as f32, c_faint(), F_XS, W_REG);
-        // 队列页同样给 40px 行封面：与主列表同一套视觉语言
-        let thumb = s.albums.get(t.album_idx).and_then(|a| s.cache.thumbs.get(&a.key));
-        let cs = 40.0;
-        if let Some(c) = thumb {
-            c.paint(g, x0 + 40.0, mid as f32 - cs * 0.5, cs, 4.0);
-        } else {
-            fill_round(g, x0 + 40.0, mid as f32 - cs * 0.5, cs, cs, 4.0, g_hover_bg());
-        }
-        if cur {
-            fill_round(g, x0 + 2.0, mid as f32 - 9.0, 3.0, 18.0, 1.5, ga(255, th().text));
-        }
-        let cy = mid as f32;
-        let weight = if cur { W_SEMI } else { W_MED };
-        label(hdc, &t.title, tx, cy, ax - tx - 12.0,
-              c_text(), F_MD, weight);
-        label(hdc, if t.artist.is_empty() { "—" } else { &t.artist }, ax, cy,
-              alx - ax - 12.0, c_mute(), F_XS, W_REG);
-        label(hdc, if t.album.is_empty() { "—" } else { &t.album }, alx, cy,
-              right - alx - 96.0, c_mute(), F_XS, W_REG);
-        let dur = format!("{}:{:02}", t.duration / 60, t.duration % 60);
-        label_right(hdc, &dur, right, cy, 60.0, c_faint(), F_XS, W_REG);
-        // 与弹窗一致的移除键：同样只在悬停 / 选中 / 正在播时出现
-        if hover || picked || cur {
-            text_center_y(hdc, "×", right - 8.0, mid as f32,
-                          if hover { c_text() } else { c_mute() }, 13, 400);
-        }
+        // 行绘制与主列表共用同一个出口：以前这里手抄了一遍字号/封面/图标，
+        // 队列页和列表页会悄悄跑偏（字号差一档、无封面时多一块灰底）。
+        track_row(g, hdc, &TrackRow {
+            track: t,
+            y,
+            h: l.row_h,
+            cols: (tx, ax, alx, right),
+            x0: l.main_x + 4.0,
+            w: l.content_right() + 6.0 - (l.main_x + 4.0),
+            cur: Some(ti) == s.current,
+            hover: s.hover_row == Some(i),
+            picked: s.selected == Some(ti),
+            held: s.pressed_row == Some(i),
+            icon: RowIcon::Remove,
+            index: i as u32 + 1,
+            thumb: s.albums.get(t.album_idx).and_then(|a| s.cache.thumbs.get(&a.key)),
+        });
     }
     clip_end(g, hdc, clip);
 
@@ -262,7 +244,9 @@ pub(crate) unsafe fn draw_track_list(g: *mut c_void, hdc: HDC, s: &State, l: &La
     let y = l.main_y + 8.0;
     match s.view {
         View::Album(ai) => {
-            let alb = &s.albums[ai];
+            // 重扫可能删掉正在看的专辑，`View::Album(ai)` 就成了悬空下标：
+            // 直接索引会 panic（UI 线程 panic = 整个播放器退出），所以先 get。
+            let Some(alb) = s.albums.get(ai) else { return };
             // 返回键：指向左、有 hover / press、命中区 36px（旧版方向反且没反馈）
             let bb = l.album_back_btn();
             let hot = s.hover_btn == ids::ALBUM_BACK;
@@ -291,10 +275,9 @@ pub(crate) unsafe fn draw_track_list(g: *mut c_void, hdc: HDC, s: &State, l: &La
             pl_pill(g, hdc, l.pl_play_all_btn(), "播放全部",
                     s.hover_btn == ids::ALBUM_PLAY_ALL, s.pressed_btn == ids::ALBUM_PLAY_ALL, true);
         }
-        View::AllSongs => draw_library_header(g, hdc, s, l, "全部歌曲",
+        // 「歌手」与全部歌曲共用列表与库头，只是进入时默认按歌手排
+        View::AllSongs | View::Artists => draw_library_header(g, hdc, s, l, "全部歌曲",
                                               &format!("{} 首歌", s.alive_count())),
-        // 歌手总览走自己的页面（一行一位歌手），不会走到这里
-        View::Artists => return,
         View::Queue => {
             draw_library_header(g, hdc, s, l, "播放队列",
                 &format!("{} 首 · 待播 {} 首", s.queue_display().len(), s.queue_remaining()));
@@ -308,17 +291,6 @@ pub(crate) unsafe fn draw_track_list(g: *mut c_void, hdc: HDC, s: &State, l: &La
             let title = s.library_title();
             draw_library_header(g, hdc, s, l, &title,
                 &format!("{} 张专辑  ·  {} 首歌", s.album_order.len(), s.order.len()))
-        }
-        View::Artist(ai) => {
-            let who = s.artists.get(ai).map(|(n, _)| n.clone()).unwrap_or_default();
-            let albums = s.album_order
-                .iter()
-                .filter(|&&ai2| norm_artist(&s.albums[ai2].artist) == who)
-                .count();
-            pl_head(g, hdc, s, l, &who,
-                    &format!("{} 首 · {} 张专辑", s.order.len(), albums), true);
-            pl_pill(g, hdc, l.pl_play_all_btn(), "播放全部",
-                    s.hover_btn == ids::PL_PLAY_ALL, s.pressed_btn == ids::PL_PLAY_ALL, true);
         }
         View::Playlist(pi) => {
             let name = s.playlist_name(pi).to_string();
@@ -346,15 +318,11 @@ pub(crate) unsafe fn draw_track_list(g: *mut c_void, hdc: HDC, s: &State, l: &La
     }
     if s.order.is_empty() {
         match s.view {
-            View::Library | View::AllSongs => draw_empty_library(g, hdc, s, l),
+            View::Library | View::AllSongs | View::Artists => draw_empty_library(g, hdc, s, l),
             View::Queue => draw_empty_state(g, hdc, s, l, "队列是空的",
                 "在任意列表点「播放全部」，就会生成待播队列", false),
             View::Recent => draw_empty_state(g, hdc, s, l, "还没有播放记录",
                 "播放任意一首歌，这里就会出现最近听过的曲目", false),
-            View::Artists => draw_empty_state(g, hdc, s, l, "曲库里没有歌手信息",
-                "点左下角「设置」添加带歌手标签的音乐文件夹", false),
-            View::Artist(_) => draw_empty_state(g, hdc, s, l, "这位歌手没有曲目",
-                "可能是标签里只有合作署名，回「歌手」换一位试试", false),
             View::Playlist(_) => draw_empty_state(g, hdc, s, l, "歌单还是空的",
                 "点右上角「添加歌曲」，把曲库里的歌加进来", false),
             View::PlaylistAdd(_) => draw_empty_state(g, hdc, s, l, "曲库是空的",

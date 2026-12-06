@@ -36,12 +36,12 @@
 **能力边界**
 
 - 播放：FLAC / MP3 / M4A（AAC + ALAC）/ AAC / WAV / OGG Vorbis；按声卡自适应采样率与声道；播完自动续播；拖拽 seek；歌词与进度同源。
-- 曲库：多文件夹递归扫描、专辑聚合、歌手总览与详情、A-Z（中文按拼音）、搜索、播放队列（快照语义 + 重启恢复 + 拖拽重排）、自建歌单三页。
+- 曲库：多文件夹递归扫描、专辑聚合、歌手列表（按歌手排序）、A-Z（中文按拼音）、搜索、播放队列（快照语义 + 重启恢复 + 拖拽重排）、自建歌单三页。
 - 扫描：后台线程执行，有原子进度与取消；重扫同步新增 / 修改 / 删除。
 - 界面：扁平化深浅两套主题、列表（行高 56，行首序号 + 40px 封面）、沉浸页、右键菜单、贴底播放栏、多选批量条、关闭确认、系统托盘 + 媒体键；Win11 系统圆角、Win10 系统直角。
 - 图标：全部走系统图标字体（Segoe Fluent Icons → Segoe MDL2 Assets 自动降级），入口 `render::gfx::draw_icon`。
 
-**质量现状**：`cargo check` 0 error 0 warning、`cargo clippy` 0 warning、`cargo test` 18 项全绿。多数功能只过了编译与单测，**未做完整实机验收**（判定口径见 §10.1）。
+**质量现状**：`cargo check` 0 error 0 warning、`cargo clippy` 0 warning、`cargo test` 35 项全绿。多数功能只过了编译与单测，**未做完整实机验收**（判定口径见 §10.1）。
 
 **入手顺序**：§1 铁律 → §2（重点 2.1 / 2.6）→ §9 地图 → §10 路线。
 **当前禁区**：不动 `.workbuddy/`、`target/`、`test_flac100/`（2.6G 测试音频）；不改版本号；不新增依赖（除非维护者点头）。
@@ -54,7 +54,7 @@
 |---|---|---|
 | 1 | **构建与运行分工** | Agent 可自跑 `cargo check` / `cargo build` / `cargo clippy` / `cargo test`；**`cargo run --release` 的实机验收由维护者做**。每次回传真实输出尾部与退出码 |
 | 2 | **不改版本号** | `Cargo.toml` / `Cargo.lock` 的 `version`、任何 tag，只有明确要求才能动 |
-| 3 | **纯模块零 UI、零 GDI** | `audio.rs` 只允许 std / cpal / symphonia；`audio_ring.rs` / `ticker.rs` / `lyrics.rs` 只允许 std；`scan.rs` / `scan_cache.rs` / `flac.rs` 只允许 std + 元数据，**不得 use crate::ui / render / winapi** |
+| 3 | **纯模块零 UI、零 GDI** | `audio/` 只允许 std / cpal / symphonia；`audio_ring.rs` / `ticker.rs` / `lyrics.rs` 只允许 std；`scan.rs` / `scan_cache.rs` / `flac.rs` 只允许 std + 元数据，**不得 use crate::ui / render / winapi** |
 | 4 | **不顺手重构** | 只改与任务直接相关的行；不重排函数、不批量改名、不调格式。大规模重构需明确授权 |
 | 5 | **不动禁区** | `.workbuddy/`、`target/`、`test_flac100/` |
 | 6 | **一次提交只做一件事** | 功能、重构、格式化必须分开 |
@@ -85,7 +85,7 @@
 |---|---|---|---|
 | **domain** | `state.rs` 的 `Track`/`Album`/`View`/排序/队列规则，`flac.rs` | std | UI、render、Win32、音频设备 |
 | **application** | `app.rs`（扫描编排、播放控制） | domain、audio、library、persistence | `ui`、`render`、绘制 |
-| **audio** | `audio.rs`、`audio_ring.rs` | std、cpal、symphonia | UI、GDI、`State`、Win32 |
+| **audio** | `audio/`（mod/conv/decoder/output）、`audio_ring.rs` | std、cpal、symphonia | UI、GDI、`State`、Win32 |
 | **library** | `scan.rs`、`scan_cache.rs`、`flac.rs` | std、flac | `State`、HWND、绘制 |
 | **persistence** | `config.rs`、`scan_cache.rs` | std、flac | UI、Win32 |
 | **ui**（命中 + 绘制） | `ui/*` | `state`（只读）、`layout`、`render`、`theme` | 写 `State`（OnPaint 消费标志除外）、文件 IO |
@@ -123,23 +123,20 @@
 | `line` | `#28282E` | `#E5E7EB` | 1px 分割线 |
 | `text` | `#F2F2F5` | `#111827` | 主文字、歌名、进度已播 |
 | `text2` | `#D6D6DC` | `#1F2937` | 次级正文 |
-| `dim` | `#9A9AA4` | `#4B5563` | 侧栏未选中、控制键 |
-| `mute` | `#6A6A74` | `#6B7280` | 歌手 / 专辑 / 表头 |
-| `faint` | `#52525C` | `#9CA3AF` | 序号、时长、A-Z、占位提示 |
-| `accent` | `#FF5C72` | `#E83B50` | 主操作 / 播放态（方案色） |
+| `dim` | `#B8B8C2` | `#374151` | 侧栏未选中、控制键 |
+| `mute` | `#92929E` | `#5B6472` | 歌手 / 专辑 / 表头 |
+| `faint` | `#787884` | `#747C8A` | 序号、时长、A-Z、占位提示 |
+| `accent` | `#F2F2F5` | `#111827` | 主操作 / 播放态（= 各自 `text`） |
 | `scroll` / `scroll_hot` | `#3A3A42` / `#5A5A64` | `#D1D5DB` / `#9CA3AF` | 6px 滑块 |
 
-**强调色只用于「播放钮 / 播放模式 / 选中与播放态」**；进度线、主操作胶囊一律墨色（`text`），不用大红。表头、时长、行尾一律中性色。
+**只有深/浅两色**：`accent` 就是各自模式的前景色（深色白、浅色黑），`on_accent` 取反。深色模式的 `mute/faint` 必须亮到能在 `page` 上辨认。
 
-#### 2.3.2 配色方案（只换主色）
+#### 2.3.2 只有黑白两色
 
-`theme::SCHEMES` 六套：`coral 烈焰` / `linden 椒盐` / `mint 铃音` / `lilac 紫罗兰` / `cobalt 靛蓝` / `sakura 樱粉`。
-
-- 方案只决定 `accent` 与 `on_accent`；`page/bar/menu/hover_bg/sel_bg/line` 固定，**不随方案漂移**。
-- `on_accent` 由主色明度自动选深/浅，不写死。
-- 方案 id 存 `config.json` 的 `theme` 字段；启动 `set_scheme_by_id` 按 id 匹配，不按下标。
-- 深/浅切换（顶栏太阳/月亮）与方案是**两个独立维度**。
-- `theme::th()` 按值返回合成后的调色板，`th().accent` 等写法照常可用。
+- 没有配色方案：`theme::th()` 按 `DARK_MODE` 直接返回 `DARK_T` 或 `LIGHT_T`。
+- 主色就是各自的前景色：深色白、浅色黑；`accent` 与 `text` 同值，`on_accent` 取反。
+- 顶栏月亮/太阳只切深/浅；**不再有配色方案入口**，设置页也不再有「主题」「播放」两项。
+- 深色模式的 `mute/faint` 必须亮到能在 `page` 上辨认；图标颜色走 `draw_icon` 的 ARGB→COLORREF 转换。
 
 #### 2.3.3 组件基准
 
@@ -149,7 +146,7 @@
 | 侧栏 | 宽 220、无底色，仅右缘 1px `line`；顶部留白 32；行高 40、r8；**纯文字**（不放图标），文字 13、左缘 20；选中 `sel_bg`、未选中 `dim` |
 | 内容标题 / 表头 | 20/700；表头高 34，11/500 `mute` |
 | 列表行 | 高 56；内容区左右各 16 留白；行首「序号 40（12/faint 居中）+ 封面 40（r4）」；歌名 14/500-600 `text`、歌手与专辑 12 `mute`、时长 12 `faint`；悬停底**满行高**（不再上下内缩）且右侧让出 44；当前曲左侧 3px 竖条 |
-| 底栏 | 贴底通栏 80、顶部 1px `line` + 3px 进度轨（悬浮/拖拽加粗到 5px 并露出 11px 进度点）；封面 48 r6；曲名 14/600、歌手 12 `mute`；播放钮 44 实心圆、填充用 `accent`；右侧音量 / 队列两键；时间右对齐在进度线右端 |
+| 底栏 | 贴底通栏 80；进度轨贴最上沿、从客户区最左贯到最右（常驻 3px，悬浮/拖拽加粗到 5px 并露出进度点）；封面 48 r6；曲名 14/600、歌手 12 `mute`；播放钮 44 实心圆、填充用 `accent`；右侧「喇叭静音键 + 76px 横向常驻音量轨」+ 队列键；进度时间/音量百分比走 `ui/tip.rs` 的悬浮卡片（§2.3.6） |
 | A-Z | 28px 宽悬浮带（右缘 10、距时长列 56），字母居中，11/400 `mute`，无底色；hover / 当前字母 `text` |
 | 滚动条 | 6px、r3；默认 150 alpha，滚动 / 悬停加深；只在溢出时出现 |
 | 菜单 / 开关 / 设置行 | 34 / 46×26 / 同列表高 56；设置根页一行一项 |
@@ -176,6 +173,14 @@
 | 进度来源 | 一律 `State::step_anim` 推进（绘制函数不许改状态）；有动画在跑时它返回 true，ticker 保持 16ms |
 | 落点 | 页面切换 / 浮层：画完后盖底色蒙版淡入；按钮按下：缩到 0.97 再弹回；滚动：`chase` 时间驱动 |
 | 新增动画 | 先在这里登记时长与落点，再写代码 |
+
+#### 2.3.6 悬浮提示（tooltip）
+
+- 唯一出口 `ui/tip.rs`：文案按按钮 id 集中登记，绘制只读 `State`；几何在 `layout.rs::tip_card` / `tip_progress_card`，文字与圆角走 `gfx.rs`，阴影走 `elevate.rs`（`Level::Card`）。
+- 图标键悬浮显示功能说明；**播放模式键显示当前模式**（随机播放 / 列表循环 / 单曲循环），**喇叭键显示音量百分比**且拖动横向音量轨时实时刷新。进度轨按下/拖动时显示 `当前:总时长`。进度轨**仅悬浮**不弹提示、也不常显时间。
+- 卡片 11/400、高 30、圆角走 `scale::R_MD`、左右内边距 10，`menu` 底；顶栏空间不足时翻到锚点下方。
+- 重绘：鼠标事件只写 `State::tip_x/y` 锚点，`main.rs::refresh_tip` 用 `tip::dirty_rect` 失效新旧两处矩形（**含 elevate 阴影外扩 22px**，否则移走后留残影）；不用淡入动效，不整窗重绘。
+- 音量拖拽的卡片贴在滑轨**下方、留在底栏内**（`layout::tip_vol_card`），避免每帧脏到主面板导致拖动掉帧。
 
 ### 2.4 四条军规
 
@@ -215,15 +220,34 @@
 
 ```
 src/
-  main.rs         窗口过程、消息分发、平台绑定（DWM / 线程优先级 / 节流）、事件循环
-  state.rs        数据模型 + 曲库规则 + 视图状态 + 缓存（唯一权威）
+  main.rs         入口：GDI+ 启动、窗口创建、事件循环分派（约 830 行）
+  platform.rs     Windows 绑定：DWM 圆角/边框、EcoQoS、DPI、窗口图标、崩溃落盘
+  window_proc.rs  主窗口 / 画布两个 WNDPROC（只翻译消息，不碰业务状态）
+  search_edit.rs  原生 EDIT 搜索框 + 它的全部静态状态（创建/定位/文本/悬停/改名借用）
+  event/          输入事件：每个文件对应一类「用户做了什么」
+    mod.rs          子模块声明
+    click.rs        左键抬起：拖拽收尾 → 控件 → 行 → 多选/双击
+    press.rs        左键按下：音量/进度/队列行拖拽、标题栏拖动
+    motion.rs       鼠标移动：拖拽优先，其次悬浮命中与按面板脏标记
+    keys.rs         键盘：空格/方向键/Ctrl+A/Ctrl+F/Esc 逐层退出
+  state/          数据模型 + 曲库规则 + 视图状态 + 缓存（唯一权威）
+    mod.rs          类型、State 结构、选择集、动效与滚动
+    library.rs      专辑聚合、行表、排序、搜索、文件夹、A-Z
+    queue.rs        播放队列、洗牌、播放模式
+    cache.rs        封面缓存（唯一创建/释放入口）
+    scan.rs         扫描任务生命周期
+    playlists.rs    自建歌单增删改查
   app.rs          扫描编排、播放控制、封面预取 want 集合
-  audio.rs        解码线程 + cpal 输出 + 音频时钟          ← 红线：仅 cpal/symphonia
+  audio/          音频引擎                                  ← 红线：仅 cpal/symphonia
+    mod.rs          Shared（环/时钟/错误码）+ Audio + Output（含设备重建）+ start_audio
+    conv.rs         采样格式归一、5.1 下混、三次插值重采样（纯函数，带单测）
+    decoder.rs      解码线程：symphonia 逐包 → 归一化 → 下混 → 无锁环
+    output.rs       cpal 流构建 + 实时回调（淡入淡出、欠载处理，不分配不加锁）
   audio_ring.rs   SPSC 无锁环 + 按时长定容（纯 std、可单测）
   ticker.rs       重绘节拍器（事件驱动 + 可见性判定）
   anim.rs         动效时钟与时长表
   layout.rs       全部几何（只放矩形，不放状态）
-  theme.rs        色板 / 配色方案 / 字号 / 圆角 / 画刷助手
+  theme.rs        色板（深/浅两色）/ 字号 / 圆角 / 画刷助手
   config.rs       手写 JSON + 原子写 + 迁移
   flac.rs         元数据解析（ID3 / Vorbis Comment / MP4）  ← 零 UI/GDI
   lyrics.rs       LRC 解析                                ← 仅 std
@@ -247,7 +271,6 @@ src/
     content.rs    页面分派 + 库头 + 空态 + A-Z + 定位 + 命中
     library.rs    歌曲表 / 专辑列表 / 队列页
     list.rs       歌曲行唯一出口
-    artists.rs    歌手总览
     playlists.rs  歌单总览 + 复用件
     immersive.rs  沉浸页（模糊背景 + 歌词）
     settings.rs   设置页
@@ -260,7 +283,7 @@ src/
 
 **按责任分层、不按目录数量分层**：本项目约 1.3 万行、单人维护，拆成八个顶层目录收益低于成本；边界靠 §2.1 与 review 守。
 
-**文件规模参考**（`wc -l`，允许 ±5 漂移）：`main.rs` 2339 / `state.rs` 1818 / `layout.rs` 586 / `render/gfx.rs` 584 / `ui/content.rs` 549 / `config.rs` 538 / `audio.rs` 520 / `app.rs` 448 / `flac.rs` 443 / `ui/library.rs` 426 / `tray.rs` 400 / `ui/settings.rs` 391 / `ui/immersive.rs` 377 / `scan.rs` 264 / `theme.rs` 296 / `render/cover.rs` 237 / `render/mod.rs` 221 / `audio_ring.rs` 209 / `ui/player_bar.rs` 201 / `ui/queue.rs` 183 / `ui/playlists.rs` 156 / `ui/sidebar.rs` 158 / `scan_cache.rs` 166 / `ui/list.rs` 145 / `ui/top_bar.rs` 134 / `ui/confirm.rs` 133 / `ticker.rs` 123 / `ui/search.rs` 106 / `lyrics.rs` 104 / `ui/ids.rs` 99 / `ui/mod.rs` 97 / `pinyin.rs` 93 / `ui/ctx.rs` 86 / `ui/artists.rs` 63 / `anim.rs` 59 / `ui/selbar.rs` 58 / `mem.rs` 40 / `ui/scroll.rs` 38 / `ui/icons.rs` 32。
+**文件规模参考**（`wc -l`，允许 ±5 漂移）：`main.rs` 834 / `state/mod.rs` 759 / `event/click.rs` 734 / `layout.rs` 591 / `render/gfx.rs` 582 / `state/library.rs` 564 / `ui/content.rs` 532 / `config.rs` 532 / `app.rs` 464 / `flac.rs` 443 / `scan.rs` 437 / `tray.rs` 400 / `ui/library.rs` 394 / `ui/immersive.rs` 377 / `search_edit.rs` 293 / `audio/conv.rs` 268 / `ui/settings.rs` 259 / `audio/mod.rs` 259 / `render/cover.rs` 237 / `state/queue.rs` 233 / `theme.rs` 232 / `render/mod.rs` 228 / `audio_ring.rs` 209 / `ui/player_bar.rs` 190 / `window_proc.rs` 185 / `ui/queue.rs` 183 / `scan_cache.rs` 166 / `ui/playlists.rs` 159 / `platform.rs` 158 / `ui/sidebar.rs` 157 / `render/elevate.rs` 156 / `ui/list.rs` 146 / `audio/decoder.rs` 142 / `audio/output.rs` 138 / `state/cache.rs` 135 / `ui/top_bar.rs` 134 / `event/motion.rs` 134 / `ui/confirm.rs` 133 / `event/keys.rs` 133 / `ui/tip.rs` 129 / `ticker.rs` 123 / `event/press.rs` 119 / `ui/search.rs` 108 / `lyrics.rs` 104 / `ui/ids.rs` 96 / `ui/mod.rs` 93 / `pinyin.rs` 93 / `ui/ctx.rs` 86 / `state/playlists.rs` 78 / `anim.rs` 59 / `ui/selbar.rs` 58 / `state/scan.rs` 55 / `mem.rs` 40 / `ui/scroll.rs` 38 / `ui/icons.rs` 32。
 
 ---
 
@@ -269,7 +292,7 @@ src/
 ```bash
 cargo check                  # 必须 0 error 0 warning
 cargo clippy -- -D warnings  # 必须 0 warning
-cargo test                   # 18 项必须全绿
+cargo test                   # 35 项必须全绿
 cargo build --release        # 交付前必须过
 ```
 
@@ -345,8 +368,11 @@ WM_PAINT
 - 环：`audio_ring.rs` SPSC，写指针归解码线程、读指针归回调，`Acquire/Release` 交接；容量按设备时长（目标 0.5s，64KB–1MB）。
 - 切歌用 `gen`、seek 用 `flush_epoch`：UI 只自增序号，真正的清环在回调里做，避免第二个写者。
 - 回调：取样本 → 乘音量/ReplayGain → 4ms 欠载淡出、恢复淡入 → 写设备。**不 `lock`、不 `alloc`、不 IO、不 `notify`**。
-- 后台播放防爆音：启动时关闭 Win11 EcoQoS（`SetProcessInformation(ProcessPowerThrottling)`），解码线程 `THREAD_PRIORITY_ABOVE_NORMAL`。平台调用留在 `main.rs`，`audio.rs` 保持零 Win32。
+- 后台播放防爆音：启动时关闭 Win11 EcoQoS（`SetProcessInformation(ProcessPowerThrottling)`），解码线程 `THREAD_PRIORITY_ABOVE_NORMAL`。平台调用留在 `main.rs`，`audio/` 保持零 Win32。
 - 时钟：`elapsed_ms` 用「已输出交错样本数 ÷ (out_rate × out_ch)」换算，不写死 44.1k。
+- **切歌任务必须带 `gen`**：`DecodeTask = (gen, path)`，`gen` 由 UI 在切歌那一刻确定。解码线程若自己读 `shared.gen`，快速连点两首时先到的那首会读到最新值、判等成立、整首放完（表现为"按了两次下一首却先听完中间那首"）。
+- **设备丢失自动恢复**：`err_fn` 只置 `stream_dead`，UI 线程每帧看到就调 `Output::rebuild()`——重新枚举默认设备、按新设备采样率重建流、同步 `out_rate/out_ch`。环与进度都不动，用户最多听到一次极短断音；没有可用设备时保持 false，下一帧继续重试。
+- 支持格式（symphonia 0.5 能解的）：`flac` / `mp3` / `m4a` / `mp4` / `aac` / `wav` / `ogg` / `oga`。**Opus 不支持**（symphonia 0.5/0.6 都没有解码器），所以 `is_supported` 不收 `.opus`——宁可扫描时跳过，也不要"能选但没声"。
 
 ### 7.5 封面管线
 
@@ -407,7 +433,7 @@ WM_PAINT
 | 阴影 | `render/elevate.rs` |
 | 绘制顺序 / 脏矩形 | `render/mod.rs` |
 | 封面解码与缓存 | `render/cover.rs` + `state.rs::sync_covers` + `app.rs::want_set` |
-| 顶栏 / 搜索 | `ui/top_bar.rs` + `main.rs::create_search_edit` |
+| 顶栏 / 搜索 | `ui/top_bar.rs` + `search_edit.rs` |
 | 侧栏导航 / 文件夹 | `ui/sidebar.rs` |
 | 底栏 | `ui/player_bar.rs` |
 | 列表行 | `ui/list.rs` |
@@ -415,14 +441,15 @@ WM_PAINT
 | 库头 / 空态 / A-Z / 定位 / 命中 | `ui/content.rs` |
 | 沉浸页 | `ui/immersive.rs` |
 | 设置页 | `ui/settings.rs` |
-| 歌单 / 歌手 / 搜索页 | `ui/playlists.rs` / `ui/artists.rs` / `ui/search.rs` |
+| 歌单 / 歌手 / 搜索页 | `ui/playlists.rs` / `ui/search.rs`（歌手页复用 `ui/library.rs`） |
 | 队列弹窗 / 右键菜单 / 确认框 / 多选条 | `ui/queue.rs` / `ui/ctx.rs` / `ui/confirm.rs` / `ui/selbar.rs` |
+| 图标键悬浮提示 / 进度拖拽时间卡片 | `ui/tip.rs` + `layout.rs::tip_card` + `main.rs::refresh_tip` |
 | 滚动条 | `ui/scroll.rs` |
 | 命中协调顺序 | `ui/mod.rs::hit_test` |
 | 按钮 id / 图标码位 | `ui/ids.rs` / `ui/icons.rs` |
 | 数据模型 / 队列 / 歌单 / 排序 | `state.rs` |
 | 播放控制 / 扫描编排 | `app.rs` |
-| 音频 / 环 / 重采样 | `audio.rs` / `audio_ring.rs` |
+| 音频 / 环 / 重采样 | `audio/`（mod/conv/decoder/output）/ `audio_ring.rs` |
 | 重绘节拍 / 动效 | `ticker.rs` / `anim.rs` |
 | 扫描 / 缓存文件 / 元数据 / 歌词 / 拼音 | `scan.rs` / `scan_cache.rs` / `flac.rs` / `lyrics.rs` / `pinyin.rs` |
 | 配置读写 | `config.rs` |
@@ -454,7 +481,7 @@ WM_PAINT
 | 编号 | 内容 | 影响 |
 |---|---|---|
 | P1-4 | `state.rs` 反向依赖 `render::cover` 与 `main::edit_set_text` | domain 层不纯；封面类型搬出后 `state` 可单测 |
-| P2-1 | `main.rs` 2339 行，平台调用（DWM / 节流 / 线程优先级 / 剪贴板 / 文件对话框）分散 | 新平台能力建议进 `platform.rs` |
+| P2-1 | ~~`main.rs` 事件循环集中在一个闭包里~~ | 已拆 `event/`（click / press / motion / keys），`main.rs` 834 行 |
 | P2-2 | 无 DPI 缩放（125% / 150% 下几何与字号仍按 96 DPI 算） | 高分屏文字与图标偏小 |
 | P2-3 | 无 Opus / APE / WMA | symphonia 不支持 APE/WMA；Opus 需加 feature |
 
@@ -465,7 +492,7 @@ WM_PAINT
 | P0 | 实机验收（内存 / CPU / 音频 / 圆角 / 缩放） | §11 全项通过，数字留档 |
 | P1 | `State` 与 `render::cover` 解耦 | `state.rs` 不再 `use crate::render::*` |
 | P1 | DPI 缩放 | 125% / 150% 下布局与字号按 DPI 折算，图标不模糊 |
-| P2 | `main.rs` 拆分 `platform.rs` | 平台绑定集中，`main.rs` < 1800 行 |
+| P2 | ~~`main.rs` 事件循环拆 `event.rs`~~ | 已完成：单文件 834 行，事件按输入类型分文件 |
 | P2 | 解码格式扩展 | 以 symphonia 实际支持为准，不引外部解码器 |
 
 ### 10.5 明确不采纳
@@ -489,7 +516,7 @@ WM_PAINT
 3. 列表滚到顶/底：无越界绘制、末行完整、表头不被压、序号连续。
 4. 有封面/无封面行左缘对齐；无封面行不出现灰色占位块。
 5. A-Z 不压滚动条、不被定位键遮挡；当前字母可辨。
-6. 底栏：进度线 2px、时间与进度一致、传输组间距均衡、播放钮居中。
+6. 底栏：进度线 2px、平时不显示时间、拖拽卡片的时间与进度一致、传输组间距均衡、播放钮居中。
 7. Win11 四角为系统圆角、Win10 为系统直角，窗口无白边/黑边。
 
 **交互**
@@ -527,7 +554,7 @@ WM_PAINT
 | 删除宫格 / 迷你窗 / 底栏「更多」/ 侧栏图标 | 维护者判定鸡肋；底栏「更多」还有 id 撞号导致整窗卡死的缺陷 |
 | 关闭默认隐藏到托盘 | 音乐的关闭语义是"继续放"，不是"退出" |
 | 列表行封面加回（40px 独立缓存） | 纯文字列表过于干瘪；独立解码保证内存不失控 |
-| 深/浅与配色方案是两个维度 | 用户要的是"深色 + 任意主色"，不是"六套固定皮肤" |
+| 只保留深/浅两色、删掉配色方案 | 用户要统一布局样式，彩色方案与扁平化中性色冲突 |
 | 删除曲目打槽位标记，不重排下标 | 队列与选中保存的是下标，重排会串行 |
 
 ---

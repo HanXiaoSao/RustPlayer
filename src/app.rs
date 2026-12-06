@@ -330,12 +330,14 @@ pub(crate) fn play_at(state: &Rc<RefCell<State>>, audio: &Audio, idx: usize) {
         1.0
     };
     drop(s);
-    // 先递增 gen（让旧曲目的解码立刻退出），再清时钟/缓冲，避免新曲目从旧进度开始
-    audio.shared.gen.fetch_add(1, Ordering::Relaxed);
+    // 先递增 gen（让旧曲目的解码立刻退出），再清时钟/缓冲，避免新曲目从旧进度开始。
+    // gen 要跟 path 一起投递：解码线程若自己读 shared.gen，快速连切时会拿到更新的值，
+    // 把中间那首当成当前曲目完整播完。
+    let gen = audio.shared.gen.fetch_add(1, Ordering::Relaxed) + 1;
     audio.shared.reset_for_track();
     audio.shared.set_rg(rg);
     audio.shared.playing.store(true, Ordering::Relaxed);
-    let _ = audio.tx.send(path);
+    let _ = audio.tx.send((gen, path));
     unsafe { crate::tray::set_tip(crate::l_hwnd(), &tip); }
     }
 
@@ -426,11 +428,23 @@ pub(crate) fn want_set(s: &State, l: &crate::layout::Layout) -> (Vec<u64>, Vec<u
     hero.sort_unstable();
     hero.dedup();
 
+    // 列表行封面：必须按**实际画出来的那份列表**取，否则搜索页的封面永远
+    // 不在 want 里，`sync_covers` 每帧都会把它当"不要的"释放掉（列表一片空白）。
     let mut thumb: Vec<u64> = Vec::with_capacity(32);
-    if !matches!(s.view, View::Settings | View::Playlists | View::Artists | View::Albums) {
-        let pad = crate::layout::ROW_H * 2.0;
-        let top = -pad;
-        let bot = l.list_view_h(s.view) + pad;
+    let pad = crate::layout::ROW_H * 2.0;
+    let top = -pad;
+    let bot = l.list_view_h(s.view) + pad;
+    if !s.search_query.trim().is_empty() {
+        let hits = s.search_results();
+        let first = (s.scroll_list / crate::layout::ROW_H).floor().max(0.0) as usize;
+        for (i, &ti) in hits.iter().enumerate().skip(first) {
+            let y = i as f32 * crate::layout::ROW_H - s.scroll_list;
+            if y >= bot { break; }
+            if let Some(t) = s.tracks.get(ti) {
+                if let Some(a) = s.albums.get(t.album_idx) { thumb.push(a.key); }
+            }
+        }
+    } else if !matches!(s.view, View::Settings | View::Playlists | View::Albums) {
         for (i, row) in s.rows.iter().enumerate() {
             let crate::state::Row::Track(ti) = row else { continue };
             let y = s.row_y.get(i).copied().unwrap_or(0.0) - s.scroll_list;

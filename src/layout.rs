@@ -224,37 +224,25 @@ impl Layout {
     /// 歌手中线：第二行。时间标签与它同一行右对齐，不再往线下挤。
     pub(crate) fn bar_sub_y(&self) -> f32 { self.bar_y + 50.0 }
 
-    /// Apple Music 式融合：进度条长在「歌名 / 歌手」正下方，与文字共用一列，
-    /// 不再横贯整条底栏 —— 这是用户明确要求"直接抄"的那一处。
-    /// 进度轨：贴在底栏顶部，3px（悬浮/拖拽时画得更粗），左右各 24。
-    /// 返回的是轨道矩形，绘制按它居中加粗，命中按它上下各扩 12。
+    /// 进度轨：底栏最上沿的一条线，从客户区最左贯到最右（与顶部分割线同位）。
+    /// 返回 (x, y, 宽, 高)，绘制按它居中加粗，命中按它上下各扩 12。
     pub(crate) fn progress(&self) -> (f32, f32, f32, f32) {
-        (24.0, self.bar_y + 3.0, (self.w - 48.0).max(80.0), 3.0)
+        (0.0, self.bar_y, self.w.max(80.0), 3.0)
     }
     pub(crate) fn bar_right(&self) -> f32 { self.bar_x + self.bar_w }
     /// 右侧三键：从右缘向内每 36 一颗（队列 / 音量 / 沉浸）
     pub(crate) fn list_btn_c(&self) -> (f32, f32) {
         (self.bar_right() - 32.0, self.bar_ctrl_y())
     }
-    /// 音量键：点它才展开竖向滑轨，收起时只是一颗喇叭
+    /// 音量键：横向常驻滑轨左端的喇叭，点它静音 / 恢复
     pub(crate) fn vol_btn_c(&self) -> (f32, f32) {
-        (self.bar_right() - 68.0, self.bar_ctrl_y())
+        (self.bar_right() - 158.0, self.bar_ctrl_y())
     }
-    /// 音量浮层：展开时在音量键正上方画一条竖向细轨，只在展开时存在。
-    /// 返回 (轨道 x, 轨道顶, 轨道宽, 轨道高)；`open == false` 时高度 0。
-    pub(crate) fn volume(&self, open: bool) -> (f32, f32, f32, f32) {
+    /// 音量轨：底栏右侧横向常驻，喇叭右边 76px、实时可拖。
+    /// 返回 (x, y, 宽, 高)；`open` 参数保留只是为了少改调用点，轨始终存在。
+    pub(crate) fn volume(&self, _open: bool) -> (f32, f32, f32, f32) {
         let (cx, cy) = self.vol_btn_c();
-        if !open {
-            return (cx - 1.5, cy, 3.0, 0.0);
-        }
-        let h = 88.0;
-        (cx - 2.0, cy - 26.0 - h, 4.0, h)
-    }
-    /// 音量浮层底板（圆角药丸），命中与绘制共用
-    pub(crate) fn vol_pop_rect(&self) -> RECT {
-        let (cx, cy) = self.vol_btn_c();
-        let (_, ty, _, th) = self.volume(true);
-        rect(cx - 17.0, ty - 12.0, 34.0, th + 24.0 + (cy - 26.0 - (ty + th)).max(0.0))
+        (cx + 18.0, cy - 2.0, 76.0, 4.0)
     }
     /// 右下角播放队列弹窗：贴在底栏上方，右边缘和内容区对齐。
     pub(crate) fn queue_rect(&self) -> RECT {
@@ -365,13 +353,6 @@ impl Layout {
     }
     /// 子页面标题的起点（给返回键留出位置）
     pub(crate) fn settings_sub_title_x(&self) -> f32 { self.main_x + 46.0 }
-    /// 主题页的配色方块：每行 3 个
-    pub(crate) fn settings_theme_cell(&self, i: usize) -> RECT {
-        let cw = ((self.main_w - 24.0) / 3.0).min(190.0);
-        let col = (i % 3) as f32;
-        let row = (i / 3) as f32;
-        rect(self.main_x + 4.0 + col * (cw + 8.0), self.main_y + 92.0 + row * 116.0, cw, 104.0)
-    }
     /// 扫描音乐页：添加文件夹 / 重新扫描
     pub(crate) fn settings_add_btn(&self) -> RECT {
         rect(self.main_x + 4.0, self.main_y + 92.0, 168.0, 36.0)
@@ -394,10 +375,6 @@ impl Layout {
     }
     pub(crate) fn settings_max_scroll(&self, n: usize) -> f32 {
         (n as f32 * ROW_H - self.settings_list_h()).max(0.0)
-    }
-    /// 播放页：ReplayGain 开关
-    pub(crate) fn settings_rg_toggle(&self) -> RECT {
-        rect(self.main_x + 4.0, self.main_y + 92.0, (self.main_w - 8.0).min(460.0), 28.0)
     }
     /// 关闭窗口页：三选一的选项行（0 询问 / 1 最小化到托盘 / 2 直接退出）
     pub(crate) fn settings_close_opt(&self, i: usize) -> RECT {
@@ -528,10 +505,12 @@ impl Layout {
     /// 侧栏面板：**顶边从 side_y 开始**，不再 -6。原来 top=38 与标题条（0..44）重叠 6px，
     /// 滚动只脏 main 却连带重绘标题条，而且 elevate 的阴影画在面板外会逐帧叠加 → 标题闪。
     pub(crate) fn side_panel(&self) -> RECT {
-        rect(self.side_x - 6.0, self.side_y, self.side_w + 12.0, self.side_h + 6.0)
+        // 底边止于 bar_y：以前 +6 会伸进底栏，局部重绘时 bg_fill 把进度线擦掉
+        rect(self.side_x - 6.0, self.side_y, self.side_w + 12.0, self.side_h)
     }
     pub(crate) fn main_panel(&self) -> RECT {
-        rect(self.main_x - 6.0, self.main_y, self.main_w + 12.0, self.main_h + 6.0)
+        // 同上：main_h 已经到 bar_y，再 +6 就盖住了整条进度轨
+        rect(self.main_x - 6.0, self.main_y, self.main_w + 12.0, self.main_h)
     }
     pub(crate) fn bar_panel(&self) -> RECT {
         // 只脏底栏本身：以前向上多罩 24px，每 100ms 的进度刷新都会顺带重绘
@@ -555,6 +534,31 @@ impl Layout {
             (menu.right - menu.left) as f32 - 12.0,
             CTX_ITEM_H,
         )
+    }
+
+    /// 悬浮提示卡片：贴着锚点上方居中，左右/上边夹进客户区。
+    /// 宽度由文案测量得出，但不在这里量字（HDC 属于 UI 层）。
+    pub(crate) fn tip_card(&self, cx: f32, anchor_top: f32, w: f32, h: f32) -> RECT {
+        let x = (cx - w * 0.5).min(self.w - w - 8.0).max(8.0);
+        // 顶栏按钮上方没空间时翻到下方，别盖住按钮本身
+        let y = if anchor_top >= h + 18.0 { anchor_top - h - 10.0 } else { anchor_top + 18.0 };
+        rect(x, y.min(self.h - h - 8.0).max(4.0), w, h)
+    }
+
+    /// 进度拖拽的提示卡片：贴在进度线正上方、跟随预览位置。
+    pub(crate) fn tip_progress_card(&self, pct: f32, w: f32, h: f32) -> RECT {
+        let (px, py, pw, _) = self.progress();
+        self.tip_card(px + pw * pct.clamp(0.0, 1.0), py, w, h)
+    }
+
+    /// 音量拖拽的提示卡片：贴在横向滑轨**下方**、留在底栏内。
+    /// 卡片若越过底栏顶边就会脏到主面板，每帧重绘整张列表 → 拖动掉帧。
+    pub(crate) fn tip_vol_card(&self, w: f32, h: f32) -> RECT {
+        let (tx, ty, tw, th) = self.volume(true);
+        let cx = tx + tw * 0.5;
+        let x = (cx - w * 0.5).min(self.w - w - 8.0).max(8.0);
+        let y = (ty + th + 8.0).min(self.h - h - 6.0);
+        rect(x, y, w, h)
     }
 }
 

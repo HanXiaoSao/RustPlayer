@@ -124,6 +124,8 @@ pub(crate) unsafe fn paint_all(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut State,
     crate::ui::ctx::draw(g, hdc, s, l);
     // 关闭确认框是模态覆盖层，压在所有东西之上
     crate::ui::confirm::draw(g, hdc, s, l);
+    // 悬浮提示是最顶层：图标键说明 / 进度拖拽时间都由它统一出
+    crate::ui::tip::draw(g, hdc, s, l);
 }
 
 /// 面板级重绘裁剪：GDI 侧管 `fill_rect_gdi`，GDI+ 侧管 `elevate` / 圆角。
@@ -214,6 +216,8 @@ pub(crate) unsafe fn paint_panels(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut Sta
     if s.ctx.is_some() {
         crate::ui::ctx::draw(g, hdc, s, l);
     }
+    // 悬浮提示跨面板（图标键在底栏、卡片在其上方），放在所有面板之后画
+    crate::ui::tip::draw(g, hdc, s, l);
     acc
 }
 

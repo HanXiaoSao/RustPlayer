@@ -59,9 +59,11 @@ pub(crate) unsafe fn draw_search(g: *mut c_void, hdc: HDC, s: &State, l: &Layout
             break;
         }
         let ti = res[i];
+        // 搜索结果里的下标可能已被重扫删除：拿不到就跳过，不让 UI 线程 panic
+        let Some(track) = s.tracks.get(ti) else { continue };
         let y = top + i as f32 * l.row_h - scroll;
         track_row(g, hdc, &TrackRow {
-            track: &s.tracks[ti],
+            track,
             y,
             h: l.row_h,
             cols: (tx, ax, alx, right),
@@ -72,7 +74,7 @@ pub(crate) unsafe fn draw_search(g: *mut c_void, hdc: HDC, s: &State, l: &Layout
             held: s.pressed_row == Some(i),
             icon: RowIcon::None,
             index: i as u32 + 1,
-            thumb: s.albums.get(s.tracks[ti].album_idx)
+            thumb: s.albums.get(track.album_idx)
                 .and_then(|a| s.cache.thumbs.get(&a.key)),
         });
     }

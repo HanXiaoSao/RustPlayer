@@ -257,7 +257,9 @@ pub(crate) unsafe fn draw_icon(hdc: HDC, ch: char, cx: f32, cy: f32, size: f32, 
     if font == 0 { return false; }
     flush_gp();
     let old = SelectObject(hdc, font as *mut c_void);
-    SetTextColor(hdc, color);
+    // 图标调用方传 GDI+ ARGB (0xAARRGGBB)，SetTextColor 要 COLORREF (0x00BBGGRR)。
+    // 直接传会红蓝颠倒，深色调下尤其暗淡；文字函数传的本就是 COLORREF，不在这里转。
+    SetTextColor(hdc, ((color & 0xFF) << 16) | (color & 0xFF00) | ((color >> 16) & 0xFF));
     SetBkMode(hdc, 1);
     let wide = [ch as u16];
     let mut sz: SIZE = std::mem::zeroed();

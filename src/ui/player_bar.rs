@@ -10,14 +10,12 @@ use winapi::shared::windef::HDC;
 
 use crate::audio::Audio;
 use crate::layout::Layout;
-use crate::render::gfx::{
-    draw_icon, fill_round, glyph_disc, icon_slab, label, text_right_center_y,
-};
+use crate::render::gfx::{draw_icon, fill_round, glyph_disc, icon_slab, label};
 use crate::ui::icons;
 use crate::state::{PlayMode, State};
-use crate::theme::scale::{F_MD, F_SM, F_XS, W_REG, W_SEMI};
+use crate::theme::scale::{F_MD, F_SM, W_REG, W_SEMI};
 use crate::theme::{
-    c_faint, c_mute, c_text, g_accent, g_dim, g_hover_bg, g_line, g_mute, g_text,
+    c_mute, c_text, g_accent, g_dim, g_hover_bg, g_line, g_mute, g_text,
     ga, th,
 };
 use crate::ui::ids;
@@ -75,7 +73,9 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
     let hot_prog = s.hover_prog || s.prog_drag;
     let trk = if hot_prog { 5.0 } else { 3.0 };
     let ty = py + (ph - trk) * 0.5;
-    fill_round(g, px, ty, pw, trk, trk * 0.5, ga(if hot_prog { 40 } else { 26 }, th().text));
+    // 未播段必须是**看得见的实色**：以前用 26 alpha，加粗到 5px 也几乎透明，
+    // 只剩已播段显形，看着就是"中间粗、两边细"。
+    fill_round(g, px, ty, pw, trk, trk * 0.5, ga(255, th().line));
     if pct > 0.0 {
         let fw = (pw * pct).max(trk);
         fill_round(g, px, ty, fw, trk, trk * 0.5, ga(255, th().text));
@@ -85,11 +85,8 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
             fill_round(g, cx - r, ty + trk * 0.5 - r, r * 2.0, r * 2.0, r, ga(255, th().text));
         }
     }
-    // 时间贴进度线右端：居中会被 44px 播放钮压住半行字
-    if total > 0 {
-        let txt = format!("{}:{:02} / {}:{:02}", elapsed / 60, elapsed % 60, total / 60, total % 60);
-        text_right_center_y(hdc, &txt, l.w - 24.0, l.bar_y + 13.0, c_faint(), F_XS, W_REG);
-    }
+    // 进度时间平时不显示：点击/拖拽时由 ui::tip 的悬浮卡片接管，
+    // 避免常驻文字与贯穿式进度线抢视觉重心。
 
     draw_bar_art(g, hdc, s, l);
 
@@ -130,44 +127,37 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
     draw_icon(hdc, if playing { icons::PAUSE } else { icons::PLAY },
               pcx + if playing { 0.0 } else { 1.0 }, pcy, 18.0, fg);
 
-    // 右区：音量 / 队列。沉浸页由点左侧封面进入（底栏不再单占一键）
+    // 右区：音量（喇叭静音键 + 横向常驻滑轨） / 队列
+    let muted = a.shared.get_volume() <= 0.001;
     for (cx2, cy2, id, on) in [
-        { let (x, y) = l.vol_btn_c(); (x, y, ids::VOL_BTN, s.vol_open) },
+        { let (x, y) = l.vol_btn_c(); (x, y, ids::VOL_BTN, false) },
         { let (x, y) = l.list_btn_c(); (x, y, ids::QUEUE_POPUP, s.queue_open) },
     ] {
         let hot = s.hover_btn == id || s.pressed_btn == id;
         if hot || on { icon_slab(g, cx2, cy2, 32.0, 8.0, g_hover_bg()); }
-        let col = if on { g_accent() } else if hot { g_text() } else { g_mute() };
+        let col = if on { g_accent() } else if hot { g_text() } else if muted { g_dim() } else { g_mute() };
         let ch = match id {
-            ids::VOL_BTN => {
-                if a.shared.get_volume() <= 0.001 { icons::MUTE } else { icons::VOLUME }
-            }
+            ids::VOL_BTN => if muted { icons::MUTE } else { icons::VOLUME },
             _ => icons::PLAYLIST,
         };
         draw_icon(hdc, ch, cx2, cy2, 16.0, col);
     }
-
-    // 音量浮层：展开时在音量键上方画竖向细轨（弹层底色）
-    if s.vol_open {
-        let pop = l.vol_pop_rect();
-        let (x, y) = (pop.left as f32, pop.top as f32);
-        let (w, h) = ((pop.right - pop.left) as f32, (pop.bottom - pop.top) as f32);
-        fill_round(g, x, y, w, h, w * 0.5, ga(255, th().menu));
-    }
 }
 
-/// 音量竖向滑轨的滑块：只在浮层展开时画，绘制与命中同源。
+/// 音量横向轨：常驻在底栏右区，拖动时实时显示百分比（tooltip 在 ui/tip.rs）。
 pub(crate) unsafe fn draw_vol_live(g: *mut c_void, s: &State, a: &Audio, l: &Layout) {
-    if !s.vol_open { return; }
     let (tx, ty, tw, tht) = l.volume(true);
-    if tht <= 1.0 { return; }
+    if tw <= 1.0 { return; }
     let vol = a.shared.get_volume().clamp(0.0, 1.0);
-    let filled = tht * vol;
-    fill_round(g, tx, ty, tw, tht, tw * 0.5, ga(26, th().text));
-    fill_round(g, tx, ty + (tht - filled), tw, filled, tw * 0.5,
-               if s.vol_drag { g_accent() } else { ga(200, th().text) });
-    let ky = ty + (tht - filled);
-    fill_round(g, tx + tw * 0.5 - 8.0, ky - 8.0, 16.0, 16.0, 8.0,
+    let filled = tw * vol;
+    let r = tht * 0.5;
+    fill_round(g, tx, ty, tw, tht, r, ga(26, th().text));
+    if filled > 0.0 {
+        fill_round(g, tx, ty, filled, tht, r,
+                   if s.vol_drag { g_accent() } else { ga(200, th().text) });
+    }
+    let kx = tx + filled;
+    fill_round(g, kx - 6.0, ty + r - 6.0, 12.0, 12.0, 6.0,
                if s.vol_drag { g_accent() } else { g_text() });
 }
 
@@ -177,14 +167,13 @@ pub(crate) fn hit_artwork(_s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
     if x >= cx && x < cx + cs && y >= cy && y < cy + cs { h.btn = ids::BAR_ART; }
 }
 /// 底栏中部与右区：播放/上一首/下一首/模式/沉浸/音量/队列（覆盖式写入）。
-pub(crate) fn hit_transport(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
+pub(crate) fn hit_transport(_s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
     let dist = |cx: f32, cy: f32| ((x - cx) * (x - cx) + (y - cy) * (y - cy)).sqrt();
-    if s.vol_open {
-        let (tx, ty, tw, th) = l.volume(true);
-        if x >= tx - 14.0 && x <= tx + tw + 14.0 && y >= ty - 16.0 && y <= ty + th + 16.0 {
-            h.btn = ids::VOL_TRACK;
-            return;
-        }
+    // 横向音量轨常驻：命中带上下各扩 12，供拖拽与 tooltip 使用
+    let (tx, ty, tw, th) = l.volume(true);
+    if x >= tx - 8.0 && x <= tx + tw + 8.0 && y >= ty - 12.0 && y <= ty + th + 12.0 {
+        h.btn = ids::VOL_TRACK;
+        return;
     }
     let (sx, sy) = l.vol_btn_c();
     if dist(sx, sy) < 18.0 { h.btn = ids::VOL_BTN; return; }

@@ -1,5 +1,4 @@
 //! 自绘界面的命中协调器与四块面板的模块声明。
-pub(crate) mod artists;
 pub(crate) mod confirm;
 pub(crate) mod content;
 pub(crate) mod ctx;
@@ -16,6 +15,7 @@ pub(crate) mod search;
 pub(crate) mod selbar;
 pub(crate) mod settings;
 pub(crate) mod sidebar;
+pub(crate) mod tip;
 pub(crate) mod top_bar;
 use crate::layout::Layout;
 use crate::state::State;
@@ -37,9 +37,6 @@ pub(crate) struct Hit {
     pub(crate) queue_remove: Option<usize>,
     pub(crate) btn: u8,
     pub(crate) menu: Option<usize>,
-    /// 主题方案选择（设置→主题）。**不走 btn id**：按钮 id 已经快用完了，
-    /// 再分配一组必然撞号（上次 24..29 撞了 26 搜索框 / 28 文件夹折叠 / 29 定位）。
-    pub(crate) scheme: Option<usize>,
     /// 点了进度条时的相对位置（0..1）；由沉浸页命中写入
     pub(crate) prog: Option<f32>,
 }
@@ -51,7 +48,6 @@ pub(crate) struct Hit {
 pub(crate) fn hit_test(s: &State, l: &Layout, x: f32, y: f32) -> Hit {
     let mut h = Hit { nav: 0, row: None, heart: None, folder: None,
                      nav_folder: None, letter: None, queue_row: None, queue_remove: None, btn: 0, menu: None,
-                     scheme: None,
                      prog: None };
     // 关闭确认框是模态覆盖层：最先问它，点哪儿都不会穿透到底下控件
     if confirm::hit(s, l, x, y, &mut h) { return h; }

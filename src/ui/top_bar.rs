@@ -81,7 +81,7 @@ pub(crate) unsafe fn draw_titlebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
         draw_icon(hdc, icons::SEARCH, sx + 17.0, cy, 14.0,
                   if editing || shot { g_text() } else { g_mute() });
         // 占位提示自绘：跟着主题色走，深色下不会糊成一片
-        if !editing && unsafe { crate::edit_is_empty() } {
+        if !editing && unsafe { crate::search_edit::edit_is_empty() } {
             label(hdc, "搜索歌曲、歌手、专辑", sx + 32.0, cy, sw - 44.0,
                   c_faint(), F_MD, W_REG);
         }

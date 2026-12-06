@@ -43,12 +43,9 @@ pub(crate) const ALBUM_PLAY_ALL: u8 = 4;
 
 // ---- 设置页 -------------------------------------------------------------
 pub(crate) const SET_SCAN: u8 = 17;
-pub(crate) const SET_THEME: u8 = 18;
-pub(crate) const SET_PLAY: u8 = 19;
 pub(crate) const SET_CLOSE: u8 = 21;
 pub(crate) const SET_BACK: u8 = 23;
 pub(crate) const RESCAN: u8 = 22;
-pub(crate) const REPLAY_GAIN: u8 = 66;
 /// 关闭行为三选一：0 询问 / 1 托盘 / 2 退出
 pub(crate) const CLOSE_ASK: u8 = 56;
 pub(crate) const CLOSE_TRAY: u8 = 57;

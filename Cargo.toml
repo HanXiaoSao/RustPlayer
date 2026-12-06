@@ -27,6 +27,8 @@ winresource = "0.1"
 #   isomp4  .m4a/.mp4 容器（AAC + ALAC 都靠它解封装）
 #   wav    PCM
 #   ogg+vorbis  .ogg/.oga
+# 注意：symphonia 0.5/0.6 都还没有 Opus 解码器（只有容器封装），
+# 所以 .opus 不在支持列表里 —— 宁可扫描时跳过，也不要"能选但没声"。
 symphonia = { version = "0.5", default-features = false, features = ["flac", "alac", "mp3", "aac", "isomp4", "wav", "pcm", "ogg", "vorbis"] }
 cpal = "0.18"
 

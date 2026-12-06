@@ -17,7 +17,6 @@ use crate::ui::ids;
 
 // 拆出去的页面：对外 API 保持不变，调用方仍走 `content::draw_playlists` 等
 pub(crate) use crate::ui::library::{draw_album_list, draw_table_header, draw_track_list};
-pub(crate) use crate::ui::artists::draw_artists;
 pub(crate) use crate::ui::playlists::draw_playlists;
 
 /// 库头「播放全部」：标题右侧唯一的主操作键（模式切换只在底栏，不再重复出现）。
@@ -51,6 +50,11 @@ pub(crate) unsafe fn draw_play_all(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
 pub(crate) unsafe fn draw_header_controls(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     draw_play_all(g, hdc, s, l);
     // 视图切换已砍掉（只剩列表），控制行只留排序与播放全部
+    draw_sort_button(g, hdc, s, l);
+}
+
+/// 排序键：库头的独立组件，标题行与点击命中共用同一锚点。
+pub(crate) unsafe fn draw_sort_button(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     let b = l.sort_btn();
     let bhot = s.hover_btn == ids::SORT || s.menu_open;
     let bpress = s.pressed_btn == ids::SORT;
@@ -136,9 +140,9 @@ pub(crate) unsafe fn draw_main(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) 
     match s.view {
         View::Settings => draw_settings(g, hdc, s, l),
         View::Playlists => draw_playlists(g, hdc, s, l),
-        View::Artists => draw_artists(g, hdc, s, l),
-        View::Album(_) | View::Artist(_) | View::Playlist(_) | View::PlaylistAdd(_) =>
-            draw_track_list(g, hdc, s, l),
+        // 「歌手」与全部歌曲共用列表，默认按歌手排；布局与命中完全一致
+        View::Album(_) | View::Artists
+            | View::Playlist(_) | View::PlaylistAdd(_) => draw_track_list(g, hdc, s, l),
         // 只剩列表：专辑总览走自己的行绘制，其余走歌曲表
         _ => {
             if s.view == View::Albums {
@@ -348,12 +352,6 @@ pub(crate) fn hit_toolbar(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) ->
             if rect_hit(&l.pl_new_btn(), x, y) { h.btn = ids::PL_NEW; return true; }
             return false;
         }
-        // 歌手详情：返回键 + 播放全部；歌手总览没有头部按钮
-        View::Artist(_) => {
-            if rect_hit(&l.album_back_btn(), x, y) { h.btn = ids::PL_BACK; return true; }
-            if rect_hit(&l.pl_play_all_btn(), x, y) { h.btn = ids::PL_PLAY_ALL; return true; }
-            return false;
-        }
         _ => {}
     }}
     if !searching && matches!(s.view, View::Album(_)) {
@@ -362,7 +360,8 @@ pub(crate) fn hit_toolbar(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) ->
     }
 
     let has_header_controls = searching
-        || matches!(s.view, View::Library | View::AllSongs | View::Recent | View::Albums);
+        || matches!(s.view, View::Library | View::AllSongs | View::Recent
+                            | View::Albums | View::Artists);
     if has_header_controls
         && rect_hit(&l.sort_btn(), x, y) { h.btn = ids::SORT; }
     if s.menu_open && has_header_controls {
@@ -378,16 +377,15 @@ pub(crate) fn hit_mode(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bo
     // 队列页的头部操作全部禁用：队列顺序即待播顺序，不能被"播放全部/排序"改写
     let searching = !s.search_query.is_empty();
     if s.view == View::Queue && !searching { return false; }
-    // 歌单页 / 歌手页的播放全部在 hit_toolbar（自定义胶囊或干脆没有），这里不重复接
-    if !searching && matches!(s.view, View::Playlists | View::Playlist(_) | View::PlaylistAdd(_)
-                            | View::Artists | View::Artist(_)) {
+    // 歌单三页的播放全部在 hit_toolbar（自定义胶囊），这里不重复接
+    if !searching && matches!(s.view, View::Playlists | View::Playlist(_) | View::PlaylistAdd(_)) {
         return false;
     }
     // the play-all key is drawn on every content header, search results included
     if s.has_visible()
         && (!s.search_query.trim().is_empty()
-            || matches!(s.view, View::Library | View::AllSongs | View::Recent
-                              | View::Albums | View::Queue))
+            || matches!(s.view, View::Library | View::AllSongs | View::Artists
+                              | View::Recent | View::Albums | View::Queue))
         && rect_hit(&l.play_all_btn(), x, y)
     {
         h.btn = ids::PLAY_ALL;
@@ -400,9 +398,8 @@ pub(crate) fn hit_mode(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bo
 pub(crate) fn hit_az(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bool {
     // 队列页不画 A-Z（队列顺序不能被字母跳转打乱），命中也要一致
     if s.view == View::Queue { return false; }
-    // 歌单三页也不画 A-Z：顺序就是用户添加的顺序；歌手两页的行不是歌曲，同样关掉
-    if matches!(s.view, View::Playlists | View::Playlist(_) | View::PlaylistAdd(_)
-                        | View::Artists | View::Artist(_)) {
+    // 歌单三页也不画 A-Z：顺序就是用户添加的顺序
+    if matches!(s.view, View::Playlists | View::Playlist(_) | View::PlaylistAdd(_)) {
         return false;
     }
     // A-Z rail hugs the right edge of the content
@@ -465,22 +462,6 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
                     h.row = Some(i);
                     if (x - (right - 66.0)).abs() < 15.0 { h.heart = Some(i); }
                 }
-            }
-        }
-        return;
-    }
-
-    if s.view == View::Artists {
-        // 歌手总览：行高/行距与绘制共用 `pl_row*`，点一下进歌手详情
-        let top = l.pl_rows_top();
-        let n = s.artists.len();
-        let scroll = s.scroll_list.clamp(0.0, l.pl_max_scroll(n)).round();
-        if y >= top && x >= l.main_x - 4.0 && x < l.main_x + l.main_w {
-            for i in 0..n {
-                let mut r = l.pl_row(i);
-                r.top -= scroll as i32;
-                r.bottom -= scroll as i32;
-                if rect_hit(&r, x, y) { h.row = Some(i); break; }
             }
         }
         return;

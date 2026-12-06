@@ -14,7 +14,7 @@ use crate::render::gfx::{
     GdipCreatePen1, GdipDeletePath, GdipDeletePen, GdipDrawLine, GdipDrawPath,
 };
 use crate::state::State;
-use crate::theme::{c_dim, c_faint, c_mute, c_text, c_text2, control_fill, g_accent, g_dim, g_text, ga, hov, rgb, th};
+use crate::theme::{c_dim, c_faint, c_mute, c_text, c_text2, control_fill, g_accent, g_dim, g_text, ga, hov, th};
 use crate::ui::content::draw_empty_state;
 use crate::ui::list::row_backdrop;
 use crate::ui::scroll;
@@ -30,14 +30,17 @@ pub(crate) unsafe fn pl_pill(g: *mut c_void, hdc: HDC, r: RECT, label: &str,
                  else if hot { ga(255, th().text) }
                  else { ga(240, th().text) };
         fill_round(g, x, y, w, h, h * 0.5, bg);
+        // 胶囊上的字/图标一律用 on_accent：用 page 在两色主题下能凑巧可读，
+        // 但语义错位，主色一换就会看不见。
+        let fg = ga(255, th().on_accent);
         if w < 60.0 {
-            draw_icon(hdc, crate::ui::icons::PLAY, x + w * 0.5, y + h * 0.5, 13.0, ga(255, th().page));
+            draw_icon(hdc, crate::ui::icons::PLAY, x + w * 0.5, y + h * 0.5, 13.0, fg);
             return;
         }
-        draw_icon(hdc, crate::ui::icons::PLAY, x + 20.0, y + h * 0.5, 11.0, ga(255, th().page));
+        draw_icon(hdc, crate::ui::icons::PLAY, x + 20.0, y + h * 0.5, 11.0, fg);
         let tw = text_w(hdc, label, 11, 600) as f32;
         text_center_y(hdc, label, x + (w - tw) * 0.5 + 8.0, y + h * 0.5,
-                      rgb(th().page), 11, 600);
+                      crate::theme::rgb(th().on_accent), 11, 600);
     } else {
         fill_round(g, x, y, w, h, h * 0.5, control_fill(hot, press));
         let tw = text_w(hdc, label, 11, 400) as f32;
