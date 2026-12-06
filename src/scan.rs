@@ -55,13 +55,53 @@ impl Progress {
     }
 }
 
+/// 结构性问题计数：只统计"目录树没枚举完整"。
+/// 与 `Outcome::errors`（元数据解析失败）性质不同——后者不该阻止删除同步。
+/// 根路径不存在 / 不可访问 / 不是目录，也计入 `read_dir`（根枚举失败）。
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) struct ScanIssues {
+    pub(crate) read_dir: usize,
+    pub(crate) iter: usize,
+    pub(crate) file_type: usize,
+    pub(crate) depth: usize,
+}
+
+impl ScanIssues {
+    fn merge(&mut self, other: ScanIssues) {
+        self.read_dir += other.read_dir;
+        self.iter += other.iter;
+        self.file_type += other.file_type;
+        self.depth += other.depth;
+    }
+
+    fn total(self) -> usize {
+        self.read_dir + self.iter + self.file_type + self.depth
+    }
+
+    /// 给 `State.notice` 用的一行摘要，不新造 UI。
+    pub(crate) fn summary(self) -> String {
+        format!("{} 个目录不可读 / {} 项枚举失败 / {} 次类型查询失败 / {} 处深度截断",
+                self.read_dir, self.iter, self.file_type, self.depth)
+    }
+}
+
+/// 枚举的完整性报告：`files` 是本次子树新收集到的文件数。
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) struct ScanReport {
+    pub(crate) files: usize,
+    pub(crate) issues: ScanIssues,
+}
+
 /// 扫描结果。`removed` 存**路径**而不是下标：下标重映射是 UI 线程的事。
+/// `complete` 为 false 时，`found` 只是"能看到的一部分"，绝不能据此生成删除计划。
 pub(crate) struct Outcome {
     pub(crate) added: Vec<Track>,
     pub(crate) updated: Vec<Track>,
     pub(crate) removed: HashSet<String>,
     pub(crate) errors: usize,
     pub(crate) cancelled: bool,
+    pub(crate) complete: bool,
+    pub(crate) issues: ScanIssues,
 }
 
 /// 起一个一次性扫描线程。调用方把 `Receiver` 存进 `State`，每帧 `try_recv`。
@@ -80,26 +120,51 @@ pub(crate) fn spawn(paths: Vec<String>, known: Vec<String>) -> (Arc<Progress>, R
 
 /// 深度优先收集音频文件。`DirEntry::file_type` 不跟随 reparse point，
 /// 所以指回上层的 junction 不会造成死循环；深度上限是第二道保险。
-pub(crate) fn collect_audio(dir: &Path, out: &mut Vec<String>, depth: u32, progress: &Progress) {
-    if depth > 16 || progress.cancelled() {
-        return;
+pub(crate) fn collect_audio(dir: &Path, out: &mut Vec<String>, depth: u32,
+                            progress: &Progress) -> ScanReport {
+    let before = out.len();
+    let mut issues = ScanIssues::default();
+    if depth > 16 {
+        issues.depth += 1;
+        return ScanReport { files: 0, issues };
     }
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.flatten() {
-        if progress.cancelled() {
-            return;
+    if progress.cancelled() {
+        return ScanReport { files: 0, issues };
+    }
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(_) => {
+            issues.read_dir += 1;
+            return ScanReport { files: 0, issues };
         }
-        let p = e.path();
-        let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        if is_dir {
-            collect_audio(&p, out, depth + 1, progress);
+    };
+    for e in rd {
+        if progress.cancelled() {
+            return ScanReport { files: out.len() - before, issues };
+        }
+        // 目录项迭代错误必须计数：flatten() 会把它当成"这一项不存在"，
+        // 于是 found 少一截，后面的删除计划就可能删掉真实存在的歌。
+        let e = match e {
+            Ok(e) => e,
+            Err(_) => { issues.iter += 1; continue; }
+        };
+        // file_type 不跟随 reparse point：指向别处的 junction / symlink 不会被当目录递归，
+        // 这是刻意策略（避免环与跨盘扫飞），不算错误。这里只把"查询失败"当错误。
+        let ft = match e.file_type() {
+            Ok(ft) => ft,
+            Err(_) => { issues.file_type += 1; continue; }
+        };
+        if ft.is_dir() {
+            let sub = collect_audio(&e.path(), out, depth + 1, progress);
+            issues.merge(sub.issues);
             continue;
         }
-        let p_str = p.to_string_lossy();
+        let p_str = e.path().to_string_lossy().to_string();
         if is_supported(&p_str) {
-            out.push(p_str.to_string());
+            out.push(p_str);
         }
     }
+    ScanReport { files: out.len() - before, issues }
 }
 
 /// `path` 是否落在本次扫描覆盖的目录（或单文件）下。
@@ -127,6 +192,8 @@ pub(crate) fn run(paths: &[String], known: &[String], progress: &Progress) -> Ou
         removed: HashSet::new(),
         errors: 0,
         cancelled: false,
+        complete: false,
+        issues: ScanIssues::default(),
     };
 
     // 1) 先枚举文件：总量准了进度条才准，枚举本身不解析元数据
@@ -134,9 +201,15 @@ pub(crate) fn run(paths: &[String], known: &[String], progress: &Progress) -> Ou
     for p in paths {
         let path = Path::new(p);
         if path.is_dir() {
-            collect_audio(path, &mut files, 0, progress);
-        } else if is_supported(p) {
+            let report = collect_audio(path, &mut files, 0, progress);
+            out.issues.merge(report.issues);
+        } else if path.is_file() && is_supported(p) {
+            // 单文件根目录是合法输入
             files.push(p.clone());
+        } else {
+            // 盘未挂载 / 路径不存在 / 指向的不是音频文件：这不是"里面没有歌"，
+            // 而是"这次没看全"，必须阻止删除同步。
+            out.issues.read_dir += 1;
         }
         if progress.cancelled() {
             // 枚举没走完就取消：`found` 不完整，绝对不能据此删歌
@@ -144,6 +217,7 @@ pub(crate) fn run(paths: &[String], known: &[String], progress: &Progress) -> Ou
             return out;
         }
     }
+    out.complete = out.issues.total() == 0;
     files.sort();
     files.dedup();
     progress.total.store(files.len(), Ordering::Relaxed);
@@ -157,6 +231,7 @@ pub(crate) fn run(paths: &[String], known: &[String], progress: &Progress) -> Ou
     for (i, f) in files.iter().enumerate() {
         if progress.cancelled() {
             out.cancelled = true;
+            out.complete = false;
             break;
         }
         progress.done.store(i + 1, Ordering::Relaxed);
@@ -206,11 +281,14 @@ pub(crate) fn run(paths: &[String], known: &[String], progress: &Progress) -> Ou
         }
     }
 
-    // 3) 删除：取消时不删（枚举虽然完整，但用户可能只想停下看看）
-    if !out.cancelled {
+    // 3) 删除：取消或枚举不完整都不删。found 残缺时"没找到"不等于"被删了"——
+    //    移动硬盘未挂载就会让整棵子树消失，生成删除计划 = 直接清空曲库。
+    if !out.cancelled && out.complete {
         out.removed = planned_removals(known, &found, paths);
     }
-    if dirty || !out.removed.is_empty() {
+    // 同理：不完整的 found 也不能写回 scan.bin，否则下次启动会把"看不见"当成"已删除"。
+    // 已解析成功的新曲仍留在 out.added 里，UI 照常入库。
+    if !cfg!(test) && out.complete && (dirty || !out.removed.is_empty()) {
         crate::scan_cache::save(&cache, &found);
     }
     out
@@ -260,5 +338,100 @@ mod tests {
         p.done.store(3, Ordering::Relaxed);
         assert!((p.ratio() - 0.75).abs() < 1e-6);
         assert_eq!(p.counts(), (3, 4));
+    }
+
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicUsize;
+    static TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+    /// 每个测试独立目录，不碰用户的曲库与 test_flac100。
+    fn tmp_root(tag: &str) -> PathBuf {
+        let n = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!(
+            "rustplayer_scan_{}_{}_{}", tag, std::process::id(), n));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn complete_scan_still_removes_missing_files() {
+        let root = tmp_root("complete");
+        let gone = root.join("gone.flac").to_string_lossy().to_string();
+        let out = run(&[root.to_string_lossy().to_string()], std::slice::from_ref(&gone), &Progress::default());
+        assert!(out.complete);
+        assert!(!out.cancelled);
+        assert_eq!(out.issues.total(), 0);
+        assert_eq!(out.removed.len(), 1);
+        assert!(out.removed.contains(&gone));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn missing_root_is_incomplete_and_never_removes() {
+        let root = tmp_root("missing");
+        let root_s = root.to_string_lossy().to_string();
+        let known = root.join("a.flac").to_string_lossy().to_string();
+        let _ = fs::remove_dir_all(&root); // 模拟移动硬盘未挂载
+        let out = run(&[root_s], &[known], &Progress::default());
+        assert!(!out.complete);
+        assert_eq!(out.issues.read_dir, 1);
+        assert!(out.removed.is_empty());
+    }
+
+    #[test]
+    fn read_dir_failure_is_counted_not_swallowed() {
+        let root = tmp_root("rd");
+        let file = root.join("not_a_dir.flac");
+        fs::write(&file, b"x").unwrap();
+        let mut found = Vec::new();
+        let report = collect_audio(&file, &mut found, 0, &Progress::default());
+        assert_eq!(report.files, 0);
+        assert_eq!(report.issues.read_dir, 1);
+        assert!(found.is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn depth_truncation_is_incomplete_and_never_removes() {
+        let root = tmp_root("depth");
+        let mut nested = root.clone();
+        for _ in 0..18 {
+            nested = nested.join("d");
+            fs::create_dir_all(&nested).unwrap();
+        }
+        let known = nested.join("old.flac").to_string_lossy().to_string();
+        let out = run(&[root.to_string_lossy().to_string()], &[known], &Progress::default());
+        assert!(!out.complete);
+        assert!(out.issues.depth > 0);
+        assert!(out.removed.is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn metadata_failure_does_not_break_completeness_or_remove() {
+        let root = tmp_root("meta");
+        let f = root.join("bad.flac");
+        fs::write(&f, b"not a flac").unwrap();
+        let known = f.to_string_lossy().to_string();
+        let out = run(&[root.to_string_lossy().to_string()], std::slice::from_ref(&known), &Progress::default());
+        assert!(out.complete);
+        assert_eq!(out.issues.total(), 0);
+        assert!(out.removed.is_empty()); // 枚举完整，这一首"看得见"就不能删
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cancelled_scan_never_removes() {
+        let root = tmp_root("cancel");
+        let known = root.join("a.flac").to_string_lossy().to_string();
+        let p = Progress::default();
+        p.cancel();
+        let out = run(&[root.to_string_lossy().to_string()], &[known], &p);
+        assert!(out.cancelled);
+        assert!(!out.complete);
+        assert!(out.removed.is_empty());
+        let _ = fs::remove_dir_all(&root);
     }
 }

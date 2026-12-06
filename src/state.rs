@@ -1653,6 +1653,9 @@ impl State {
             Ok(out) => {
                 self.scan = None;
                 crate::scan::ACTIVE.store(false, std::sync::atomic::Ordering::Relaxed);
+                if !out.complete && !out.cancelled {
+                    self.notice = Some(format!("扫描不完整，已跳过删除同步：{}", out.issues.summary()));
+                }
                 Some(out)
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => None,
