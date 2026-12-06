@@ -195,8 +195,8 @@ impl Conv {
         } else {
             // 刻意降级：布局认不出（或输出多于 2 声道）时按平面位置一对一，
             // 不猜位标志。这不是"静默错映射"，而是明确记录的兜底路径。
-            for o in 0..ch {
-                if o < src_ch { map[o].push((o, 1.0)); }
+            for (o, row) in map.iter_mut().enumerate() {
+                if o < src_ch { row.push((o, 1.0)); }
             }
         }
         // 每行独立归一化 gain = 1/sqrt(Σc²)，避免满幅输入削波；不用 clamp。
