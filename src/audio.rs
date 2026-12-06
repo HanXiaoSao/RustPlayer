@@ -13,7 +13,8 @@ use std::thread;
 
 use crate::audio_ring::{capacity_for, Ring};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use symphonia::core::audio::{AudioBufferRef, Channels, Signal};
+use symphonia::core::audio::{AudioBuffer, AudioBufferRef, Channels, Signal};
+use symphonia::core::sample::{i24, u24, Sample};
 use symphonia::core::codecs::DecoderOptions;
 use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo};
 use symphonia::core::io::MediaSourceStream;
@@ -149,6 +150,35 @@ struct Conv {
     pos: f64,
     base: usize,
     hist: Vec<f32>,
+}
+
+// ---- 样本格式归一（纯函数，便于单测）-----------------------------------
+// u* 是偏移二进制：中点 = 0；i24 的 i32 后端可能没做符号扩展，显式补一次。
+#[inline] fn s8_f32(v: i8) -> f32 { v as f32 / 128.0 }
+#[inline] fn u8_f32(v: u8) -> f32 { (v as f32 - 128.0) / 128.0 }
+#[inline] fn s16_f32(v: i16) -> f32 { v as f32 / 32_768.0 }
+#[inline] fn u16_f32(v: u16) -> f32 { (v as f32 - 32_768.0) / 32_768.0 }
+#[inline]
+fn s24_f32(v: i24) -> f32 {
+    // 后端是 i32，但只有低 24 位有效；先取低 24 位再按符号位扩展
+    let raw = (v.0 as u32) & 0x00FF_FFFF;
+    let x = if raw & 0x0080_0000 != 0 { (raw | 0xFF00_0000) as i32 } else { raw as i32 };
+    x as f32 / 8_388_608.0
+}
+#[inline] fn u24_f32(v: u24) -> f32 { (v.0 as f32 - 8_388_608.0) / 8_388_608.0 }
+#[inline] fn s32_f32(v: i32) -> f32 { v as f32 / 2_147_483_648.0 }
+#[inline] fn u32_f32(v: u32) -> f32 { (v as f64 - 2_147_483_648.0) as f32 / 2_147_483_648.0 }
+#[inline] fn f64_f32(v: f64) -> f32 { v as f32 }
+
+/// 平面数据 → 交错 f32。`T` 都是 Copy 的数值/样本类型。
+fn flatten<T: Sample + Copy>(buf: &AudioBuffer<T>, chans: usize, f: fn(T) -> f32, out: &mut Vec<f32>) {
+    let frames = buf.frames();
+    let planes = buf.planes();
+    let planes = planes.planes();
+    out.reserve(frames * chans);
+    for i in 0..frames {
+        for plane in planes.iter().take(chans) { out.push(f(plane[i])); }
+    }
 }
 
 /// 一次回调是否记 1 次欠载：
@@ -384,42 +414,19 @@ pub(crate) fn decoder_thread(rx: Receiver<String>, shared: Arc<Shared>,
             let decoded = match decoder.decode(&packet) { Ok(d) => d, Err(_) => continue };
             let chans = decoded.spec().channels.count();
             pcm.clear();
+            // 所有 symphonia 样本格式都归一到 f32；不再有 `_ => continue`
+            // 静默丢整包（那会表现为"能播但没声/进度不走"）。
             match decoded {
-                AudioBufferRef::S32(buf) => {
-                    let b = buf.as_ref();
-                    let frames = b.frames();
-                    let planes = b.planes();
-                    let planes = planes.planes();
-                    pcm.reserve(frames * chans);
-                    for i in 0..frames {
-                        for plane in planes.iter().take(chans) {
-                            pcm.push(plane[i] as f32 / 2_147_483_648.0);
-                        }
-                    }
-                }
-                AudioBufferRef::S16(buf) => {
-                    let b = buf.as_ref();
-                    let frames = b.frames();
-                    let planes = b.planes();
-                    let planes = planes.planes();
-                    pcm.reserve(frames * chans);
-                    for i in 0..frames {
-                        for plane in planes.iter().take(chans) {
-                            pcm.push(plane[i] as f32 / 32_768.0);
-                        }
-                    }
-                }
-                AudioBufferRef::F32(buf) => {
-                    let b = buf.as_ref();
-                    let frames = b.frames();
-                    let planes = b.planes();
-                    let planes = planes.planes();
-                    pcm.reserve(frames * chans);
-                    for i in 0..frames {
-                        for plane in planes.iter().take(chans) { pcm.push(plane[i]); }
-                    }
-                }
-                _ => continue,
+                AudioBufferRef::U8(buf) => flatten(buf.as_ref(), chans, u8_f32, &mut pcm),
+                AudioBufferRef::U16(buf) => flatten(buf.as_ref(), chans, u16_f32, &mut pcm),
+                AudioBufferRef::U24(buf) => flatten(buf.as_ref(), chans, u24_f32, &mut pcm),
+                AudioBufferRef::U32(buf) => flatten(buf.as_ref(), chans, u32_f32, &mut pcm),
+                AudioBufferRef::S8(buf) => flatten(buf.as_ref(), chans, s8_f32, &mut pcm),
+                AudioBufferRef::S16(buf) => flatten(buf.as_ref(), chans, s16_f32, &mut pcm),
+                AudioBufferRef::S24(buf) => flatten(buf.as_ref(), chans, s24_f32, &mut pcm),
+                AudioBufferRef::S32(buf) => flatten(buf.as_ref(), chans, s32_f32, &mut pcm),
+                AudioBufferRef::F32(buf) => flatten(buf.as_ref(), chans, |v| v, &mut pcm),
+                AudioBufferRef::F64(buf) => flatten(buf.as_ref(), chans, f64_f32, &mut pcm),
             }
             res.clear();
             conv.feed(&pcm, chans, &mut res);
@@ -651,6 +658,22 @@ mod tests {
             * std::f32::consts::FRAC_1_SQRT_2;
         assert!((l - expected).abs() < 1e-3, "left={l}");
         assert!((r - expected).abs() < 1e-3, "right={r}");
+    }
+
+    #[test]
+    fn unsigned_eight_bit_is_offset_binary() {
+        assert_eq!(u8_f32(128), 0.0);
+        assert!((u8_f32(255) - 127.0 / 128.0).abs() < 1e-6);
+        assert_eq!(u8_f32(0), -1.0);
+    }
+
+    #[test]
+    fn signed_24_bit_is_sign_extended_and_scaled() {
+        assert_eq!(s24_f32(i24(0)), 0.0);
+        assert!((s24_f32(i24(8_388_607)) - 1.0).abs() < 1e-6);
+        assert_eq!(s24_f32(i24(-8_388_608)), -1.0);
+        // 后端 i32 未符号扩展的 0xFFFFFF 必须还原成 -1
+        assert_eq!(s24_f32(i24(0x00FF_FFFF)), -1.0);
     }
 
     #[test]
