@@ -17,7 +17,8 @@ use crate::render::gfx::{
 };
 use crate::state::State;
 use crate::theme::{
-    argb, c_mute, c_on_accent, c_text, c_text2, control_fill, g_accent, g_bar, g_dim, ga, hov, th,
+    argb, c_mute, c_on_accent, c_text, c_text2, control_fill, g_accent, g_panel, g_text2, ga,
+    hov, th,
 };
 use crate::ui::Hit;
 
@@ -39,7 +40,7 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     let (cx, cy) = (c.left as f32, c.top as f32);
     let (cw, ch) = ((c.right - c.left) as f32, (c.bottom - c.top) as f32);
     elevate(g, cx, cy, cw, ch, 14.0, Level::Raised);
-    fill_round(g, cx, cy, cw, ch, 14.0, g_bar());
+    fill_round(g, cx, cy, cw, ch, 14.0, g_panel());
 
     // 标题
     text(hdc, "退出 RustPlayer？", (cx + 20.0) as i32, (cy + 22.0) as i32, c_text(), 16, 700);
@@ -85,7 +86,7 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
             // 次要动作：描边胶囊
             fill_round(g, rx, ry, rw, rh, rh * 0.5, control_fill(hot, press));
             let mut p: *mut c_void = ptr::null_mut();
-            if GdipCreatePen1(if hot { g_dim() } else { hov(60) }, 1.2, 2, &mut p) == 0
+            if GdipCreatePen1(if hot { g_text2() } else { hov(60) }, 1.2, 2, &mut p) == 0
                 && !p.is_null() {
                 let path = crate::render::gfx::rounded_path(rx + 0.5, ry + 0.5,
                                                             rw - 1.0, rh - 1.0, rh * 0.5);

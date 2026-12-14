@@ -248,9 +248,9 @@ if h.btn == ids::THEME {
     unsafe { InvalidateRect(ch, ptr::null(), 0); }
     return;
 }
-if h.btn == ids::IMM_CORNER || h.btn == ids::BAR_ART {
-    // 9/14 标题栏与封面，37 底栏纯净按钮：都切沉浸歌词页
-    s.immersive = if h.btn == ids::BAR_ART { true } else { !s.immersive };
+if h.btn == ids::BAR_ART {
+    // 点底栏封面 = 进入沉浸页
+    s.immersive = true;
     if s.immersive { s.queue_open = false; }
     if s.immersive {
         s.lrc_y = -(s.lrc_idx.max(0) as f32) * LYR_SLOT;
@@ -654,11 +654,6 @@ if let Some(li) = h.letter {
 } else if h.btn == ids::LOCATE {
     locate_current(&mut s, &l);
     redraw_main = true;
-} else if h.btn == ids::ALBUM_BACK {
-    // 专辑页返回：回到进来时的那个列表（本地音乐/专辑/我喜欢…）
-    let back = s.album_origin;
-    s.set_view(back);
-    redraw_main = true; redraw_side = true;
 } else if h.nav == 4 {
     // 播放队列页
     s.queue_open = false;
@@ -888,7 +883,6 @@ else if h.btn == ids::PLAY {
         } else if s.view == View::Albums {
             // 专辑总览：行号就是 album_order 的下标，点行进专辑页
             if let Some(&ai) = s.album_order.get(ri) {
-                s.album_origin = s.view;
                 s.set_view(View::Album(ai));
             }
             redraw_main = true;

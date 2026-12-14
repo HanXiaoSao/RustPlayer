@@ -9,7 +9,7 @@ use crate::layout::{rect_hit, Layout};
 use crate::render::elevate::{elevate, Level};
 use crate::render::gfx::{label, fill_round, text_center_y, text_w};
 use crate::state::State;
-use crate::theme::{c_dim, c_text, control_fill, g_bar, hov};
+use crate::theme::{c_text, c_text2, control_fill, g_panel, hov};
 use crate::ui::Hit;
 
 /// 动作按钮的 id 基址：60 下一首播放 / 61 加入队列 / 62 取消（收藏已移除）
@@ -22,7 +22,7 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     let (x, y) = (b.left as f32, b.top as f32);
     let (w, h) = ((b.right - b.left) as f32, (b.bottom - b.top) as f32);
     elevate(g, x, y, w, h, 22.0, Level::Raised);
-    fill_round(g, x, y, w, h, 22.0, g_bar());
+    fill_round(g, x, y, w, h, 22.0, g_panel());
 
     let cy = y + h * 0.5;
     let cnt = format!("已选 {} 首", s.sel_count());
@@ -33,14 +33,16 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
         let id = BTN_BASE + i as u8;
         let hot = s.hover_btn == id;
         let press = s.pressed_btn == id;
-        // 取消给一层更淡的底，避免和"执行动作"混为一谈
-        let bg = if i == 3 && !hot && !press { hov(8) } else { control_fill(hot, press) };
+        // 最后一个动作是「取消」：给一层更淡的底，避免和"执行动作"混为一谈。
+        // 旧代码写的是 `i == 3`，而 LABELS 只有 3 项（下标 0..=2），这个分支永远不成立。
+        let is_cancel = i + 1 == LABELS.len();
+        let bg = if is_cancel && !hot && !press { hov(8) } else { control_fill(hot, press) };
         let (rx, ry) = (r.left as f32, r.top as f32);
         let (rw, rh) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
         fill_round(g, rx, ry, rw, rh, rh * 0.5, bg);
         let tw = text_w(hdc, name, 11, 400) as f32;
         text_center_y(hdc, name, rx + (rw - tw) * 0.5, ry + rh * 0.5,
-                      if hot { c_text() } else { c_dim() }, 11, 400);
+                      if hot { c_text() } else { c_text2() }, 11, 400);
     }
 }
 

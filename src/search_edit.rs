@@ -27,7 +27,7 @@ use winapi::um::winuser::{
 use crate::app::wide;
 use crate::layout::Layout;
 use crate::render::gfx::font_for;
-use crate::theme::{c_faint, rgb, search_bg};
+use crate::theme::{c_mute, rgb, search_bg};
 use crate::{CANVAS_HWND, MAIN_HWND};
 // ---------------------------------------------------------------------------
 // 共享状态：搜索框 / 改名的全部静态量都住在这里，和它们的唯一使用方同文件。
@@ -99,7 +99,7 @@ unsafe fn paint_placeholder(hwnd: HWND) {
         SelectObject(hdc, font as *mut c_void)
     };
     SetBkMode(hdc, 1); // TRANSPARENT
-    SetTextColor(hdc, c_faint());
+    SetTextColor(hdc, c_mute());
     let wide: Vec<u16> = PLACEHOLDER.encode_utf16().collect();
     let mut r = RECT { left: rc.left, top: rc.top, right: rc.right, bottom: rc.bottom };
     DrawTextW(hdc, wide.as_ptr(), wide.len() as i32, &mut r,

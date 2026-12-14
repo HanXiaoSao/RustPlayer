@@ -220,7 +220,6 @@ fn main() {
         hist_back: Vec::new(), hist_fwd: Vec::new(),
         accent_idx: cfg.accent, device_rate: 0, device_ch: 0, playing: false,
         rows: Vec::new(), row_y: Vec::new(), row_ord: Vec::new(), rows_h: 0.0,
-        album_origin: View::Library,
         hover_folder: None, hover_nav_folder: None,
         album_order: Vec::new(),
         az: [false; 27],

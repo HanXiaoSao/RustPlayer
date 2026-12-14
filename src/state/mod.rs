@@ -151,7 +151,6 @@ pub(crate) struct State {
     pub(crate) current: Option<usize>,
     pub(crate) view: View,
     /// 从哪个视图进的专辑页；返回键回到原地，而不是一律回本地音乐
-    pub(crate) album_origin: View,
     /// track indices of the current view, rebuilt when the view changes
     pub(crate) order: Vec<usize>,
     /// 列表行模型：每首歌一行，行首序号与它一一对应

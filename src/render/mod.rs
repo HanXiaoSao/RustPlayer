@@ -15,7 +15,7 @@ use crate::render::gfx::{
 };
 use crate::layout::{Layout, TITLE_H};
 use crate::state::State;
-use crate::theme::c_page;
+use crate::theme::c_bg;
 use crate::ui::content::draw_main;
 use crate::ui::immersive::{ImmBg, draw_immersive};
 use crate::ui::player_bar::{draw_bar_chrome, draw_vol_live};
@@ -29,7 +29,7 @@ use crate::ui::top_bar::draw_titlebar;
 unsafe fn bg_fill(bb: HDC, x: i32, y: i32, w: i32, h: i32) {
     // 扁平化：整窗只有一个底色。不再按封面取色做渐变——
     // 那是"画中画"观感的另一半来源，也让表头/侧栏的局部重绘永远对不齐。
-    fill_rect_gdi(bb, x, y, w, h, c_page());
+    fill_rect_gdi(bb, x, y, w, h, c_bg());
 }
 
 // ---------------------------------------------------------------------------

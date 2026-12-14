@@ -157,7 +157,7 @@ pub(crate) unsafe fn fade_overlay(g: *mut c_void, x: f32, y: f32, w: f32, h: f32
     if a == 0 {
         return;
     }
-    fill_round(g, x, y, w, h, 0.0, crate::theme::ga(a, crate::theme::th().page));
+    fill_round(g, x, y, w, h, 0.0, crate::theme::ga(a, crate::theme::th().bg));
 }
 
 thread_local! {

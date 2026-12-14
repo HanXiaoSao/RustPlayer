@@ -41,7 +41,7 @@ pub(crate) const COL_GAP: f32 = 12.0;
 pub(crate) const SIDE_MAX: f32 = 244.0;
 pub(crate) const SIDE_MIN: f32 = 180.0;
 
-/// 兼容旧名
+/// 顶栏高度别名：`render::mod::bg_fill` 按整窗铺标题带时用这个名字。
 pub(crate) const TITLE_H: f32 = TOPBAR_H;
 
 #[derive(Clone, Copy)]
@@ -817,9 +817,6 @@ pub(crate) fn rect_hit(r: &RECT, x: f32, y: f32) -> bool {
     x >= r.left as f32 && x < r.right as f32 && y >= r.top as f32 && y < r.bottom as f32
 }
 
-// ---------------------------------------------------------------------------
-// 过渡垫片：旧模块仍在引用这些锚点，重写完成后删除。
-// ---------------------------------------------------------------------------
 #[cfg(test)]
 mod tests {
     use super::*;

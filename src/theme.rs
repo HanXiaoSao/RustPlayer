@@ -1,7 +1,7 @@
 //! 设计令牌唯一出口：色板 / 字号 / 圆角 / 阴影 / 透明度。
 //!
-//! 新界面一律使用 `bg/side/panel/t1..t3/accent` 这组语义令牌；
-//! 旧界面尚未迁移完的字段与函数保留为过渡垫片，迁移结束后统一删除。
+//! 全部界面统一使用 `bg/side/panel/t1..t3/accent` 这组语义令牌，没有第二套颜色。
+//! 文字色出口是 `c_*`（COLORREF），填充/描边出口是 `g_*`（ARGB）——两者不能混用。
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 // ARGB packer for GDI+ (alpha first).
@@ -15,26 +15,24 @@ pub(crate) const fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
 
 pub(crate) mod scale {
     // 圆角
-    #[allow(dead_code)] pub(crate) const R_XS: f32 = 4.0;
-    #[allow(dead_code)] pub(crate) const R_SM: f32 = 6.0;
+    pub(crate) const R_SM: f32 = 6.0;
     pub(crate) const R_MD: f32 = 8.0;
-    #[allow(dead_code)] pub(crate) const R_LG: f32 = 12.0;
-    #[allow(dead_code)] pub(crate) const R_XL: f32 = 14.0;
-    #[allow(dead_code)] pub(crate) const R_2XL: f32 = 16.0;
-    #[allow(dead_code)] pub(crate) const R_PILL: f32 = 99.0;
+    pub(crate) const R_LG: f32 = 12.0;
+    pub(crate) const R_XL: f32 = 14.0;
+    pub(crate) const R_2XL: f32 = 16.0;
 
     // 字号阶梯（小于 11 在 ClearType 下会发虚）
-    #[allow(dead_code)] pub(crate) const F_10: i32 = 10;
+    pub(crate) const F_10: i32 = 10;
     pub(crate) const F_XS: i32 = 11;
     pub(crate) const F_SM: i32 = 12;
     pub(crate) const F_MD: i32 = 13;
-    #[allow(dead_code)] pub(crate) const F_LG: i32 = 14;
-    #[allow(dead_code)] pub(crate) const F_XL: i32 = 16;
-    #[allow(dead_code)] pub(crate) const F_2XL: i32 = 17;
-    #[allow(dead_code)] pub(crate) const F_3XL: i32 = 20;
-    #[allow(dead_code)] pub(crate) const F_4XL: i32 = 23;
-    #[allow(dead_code)] pub(crate) const F_HERO: i32 = 25;
-    #[allow(dead_code)] pub(crate) const F_DETAIL: i32 = 34;
+    pub(crate) const F_LG: i32 = 14;
+    pub(crate) const F_XL: i32 = 16;
+    pub(crate) const F_2XL: i32 = 17;
+    pub(crate) const F_3XL: i32 = 20;
+    pub(crate) const F_4XL: i32 = 23;
+    pub(crate) const F_HERO: i32 = 25;
+    pub(crate) const F_DETAIL: i32 = 34;
     /// 沉浸页：歌名 / 当前歌词 / 邻近歌词 / 其他歌词
     pub(crate) const F_IMM_TITLE: i32 = 21;
     pub(crate) const F_LYRIC_CUR: i32 = 23;
@@ -46,7 +44,6 @@ pub(crate) mod scale {
     pub(crate) const W_MED: i32 = 500;
     pub(crate) const W_SEMI: i32 = 600;
     pub(crate) const W_BOLD: i32 = 700;
-    #[allow(dead_code)] pub(crate) const W_HEAVY: i32 = 800;
 }
 
 // ---------------------------------------------------------------------------
@@ -84,17 +81,13 @@ pub(crate) struct Theme {
     pub(crate) close_hover: (u8, u8, u8),
     pub(crate) chip_a: u8,
 
-    // ---- 旧字段垫片（迁移完成后删除） ----
-    pub(crate) page: (u8, u8, u8),
-    pub(crate) bar: (u8, u8, u8),
+    // ---- 语义令牌之外仍然独立的几项 ----
+    /// 滚动条滑块（空闲 / 悬停）：与任何文字色都不同，单独一组。
     pub(crate) scroll: (u8, u8, u8),
     pub(crate) scroll_hot: (u8, u8, u8),
-    pub(crate) text: (u8, u8, u8),
-    pub(crate) text2: (u8, u8, u8),
-    pub(crate) dim: (u8, u8, u8),
-    pub(crate) mute: (u8, u8, u8),
-    pub(crate) faint: (u8, u8, u8),
+    /// 叠层墨色：`hov()` 在底色上叠 hover / 分隔线时用（深色叠白、浅色叠黑）。
     pub(crate) ink: (u8, u8, u8),
+    /// 沉浸页压暗底色（深色压黑、浅色压白）。
     pub(crate) scrim_rgb: (u8, u8, u8),
 }
 
@@ -120,15 +113,8 @@ pub(crate) static DARK_T: Theme = Theme {
     close_hover: (0xE0, 0x48, 0x3C),
     chip_a: 12,
 
-    page: (0x0B, 0x0C, 0x11),
-    bar: (0x14, 0x17, 0x20),
     scroll: (0x3A, 0x3A, 0x42),
     scroll_hot: (0x5A, 0x5A, 0x64),
-    text: (0xF6, 0xF7, 0xFB),
-    text2: (0xAA, 0xB0, 0xC0),
-    dim: (0xAA, 0xB0, 0xC0),
-    mute: (0x6E, 0x74, 0x86),
-    faint: (0x6E, 0x74, 0x86),
     ink: (255, 255, 255),
     scrim_rgb: (0, 0, 0),
 };
@@ -155,15 +141,8 @@ pub(crate) static LIGHT_T: Theme = Theme {
     close_hover: (0xE0, 0x48, 0x3C),
     chip_a: 8,
 
-    page: (0xF6, 0xF7, 0xFB),
-    bar: (0xFF, 0xFF, 0xFF),
     scroll: (0xD1, 0xD5, 0xDB),
     scroll_hot: (0x9C, 0xA3, 0xAF),
-    text: (0x14, 0x16, 0x1D),
-    text2: (0x5B, 0x60, 0x72),
-    dim: (0x5B, 0x60, 0x72),
-    mute: (0x9D, 0xA2, 0xB2),
-    faint: (0x9D, 0xA2, 0xB2),
     ink: (0, 0, 0),
     scrim_rgb: (255, 255, 255),
 };
@@ -240,12 +219,12 @@ pub(crate) fn ga(a: u8, c: (u8, u8, u8)) -> u32 {
     argb(a, c.0, c.1, c.2)
 }
 
-// ---- 新语义出口 ---------------------------------------------------------------
+// ---- GDI+ 填充 / 描边出口（ARGB） ---------------------------------------------
 
 pub(crate) fn g_side() -> u32 { ga(255, th().side) }
+/// 面板底：卡片、底栏、搜索框、队列弹窗全部用它，不再区分 `g_menu`。
 pub(crate) fn g_panel() -> u32 { ga(255, th().panel) }
 pub(crate) fn g_panel2() -> u32 { ga(255, th().panel2) }
-pub(crate) fn g_menu() -> u32 { ga(255, th().panel) }
 pub(crate) fn g_text() -> u32 { ga(255, th().t1) }
 pub(crate) fn g_text2() -> u32 { ga(255, th().t2) }
 pub(crate) fn g_mute() -> u32 { ga(255, th().t3) }
@@ -257,19 +236,16 @@ pub(crate) fn g_line2() -> u32 { th().line2_a }
 pub(crate) fn g_hover_bg() -> u32 { th().hover_a }
 pub(crate) fn g_sel_bg() -> u32 { th().active_a }
 
-// ---- 旧出口垫片（迁移完成后删除） ----------------------------------------------
+// ---- GDI 文字色出口（COLORREF） ----------------------------------------------
 
-pub(crate) fn c_page() -> u32 { rgb(th().page) }
+/// 整窗底色（COLORREF）：窗口擦背景、沉浸页铺底用。
+pub(crate) fn c_bg() -> u32 { rgb(th().bg) }
 
-pub(crate) fn c_text() -> u32 { rgb(th().text) }
+pub(crate) fn c_text() -> u32 { rgb(th().t1) }
 
-pub(crate) fn c_text2() -> u32 { rgb(th().text2) }
+pub(crate) fn c_text2() -> u32 { rgb(th().t2) }
 
-pub(crate) fn c_dim() -> u32 { rgb(th().dim) }
-
-pub(crate) fn c_mute() -> u32 { rgb(th().mute) }
-
-pub(crate) fn c_faint() -> u32 { rgb(th().faint) }
+pub(crate) fn c_mute() -> u32 { rgb(th().t3) }
 
 /// GDI 文字用的强调色（COLORREF）。图标必须用 `g_accent()`（GDI+ ARGB）。
 pub(crate) fn c_accent() -> u32 { rgb(th().accent) }
@@ -292,12 +268,6 @@ pub(crate) fn c_on_grad_soft(keep: f32) -> u32 {
     let mid = blend(t.accent, t.accent2, 0.5);
     rgb(blend(mid, (255, 255, 255), keep))
 }
-
-
-pub(crate) fn g_dim() -> u32 { ga(255, th().dim) }
-
-
-pub(crate) fn g_bar() -> u32 { ga(255, th().bar) }
 
 
 /// translucent ink overlay (hover / pressed / dividers)

@@ -10,7 +10,7 @@ use crate::render::gfx::{
 };
 use crate::state::State;
 use crate::theme::scale::*;
-use crate::theme::{c_mute, c_text, c_text2, g_hover_bg, g_menu, g_mute, g_text};
+use crate::theme::{c_mute, c_text, c_text2, g_hover_bg, g_mute, g_text};
 use crate::ui::icons::Icon;
 use crate::ui::ids;
 use crate::ui::{scroll, widgets, Hit};
@@ -29,7 +29,7 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     let (x, y) = (r.left as f32, r.top as f32);
     let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
     crate::render::elevate::elevate(g, x, y, w, h, R_XL, crate::render::elevate::Level::Raised);
-    fill_round(g, x, y, w, h, R_XL, g_menu());
+    fill_round(g, x, y, w, h, R_XL, crate::theme::g_panel());
     widgets::stroke_round(g, x, y, w, h, R_XL, crate::theme::g_line2());
 
     let list = s.queue_display();

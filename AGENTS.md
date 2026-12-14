@@ -54,6 +54,10 @@
 | `on_accent` | 主色上的文字（白） |
 | `scrim` / `scrim_rgb` | 沉浸页压暗；深浅不同 |
 | `close_hover` | 关闭键悬停红 |
+| `scroll` / `scroll_hot` | 滚动条滑块（空闲 / 悬停），与文字色无关 |
+| `ink` | `hov(a)` 叠层墨色（深色叠白、浅色叠黑），用于 dividers / 淡底 |
+| `chip_a` | 图标底圈的透明度台阶 |
+| `shadow_rgb` / `shadow_a` | 阴影颜色与强度（`elevate.rs` 唯一的阴影来源） |
 
 - 强调色：`theme::ACCENTS` 5 组 `(主色, 副色)`，`theme::set_accent(idx)`，配置项 `accent`（0..4，默认 0）。
 - **不要**再写死 `#5B3FD6` / `#7C5CFF` 等颜色；封面占位统一用 `theme::cover_grad(i)`（8 组设计稿渐变）。
@@ -124,7 +128,7 @@
 - 图标全部来自 Windows 系统图标字体：Win11 用 `Segoe Fluent Icons`，Win10 用 `Segoe MDL2 Assets`；启动时用 `CreateFontW` → `SelectObject` → `GetTextFaceW` 读回真实族名确认，结果缓存（`OnceLock`），**不能只 CreateFontW 就认为成功**。
 - 码位只在 `ui/icons.rs::Icon::glyph()` 登记，使用 Private Use Area（`0xE000`–`0xF8FF`）；每个图标可给一个 `fallback()` 码位。绘制前用 `GetGlyphIndicesW`（`GGI_MARK_NONEXISTING_GLYPHS`）检查字形存在，主码位缺失再试备选，仍缺则不画（不画豆腐块）。
 - 图标风格接受与设计稿线性图标不一致：按**语义最近**选系统字形（如 Home=E80F、Setting=E713、Play=E768、Pause=E769、Shuffle=E8B1、RepeatAll=E8EE、RepeatOne=E8ED 等）；具体表见 `ui/icons.rs` 注释，新增/替换码位时以微软文档为准。
-- 允许的别名：`Queue`=`Playlist`、`Loop`=`RepeatAll`。新增别名必须在测试里登记，否则单测会失败。
+- 允许的别名：`Loop`=`RepeatAll`（与 `Playlist` 共用码位的旧 `Queue` 变体已于 2026-12 删除，它从未被构造）。新增别名必须在测试里登记，否则单测会失败。
 - 图标颜色传入 GDI+ ARGB（`g_*`/`ga`），由 `draw_icon` 内部转 COLORREF；alpha 会被忽略，需要半透明时调用方先与底色混色。
 - 缺图标字体（精简系统）时图标静默不绘制；这是只用系统字体的代价，不保留第二套矢量实现。
 - **禁止**再手写 GDI+ 路径坐标、引入 SVG 渲染器或打包图标字体；新增图标 = 在 `Icon`、`glyph()`、`fallback()`、单测 `ALL` 四处登记。
@@ -248,7 +252,7 @@ cargo build --release        # 交付前必须过
   - 无 DPI 缩放（P2-2）。
   - Opus / APE / WMA 不支持（symphonia 限制）。
   - 设计稿设置页的若干视觉开关尚未接入配置（见 §2.6）；专辑页封面按可见卡片懒加载（上限 12）。
-  - 顶栏按钮 id / 部分旧 `ids` 常量与遗留事件分支仍在（`ALBUM_BACK`、`IMM_CORNER` 等），无害但可后续清理。
+  - ~~顶栏按钮 id / 部分旧 `ids` 常量与遗留事件分支仍在~~：2026-12 已清理（删掉永不可达的 `ALBUM_BACK` / `IMM_CORNER` 分支、只写不读的 `State::album_origin`、从未构造的 `Icon::Queue/Check/More`）。
 - 新增交互前先查 `ui/ids.rs` 是否已有 id，避免撞号；新增绘制前先查 `ui/widgets.rs` / `ui/library.rs` 是否已有共用函数。
 
 ---
@@ -337,7 +341,7 @@ cargo build --release        # 交付前必须过
 - [x] **修法**：新增 GDI 文字专用出口，禁止在文字调用点出现 `ga(` / `g_*()`：
       - `theme::c_on_grad()` → 渐变底上的主文字（白，COLORREF）
       - `theme::c_on_grad_soft()` → 渐变底上的次级文字：把白按设计稿 `opacity .82/.85` 与渐变色 `blend(accent, accent2, .5)` 预混（GDI 无 alpha，只能混底色）
-      - 已有 `c_accent()` / `c_on_accent()` / `c_text()` / `c_text2()` / `c_mute()` / `c_faint()` 继续用
+      - 已有 `c_accent()` / `c_on_accent()` / `c_text()` / `c_text2()` / `c_mute()` 继续用
 - [x] **调用点清单**（已用脚本扫出，改前再扫一遍确认无遗漏）：
       `ui/library.rs` 146 / 149 / 154（Hero）、254（歌手网格首字母）、366（详情头像首字母）、374 / 375 / 377（详情 kind/标题/stat）、`ui/confirm.rs` 96（主按钮文字）。
 - [x] **验收**：Hero 标题白、副标题略淡可读；详情 Banner 白字压暗层上可读；浅深两主题都对；`cargo clippy -D warnings` 通过（不得用 `#[allow]` 掩盖）。用括号配对脚本全量复扫，文字调用点已无 `ga(` / `g_*()`。
@@ -346,7 +350,7 @@ cargo build --release        # 交付前必须过
 
 - [x] **现象**：搜索框里只有放大镜，看不到「搜索歌曲、歌手、专辑或歌单」占位；输入后也不易看出文字位置。
 - [x] **根因**：胶囊与占位由 canvas 自绘，但原生 `EDIT` 子窗口以纯色刷（`edit_brush()` = 面板实色）整块盖在上面；系统不会让子窗口透出兄弟窗口的绘制，所以 canvas 画的占位被完全遮住。
-- [x] **修法**：占位改由 EDIT **自己**画：`edit_proc` 拦截 `WM_PAINT`（先 `CallWindowProcW` 让原生控件画完，再叠占位），空且未聚焦时用 `c_faint()` 叠一层灰字。顶栏不再画占位（避免双层字）。未用 `EM_SETCUEBANNER`：它由系统按控件前景色算灰阶，深浅主题无法控制。
+- [x] **修法**：占位改由 EDIT **自己**画：`edit_proc` 拦截 `WM_PAINT`（先 `CallWindowProcW` 让原生控件画完，再叠占位），空且未聚焦时用 `c_mute()` 叠一层灰字。顶栏不再画占位（避免双层字）。未用 `EM_SETCUEBANNER`：它由系统按控件前景色算灰阶，深浅主题无法控制。
 - [x] 聚焦时 `search_box` 描边用 `accent`、失焦用 `line`；EDIT 文字区左缘改 38（设计稿 `padding 0 14` + 15 图标 + `gap 9`），不再压住放大镜。
 - [x] **验收**：未聚焦且空 → 显示灰色占位；聚焦 → 占位消失、可输入；切换深浅主题后占位与文字都可读；IME 拼字正常。**需实机复核**。
 

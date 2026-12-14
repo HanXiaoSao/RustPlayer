@@ -38,7 +38,6 @@ pub(crate) const ADD_FOLDER: u8 = 20;
 pub(crate) const PLAYLISTS_FOLD: u8 = 74;
 pub(crate) const LOCATE: u8 = 29;
 pub(crate) const FOLDERS_FOLD: u8 = 28;
-pub(crate) const ALBUM_BACK: u8 = 30;
 pub(crate) const ALBUM_PLAY_ALL: u8 = 4;
 /// 顶栏返回 / 前进
 pub(crate) const NAV_BACK: u8 = 78;
@@ -88,8 +87,6 @@ pub(crate) const PL_DONE: u8 = 45;
 pub(crate) const PL_BACK: u8 = 46;
 
 // ---- 沉浸页 -------------------------------------------------------------
-/// 右下角「收起」
-pub(crate) const IMM_CORNER: u8 = 9;
 pub(crate) const IMM_BACK: u8 = 47;
 /// 播放栏右下角放大键：进入沉浸页
 pub(crate) const IMM_EXPAND: u8 = 87;

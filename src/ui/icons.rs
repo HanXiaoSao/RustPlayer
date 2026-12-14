@@ -7,19 +7,17 @@
 //! 码位来源：Microsoft Docs《Segoe MDL2 Assets icons》/《Segoe Fluent Icons font》。
 //! 约定：
 //! - 每个变体一个 PUA 主码位（0xE000–0xF8FF），可选一个 fallback 码位；
-//! - `Queue` = `Playlist`、`Loop` = `RepeatAll` 是明确别名；
+//! - `Loop` = `RepeatAll` 是明确别名；
 //! - 风格与设计稿的线性图标不同，按语义就近选择；
 //! - **禁止**在这里手写矢量坐标，新增图标先查微软文档再登记码位。
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[allow(dead_code)]
 pub(crate) enum Icon {
     Home,
     Person,
     Disc,
     Music,
     Playlist,
-    Queue,
     Folder,
     Search,
     Gear,
@@ -42,7 +40,6 @@ pub(crate) enum Icon {
     RepeatOne,
     Shuffle,
     Plus,
-    Check,
     Trash,
     Grid,
     List,
@@ -54,7 +51,6 @@ pub(crate) enum Icon {
     Headphone,
     Palette,
     Expand,
-    More,
 }
 
 impl Icon {
@@ -66,7 +62,6 @@ impl Icon {
             Icon::Disc => 0xE93C,
             Icon::Music => 0xE90B,
             Icon::Playlist => 0xE8FD,
-            Icon::Queue => 0xE8FD, // 别名：Playlist
             Icon::Folder => 0xE8B7,
             Icon::Search => 0xE721,
             Icon::Gear => 0xE713,
@@ -89,7 +84,6 @@ impl Icon {
             Icon::RepeatOne => 0xE8ED,
             Icon::Shuffle => 0xE8B1,
             Icon::Plus => 0xE710,
-            Icon::Check => 0xE73E,
             Icon::Trash => 0xE74D,
             Icon::Grid => 0xE8A9,
             Icon::List => 0xEA37,
@@ -101,7 +95,6 @@ impl Icon {
             Icon::Headphone => 0xE7F6,
             Icon::Palette => 0xE790,
             Icon::Expand => 0xE740,
-            Icon::More => 0xE712,
         }
     }
 
@@ -110,7 +103,6 @@ impl Icon {
         match self {
             Icon::Music => Some(0xE8D6),
             Icon::Playlist => Some(0xE728),
-            Icon::Queue => Some(0xE728),
             Icon::Folder => Some(0xE8D5),
             Icon::Sun => Some(0xE793),
             Icon::List => Some(0xE8FD),
@@ -128,16 +120,15 @@ mod tests {
     use super::*;
 
     /// 所有变体清单：新增/删除变体时同步这里，防止漏登记码位。
-    const ALL: [Icon; 41] = [
+    const ALL: [Icon; 38] = [
         Icon::Home, Icon::Person, Icon::Disc, Icon::Music, Icon::Playlist,
-        Icon::Queue, Icon::Folder, Icon::Search, Icon::Gear, Icon::Moon,
+        Icon::Folder, Icon::Search, Icon::Gear, Icon::Moon,
         Icon::Sun, Icon::Minimize, Icon::Maximize, Icon::Restore, Icon::Close,
         Icon::ChevronLeft, Icon::ChevronRight, Icon::ChevronDown, Icon::Play,
         Icon::Pause, Icon::Prev, Icon::Next, Icon::Volume, Icon::Mute,
-        Icon::RepeatAll, Icon::RepeatOne, Icon::Shuffle, Icon::Plus, Icon::Check,
+        Icon::RepeatAll, Icon::RepeatOne, Icon::Shuffle, Icon::Plus,
         Icon::Trash, Icon::Grid, Icon::List, Icon::Drag, Icon::Locate, Icon::Loop,
         Icon::Wave, Icon::Info, Icon::Headphone, Icon::Palette, Icon::Expand,
-        Icon::More,
     ];
 
     #[test]
@@ -158,12 +149,10 @@ mod tests {
         for icon in ALL {
             let g = icon.glyph();
             if let Some(&(prev, _)) = seen.iter().find(|(_, x)| *x == g) {
-                // 允许的别名：Queue=Playlist，Loop=RepeatAll
+                // 允许的别名：Loop=RepeatAll
                 let alias = matches!(
                     (icon, prev),
-                    (Icon::Queue, Icon::Playlist)
-                        | (Icon::Playlist, Icon::Queue)
-                        | (Icon::Loop, Icon::RepeatAll)
+                    (Icon::Loop, Icon::RepeatAll)
                         | (Icon::RepeatAll, Icon::Loop)
                 );
                 assert!(alias, "{icon:?} and {prev:?} share glyph {g:#06X}");

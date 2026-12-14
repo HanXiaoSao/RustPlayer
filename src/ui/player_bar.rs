@@ -11,7 +11,7 @@ use crate::render::gfx::{
 use crate::state::{PlayMode, State};
 use crate::theme::scale::*;
 use crate::theme::{
-    c_mute, c_text, g_accent, g_accent2, g_dim, g_hover_bg, g_line, g_mute,
+    c_mute, c_text, g_accent, g_accent2, g_hover_bg, g_line, g_mute,
     g_on_accent, g_text, g_text2, ga, th,
 };
 use crate::ui::icons::Icon;
@@ -142,7 +142,7 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
     ] {
         let hot = s.hover_btn == id || s.pressed_btn == id;
         if hot || on { fill_round(g, cx2 - 16.0, cy2 - 16.0, 32.0, 32.0, R_MD, g_hover_bg()); }
-        let col = if on { g_accent() } else if hot { g_text() } else if muted { g_dim() } else { g_mute() };
+        let col = if on { g_accent() } else if hot { g_text() } else if muted { g_text2() } else { g_mute() };
         let ic = match id {
             ids::VOL_BTN => if muted { Icon::Mute } else { Icon::Volume },
             ids::QUEUE_POPUP => Icon::Playlist,

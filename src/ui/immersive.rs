@@ -116,7 +116,7 @@ impl ImmBg {
                 GdipDeleteGraphics(g);
             }
         } else {
-            fill_rect_gdi(dc, 0, 0, w, h, crate::theme::c_page());
+            fill_rect_gdi(dc, 0, 0, w, h, crate::theme::c_bg());
         }
 
         let n = (w as usize) * (h as usize);

@@ -6,7 +6,7 @@ use crate::layout::{rect, rect_hit, Layout, ROW_H};
 use crate::render::gfx::{draw_icon, fill_round, text_center_y};
 use crate::state::{State, View};
 use crate::theme::scale::*;
-use crate::theme::{c_mute, c_text, g_dim, ga, th};
+use crate::theme::{c_mute, c_text, g_text2, ga, th};
 use crate::ui::icons::Icon;
 use crate::ui::ids;
 use crate::ui::{library, widgets, Hit};
@@ -16,7 +16,7 @@ pub(crate) use crate::ui::playlists::draw_playlists;
 pub(crate) use crate::ui::search::draw_search;
 pub(crate) use crate::ui::settings::hit_settings;
 
-/// 兼容旧调用：库头控制行只画「播放全部」。
+/// 搜索结果页的库头控制行：只画一个「播放全部」按钮。
 pub(crate) unsafe fn draw_header_controls(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     let pb = l.play_all_btn();
     widgets::button(g, hdc, pb, widgets::ButtonKind::Primary, "播放全部",
@@ -81,7 +81,7 @@ pub(crate) unsafe fn draw_empty_state(g: *mut c_void, hdc: HDC, s: &State, l: &L
     let mid = l.main_y + l.main_h * 0.5;
     let cx = l.main_x + l.main_w * 0.5;
     fill_round(g, cx - 34.0, mid - 126.0, 68.0, 68.0, 34.0, ga(th().chip_a, th().t1));
-    draw_icon(g, hdc, Icon::Music, cx, mid - 92.0, 28.0, g_dim());
+    draw_icon(g, hdc, Icon::Music, cx, mid - 92.0, 28.0, g_text2());
     let tw = crate::render::gfx::text_w(hdc, title, F_3XL, W_SEMI) as f32;
     text_center_y(hdc, title, cx - tw * 0.5, mid - 46.0, c_text(), F_3XL, W_SEMI);
     let th = crate::render::gfx::text_w(hdc, hint, F_SM, W_REG) as f32;
@@ -158,9 +158,9 @@ pub(crate) unsafe fn draw_locate(g: *mut c_void, hdc: HDC, s: &State, l: &Layout
     let hot = s.hover_btn == ids::LOCATE;
     let press = s.pressed_btn == ids::LOCATE;
     fill_round(g, bx, by, 34.0, 34.0, 17.0,
-               if press { ga(200, th().accent) } else if hot { ga(255, th().accent) } else { ga(255, th().bar) });
+               if press { ga(200, th().accent) } else if hot { ga(255, th().accent) } else { ga(255, th().panel) });
     draw_icon(g, hdc, Icon::Locate, bx + 17.0, by + 17.0, 16.0,
-              if hot { ga(255, th().on_accent) } else { g_dim() });
+              if hot { ga(255, th().on_accent) } else { g_text2() });
 }
 
 /// 定位当前播放：把当前行滚到视口中部。

@@ -21,7 +21,7 @@ use winapi::um::winuser::{
     MONITOR_DEFAULTTONEAREST,
 };
 use crate::search_edit::{edit_brush, edit_pending_store, edit_text, hover_left, track_leave};
-use crate::theme::{c_page, c_text, rgb, search_bg};
+use crate::theme::{c_bg, c_text, rgb, search_bg};
 use crate::{
     CANVAS_HWND, EDIT_HWND, OLD_CANVAS_PROC, OLD_FRAME_PROC,
     RIGHT_CLICK, EN_CHANGE_CODE, RESIZE_BAND, SEARCH_FIRE, SEARCH_TIMER,
@@ -61,7 +61,7 @@ pub(crate) unsafe extern "system" fn frame_proc(hwnd: HWND, msg: UINT, w: WPARAM
             let hdc = w as HDC;
             let mut r: RECT = std::mem::zeroed();
             GetClientRect(hwnd, &mut r);
-            let br = CreateSolidBrush(c_page());
+            let br = CreateSolidBrush(c_bg());
             if !br.is_null() {
                 FillRect(hdc, &r, br);
                 DeleteObject(br as HGDIOBJ);
