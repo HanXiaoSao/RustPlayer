@@ -28,6 +28,8 @@ pub(crate) struct Hit {
     pub(crate) pl_item: Option<usize>,
     /// 网格卡片的索引（歌手 / 专辑）
     pub(crate) card_idx: Option<usize>,
+    /// 网格卡片上的 hover 播放角标被点中：直接播放该歌手 / 专辑
+    pub(crate) card_play: Option<usize>,
     /// row index whose heart was clicked
     pub(crate) heart: Option<usize>,
     /// settings row whose remove button was clicked
@@ -50,7 +52,8 @@ pub(crate) struct Hit {
 /// 顺序不能改：底栏那一段是覆盖式写入（封面命中后还会被传输按钮再覆盖一次），
 /// 搜索结果 / 设置页 / A-Z 则是互斥的提前返回。改成“按矩形互斥派发”会改变语义。
 pub(crate) fn hit_test(s: &State, l: &Layout, x: f32, y: f32) -> Hit {
-    let mut h = Hit { nav: 0, row: None, pl_item: None, card_idx: None, heart: None, folder: None,
+    let mut h = Hit { nav: 0, row: None, pl_item: None, card_idx: None, card_play: None,
+                     heart: None, folder: None,
                      nav_folder: None, letter: None, queue_row: None, queue_remove: None, btn: 0,
                      prog: None };
     // 关闭确认框是模态覆盖层：最先问它，点哪儿都不会穿透到底下控件

@@ -120,6 +120,21 @@ pub(crate) unsafe fn section_head(
     }
 }
 
+/// 页标题 + 紧随其后的计数（设计稿 `.hello` / `.view-title` 的 `span`：
+/// 14/400、`margin-left:10px`）。
+///
+/// 以前每个页面各自硬编码 `x + 92` / `x + 110` / `x + 70`，标题字数一变
+/// 就和计数粘在一起或隔开一大段。这里按**实测标题宽 + 10** 定位，一次修好所有页。
+pub(crate) unsafe fn title_with_meta(
+    hdc: HDC, x: f32, cy: f32, title: &str, meta: &str, max_w: f32,
+) {
+    label(hdc, title, x, cy, max_w, c_text(), F_4XL, W_BOLD);
+    if meta.is_empty() { return; }
+    let tw = crate::render::gfx::text_w(hdc, title, F_4XL, W_BOLD) as f32;
+    label(hdc, meta, x + tw + 10.0, cy, (max_w - tw - 10.0).max(40.0),
+          c_mute(), F_LG, W_REG);
+}
+
 /// 卡片底：圆角面板 + 可选 1px 描边。统一所有卡片/面板的外观。
 pub(crate) unsafe fn card(
     g: *mut c_void, x: f32, y: f32, w: f32, h: f32, radius: f32,

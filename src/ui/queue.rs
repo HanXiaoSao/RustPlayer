@@ -33,12 +33,12 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     widgets::stroke_round(g, x, y, w, h, R_XL, crate::theme::g_line2());
 
     let list = s.queue_display();
-    // 标题
-    label(hdc, "播放队列", x + 18.0, y + 26.0, 140.0, c_text(), F_MD, W_BOLD);
+    // 标题：设计稿 `.qp-head{padding:14px 16px}`，标题 13/700，计数 11/400 紧随其后
+    label(hdc, "播放队列", x + 16.0, y + 27.0, 140.0, c_text(), F_MD, W_BOLD);
     let cnt = format!("{} 首", list.len());
-    let cw = crate::render::gfx::text_w(hdc, &cnt, F_XS, W_REG) as f32;
-    text_center_y(hdc, &cnt, x + 92.0, y + 27.0, c_mute(), F_XS, W_REG);
-    let _ = cw;
+    // 计数跟在标题实测宽度之后 + 8，不写死 x+92（标题一变长就压字）
+    let tw = crate::render::gfx::text_w(hdc, "播放队列", F_MD, W_BOLD) as f32;
+    text_center_y(hdc, &cnt, x + 16.0 + tw + 8.0, y + 27.0, c_mute(), F_XS, W_REG);
     // 清空 + 关闭
     let clb = l.queue_clear_btn();
     if s.hover_btn == ids::QUEUE_CLEAR_POPUP {
@@ -82,24 +82,27 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
         let picked = s.queue_selected == Some(i);
         let hot = s.queue_hover == Some(i);
         let held = s.queue_pressed == Some(i);
-        widgets::row_bg(g, x + 6.0, ry, w - 12.0, row_h, hot, picked, held);
+        // 设计稿 `.qp-list{padding:6px}` + `.qp-item{padding:0 10px}`
+        widgets::row_bg(g, x + 6.0, ry, w - 12.0, row_h, hot, picked || cur, held);
         if cur { widgets::playing_bar(g, x + 8.0, ry + row_h * 0.5); }
+        // 缩略图 36 r5、gap 10；标题 12/600、歌手 10/400、时长 10/400
         let thumb_x = x + 16.0;
         let (g1, g2) = crate::theme::cover_grad(i);
-        fill_round_grad(g, thumb_x, ry + (row_h - 36.0) * 0.5, 36.0, 36.0, R_SM, g1, g2);
-        let tx = thumb_x + 46.0;
-        let tw = (w - 100.0).max(60.0);
+        fill_round_grad(g, thumb_x, ry + (row_h - 36.0) * 0.5, 36.0, 36.0, 5.0, g1, g2);
+        let tx = thumb_x + 36.0 + 10.0;
+        // 右侧留出时长 + 移除键的位置
+        let tw = (w - 12.0 - (tx - x) - 56.0).max(60.0);
         label(hdc, &t.title, tx, ry + row_h * 0.5 - 9.0, tw,
-              if cur { c_text() } else { c_text2() }, F_SM,
-              if cur { W_SEMI } else { W_MED });
+              if cur { crate::theme::c_accent() } else { c_text() }, F_SM, W_SEMI);
         let artist = if t.artist.is_empty() { "未知艺术家" } else { t.artist.as_str() };
         label(hdc, artist, tx, ry + row_h * 0.5 + 9.0, tw, c_mute(), F_10, W_REG);
         let dur = format!("{}:{:02}", t.duration / 60, t.duration % 60);
+        // 时长右对齐到移除键左侧（设计稿 `.qp-item .t` 在行尾）
         text_right_center_y(hdc, &dur, r.right as f32 - 34.0, ry + row_h * 0.5,
                             c_mute(), F_10, W_REG);
         if hot || picked || cur {
-            draw_icon(g, hdc, Icon::Close, r.right as f32 - 20.0, ry + row_h * 0.5,
-                      13.0, if hot { g_text() } else { g_mute() });
+            draw_icon(g, hdc, Icon::Close, r.right as f32 - 22.0, ry + row_h * 0.5,
+                      15.0, if hot { g_text() } else { g_mute() });
         }
     }
     clip_end(g, hdc, clip);
@@ -118,10 +121,9 @@ pub(crate) unsafe fn draw_page(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) 
     let list = s.queue_display();
     let total_secs: u32 = list.iter().filter_map(|&ti| s.tracks.get(ti)).map(|t| t.duration).sum();
 
-    label(hdc, "播放队列", x, top + 34.0, 200.0, c_text(), F_4XL, W_BOLD);
-    label(hdc, &format!("{} 首 · 剩余 {}", list.len(),
-                        crate::ui::widgets::fmt_duration(total_secs)),
-          x + 110.0, top + 36.0, 300.0, c_mute(), F_LG, W_REG);
+    widgets::title_with_meta(hdc, x, top + 34.0, "播放队列",
+        &format!("{} 首 · 剩余 {}", list.len(),
+                 crate::ui::widgets::fmt_duration(total_secs)), l.content_w());
 
     // 清空 / 保存为歌单
     let cb = l.queue_page_clear_btn();
@@ -146,13 +148,14 @@ pub(crate) unsafe fn draw_page(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) 
         return;
     }
 
-    // 表头
+    // 表头：列几何统一来自 `layout::queue_cols`（绘制与命中同源）
+    let qc = l.queue_cols();
     let cy = table_top + 17.0;
     let hash_w = crate::render::gfx::text_w(hdc, "#", F_10, W_MED) as f32;
-    text_center_y(hdc, "#", x + 40.0 - hash_w * 0.5, cy, c_mute(), F_10, W_MED);
-    label(hdc, "歌曲", x + 112.0, cy, 200.0, c_mute(), F_10, W_MED);
-    label(hdc, "专辑", x + w * 0.62, cy, w * 0.25, c_mute(), F_10, W_MED);
-    crate::render::gfx::text_right_center_y(hdc, "时长", l.content_right() - 26.0, cy,
+    text_center_y(hdc, "#", qc.num_cx - hash_w * 0.5, cy, c_mute(), F_10, W_MED);
+    label(hdc, "歌曲", qc.info_x, cy, qc.info_w, c_mute(), F_10, W_MED);
+    label(hdc, "专辑", qc.album_x, cy, qc.album_w, c_mute(), F_10, W_MED);
+    crate::render::gfx::text_right_center_y(hdc, "时长", qc.dur_right, cy,
                                             c_mute(), F_10, W_MED);
 
     let clip = scroll::main_clip(g, hdc, l, list_top, view_h);
@@ -167,32 +170,32 @@ pub(crate) unsafe fn draw_page(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) 
         let cur = s.current == Some(ti);
         let hot = s.hover_row == Some(i);
         let held = s.pressed_row == Some(i);
-        widgets::row_bg(g, x, ry, w, row_h, hot, false, held);
+        widgets::row_bg(g, x, ry, w, row_h, hot, cur, held);
         if cur { widgets::playing_bar(g, x, ry + row_h * 0.5); }
-        // 拖拽手柄 + 序号
-        draw_icon(g, hdc, Icon::Drag, x + 14.0, ry + row_h * 0.5, 14.0, g_mute());
-        text_center_y(hdc, &format!("{}", i + 1), x + 40.0, ry + row_h * 0.5,
-                      if cur { c_text() } else { c_mute() }, F_XS, W_REG);
-        // 封面
+        let row_cy = ry + row_h * 0.5;
+        // 拖拽手柄 + 序号（当前曲序号用强调色 + 600）
+        draw_icon(g, hdc, Icon::Drag, qc.drag_cx, row_cy, 14.0, g_mute());
+        text_center_y(hdc, &format!("{}", i + 1), qc.num_cx, row_cy,
+                      if cur { crate::theme::c_accent() } else { c_mute() },
+                      F_XS, if cur { W_SEMI } else { W_REG });
+        // 封面 38 r6
         let (g1, g2) = crate::theme::cover_grad(i);
-        fill_round_grad(g, x + 62.0, ry + (row_h - 38.0) * 0.5, 38.0, 38.0, R_SM, g1, g2);
+        fill_round_grad(g, qc.thumb_x, ry + (row_h - 38.0) * 0.5, 38.0, 38.0, R_SM, g1, g2);
         // 歌曲 / 歌手
-        let tx = x + 112.0;
-        let tw = (w * 0.45).max(120.0);
-        label(hdc, &t.title, tx, ry + row_h * 0.5 - 10.0, tw, c_text(), F_SM, W_SEMI);
+        label(hdc, &t.title, qc.info_x, row_cy - 10.0, qc.info_w,
+              if cur { crate::theme::c_accent() } else { c_text() }, F_SM, W_SEMI);
         let artist = if t.artist.is_empty() { "未知歌手" } else { t.artist.as_str() };
-        label(hdc, artist, tx, ry + row_h * 0.5 + 10.0, tw, c_mute(), F_10, W_REG);
+        label(hdc, artist, qc.info_x, row_cy + 10.0, qc.info_w, c_mute(), F_XS, W_REG);
         // 专辑
         if !t.album.is_empty() {
-            label(hdc, &t.album, x + w * 0.62, ry + row_h * 0.5, w * 0.25, c_text2(), F_XS, W_REG);
+            label(hdc, &t.album, qc.album_x, row_cy, qc.album_w, c_text2(), F_XS, W_REG);
         }
         // 时长 + 移除
         let dur = format!("{}:{:02}", t.duration / 60, t.duration % 60);
-        text_right_center_y(hdc, &dur, l.content_right() - 26.0, ry + row_h * 0.5,
-                            c_mute(), F_10, W_REG);
+        text_right_center_y(hdc, &dur, qc.dur_right, row_cy, c_mute(), F_XS, W_REG);
         if hot || cur {
-            draw_icon(g, hdc, Icon::Close, l.content_right() - 8.0, ry + row_h * 0.5,
-                      13.0, if hot { g_text() } else { g_mute() });
+            draw_icon(g, hdc, Icon::Close, qc.rm_cx, row_cy, 15.0,
+                      if hot { g_text() } else { g_mute() });
         }
     }
     clip_end(g, hdc, clip);

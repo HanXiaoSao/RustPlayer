@@ -54,13 +54,13 @@ fn lib_bottom(y0: f32, n: usize) -> f32 { lib_stats_y(y0, n) + 96.0 }
 
 fn settings_add_folder_btn(l: &Layout, y0: f32) -> RECT {
     let x = l.settings_main_x();
-    let w = l.settings_main_w();
+    let w = l.settings_card_w();
     rect(x + w - 132.0, lib_folders_y(y0) + 12.0, 112.0, 30.0)
 }
 
 fn settings_folder_remove_btn(l: &Layout, y0: f32, i: usize) -> RECT {
     let x = l.settings_main_x();
-    let w = l.settings_main_w();
+    let w = l.settings_card_w();
     let ry = lib_folders_y(y0) + 50.0 + i as f32 * 54.0;
     rect(x + w - 40.0, ry + 10.0, 26.0, 26.0)
 }
@@ -75,7 +75,7 @@ fn look_detail_y(y0: f32) -> f32 { look_accent_y(y0) + 110.0 + 18.0 }
 fn look_bottom(y0: f32) -> f32 { look_detail_y(y0) + 190.0 }
 fn settings_theme_btn(l: &Layout, y0: f32, i: usize) -> RECT {
     let x = l.settings_main_x();
-    let w = l.settings_main_w();
+    let w = l.settings_card_w();
     let bx = x + w - (82.0 * 2.0 + 8.0);
     let y = look_theme_y(y0) + 44.0 + (56.0 - 32.0) * 0.5;
     rect(bx + i as f32 * 90.0, y, 82.0, 32.0)
@@ -102,14 +102,14 @@ fn settings_close_btn(l: &Layout, y0: f32, i: usize) -> RECT {
 /// 播放页的「音量归一化」开关
 fn settings_play_replay_btn(l: &Layout, y0: f32) -> RECT {
     let x = l.settings_main_x();
-    let w = l.settings_main_w();
+    let w = l.settings_card_w();
     let y = y0 + HEAD_H + 40.0 + 3.0 * 56.0 + (56.0 - 22.0) * 0.5;
     rect(x + w - 66.0, y, 40.0, 22.0)
 }
 /// 音频页的「音量归一化」开关
 fn settings_audio_replay_btn(l: &Layout, y0: f32) -> RECT {
     let x = l.settings_main_x();
-    let w = l.settings_main_w();
+    let w = l.settings_card_w();
     let y = audio_gain_y(y0) + 44.0 + 8.0;
     rect(x + w - 66.0, y, 40.0, 22.0)
 }
@@ -205,7 +205,12 @@ unsafe fn page_head(hdc: HDC, x: f32, y: f32, title: &str, sub: &str, w: f32) {
     label(hdc, sub, x, y + 44.0, w, c_mute(), F_SM, W_REG);
 }
 
+/// 设置卡片内部左右内边距（设计稿 `.panel{padding:20px 22px}`）。
+const CARD_PAD_X: f32 = 22.0;
+
 /// 设置行：左侧标题/说明 + 右侧控件区域。返回行高。
+///
+/// 设计稿 `.srow{padding:13px 0}`：内容高度 13 + 30(两行) + 13 = 56。
 unsafe fn setting_row(hdc: HDC, x: f32, y: f32, w: f32, title: &str, sub: &str) -> f32 {
     label(hdc, title, x, y + 18.0, (w - 240.0).max(120.0), c_text(), F_MD, W_MED);
     if !sub.is_empty() {
@@ -216,7 +221,7 @@ unsafe fn setting_row(hdc: HDC, x: f32, y: f32, w: f32, title: &str, sub: &str) 
 
 /// 媒体库
 unsafe fn draw_library(g: *mut c_void, hdc: HDC, s: &State, x: f32, y: f32, l: &Layout) {
-    let w = l.settings_main_w();
+    let w = l.settings_card_w();
     let n = s.cfg.folders.len();
     page_head(hdc, x, y, "媒体库", "扫描本地文件夹以建立曲库。扫描在后台进行，播放不受影响。", w);
 
@@ -224,7 +229,7 @@ unsafe fn draw_library(g: *mut c_void, hdc: HDC, s: &State, x: f32, y: f32, l: &
     let fy = lib_folders_y(y);
     let folders_h = lib_folders_h(n);
     widgets::card(g, x, fy, w, folders_h, R_XL);
-    label(hdc, "音乐文件夹", x + 20.0, fy + 26.0, w - 160.0, c_text(), F_LG, W_SEMI);
+    label(hdc, "音乐文件夹", x + CARD_PAD_X, fy + 26.0, w - 160.0, c_text(), F_LG, W_SEMI);
     widgets::button(g, hdc, settings_add_folder_btn(l, y), widgets::ButtonKind::Primary,
                     "添加文件夹", Some(Icon::Plus), s.hover_btn == ids::ADD_FOLDER,
                     s.pressed_btn == ids::ADD_FOLDER);
@@ -287,7 +292,7 @@ unsafe fn draw_library(g: *mut c_void, hdc: HDC, s: &State, x: f32, y: f32, l: &
 
 /// 外观
 unsafe fn draw_look(g: *mut c_void, hdc: HDC, s: &State, x: f32, y: f32, l: &Layout) {
-    let w = l.settings_main_w();
+    let w = l.settings_card_w();
     page_head(hdc, x, y, "外观", "主题、密度与界面细节，让播放器更符合你的习惯。", w);
 
     let ty = look_theme_y(y);
@@ -340,7 +345,7 @@ unsafe fn draw_look(g: *mut c_void, hdc: HDC, s: &State, x: f32, y: f32, l: &Lay
 
 /// 播放
 unsafe fn draw_playback(g: *mut c_void, hdc: HDC, s: &State, x: f32, y: f32, l: &Layout) {
-    let w = l.settings_main_w();
+    let w = l.settings_card_w();
     page_head(hdc, x, y, "播放", "控制曲目如何播放、续播与切歌行为。", w);
     let rows = [
         ("恢复上次播放位置", "重新打开曲目时从上次的位置继续", true),
@@ -391,7 +396,7 @@ unsafe fn draw_playback(g: *mut c_void, hdc: HDC, s: &State, x: f32, y: f32, l: 
 
 /// 音频
 unsafe fn draw_audio(g: *mut c_void, hdc: HDC, s: &State, x: f32, y: f32, l: &Layout) {
-    let w = l.settings_main_w();
+    let w = l.settings_card_w();
     page_head(hdc, x, y, "音频", "输出设备与声音质量相关的设置。", w);
     let ay = audio_y(y);
     widgets::card(g, x, ay, w, 218.0, R_XL);
@@ -426,7 +431,7 @@ unsafe fn draw_audio(g: *mut c_void, hdc: HDC, s: &State, x: f32, y: f32, l: &La
 
 /// 关于
 unsafe fn draw_about(g: *mut c_void, hdc: HDC, _s: &State, x: f32, y: f32, l: &Layout) {
-    let w = l.settings_main_w();
+    let w = l.settings_card_w();
     page_head(hdc, x, y, "关于", "版本信息与支持的能力。", w);
     let cy = y + HEAD_H;
 

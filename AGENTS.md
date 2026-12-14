@@ -1,6 +1,6 @@
 # RustPlayer 开发规范
 
-> 本仓库唯一的开发规范。`README.md` 面向使用者，`TODO.md` 只做任务跟踪；三者冲突以本文为准。
+> 本仓库唯一的开发规范。`README.md` 面向使用者，本文 §13 做设计稿还原的任务跟踪；两者冲突以本文为准。
 > 版本 `0.1.0`（未发布）。Windows 本地音乐播放器，Rust + Win32 + GDI/GDI+ 全自绘，零 UI 框架。
 > 设计稿：`rustplayer-UI/modern-mainstream.html`（1200×800 基准，深色默认，紫青渐变强调色）。
 
@@ -9,11 +9,11 @@
 ## 0. 项目现状
 
 - **规模**：57 个源文件 / 约 1.25 万行 Rust；零运行时 UI 依赖（`symphonia` + `cpal` + `winapi` + `native-windows-gui`）。
-- **外观**：现代主流风格 —— 深/浅双主题 + 可选强调色、圆角卡片、渐变 Hero/封面占位、矢量线性图标、侧栏贯穿全高；不再是旧版“无渐变无面板底色”的扁平化样式。
-- **分辨率**：默认 1200×800；侧栏宽 `clamp(180, 20%, 244)`，1200 宽时为 240；Win11 系统圆角、Win10 系统直角。
+- **外观**：现代主流风格 —— 深/浅双主题 + 可选强调色、圆角卡片、渐变 Hero/封面占位、侧栏贯穿全高；图标使用 Windows 系统图标字体（`Segoe Fluent Icons` → `Segoe MDL2 Assets` 回退），不再手写矢量坐标；不再是旧版“无渐变无面板底色”的扁平化样式。
+- **分辨率**：默认 1200×800；侧栏宽 `clamp(180, 20%, 244)`，1200 宽时为 240；Win11 系统圆角、Win10 系统直角；窗口边框与窗口阴影使用 DWM 系统默认（不设 `DWMWA_BORDER_COLOR`）。
 - **界面**：侧栏（发现 4 项 + 可折叠歌单 + 可折叠文件夹）、顶栏（左返回/前进、搜索框、右侧主题/设置/最小化/最大化/关闭）、首页（问候 + Hero + 全部歌曲）、全部歌曲、歌手（网格/列表）、专辑（网格/列表）、歌手详情、专辑详情、播放队列整页 + 右下小窗、歌单总览/详情/添加页、搜索、设置 5 分页、沉浸页；另有右键菜单、多选条、关闭确认框、悬浮提示。
 - **播放**：FLAC / MP3 / M4A（AAC + ALAC）/ AAC / WAV / OGG Vorbis；按声卡自适应采样率与声道；SPSC 无锁环；播完自动续播；拖拽 seek；LRC 歌词。
-- **质量现状**：`cargo check` 0 error 0 warning、`cargo clippy -- -D warnings` 0 warning、`cargo test` 37 项全绿。**GUI 未做完整实机验收**（判定口径见 §8）。
+- **质量现状**：`cargo check` 0 error 0 warning、`cargo clippy -- -D warnings` 0 warning、`cargo test` 40 项全绿。**GUI 未做完整实机验收**（判定口径见 §8）。
 - **禁区**：不动 `.workbuddy/`、`target/`、`test_flac100/`；不改版本号；不新增依赖（除非维护者明确同意）。
 - **最高优先级操作纪律**：**禁止用 PowerShell 写入任何代码 / 文档 / 配置**（中文极易乱码）。所有文件改动只用 `apply_patch` / `edit` / `write`；PowerShell 仅用于 `cargo` 验证、统计行数、读环境变量。
 
@@ -58,23 +58,24 @@
 - 强调色：`theme::ACCENTS` 5 组 `(主色, 副色)`，`theme::set_accent(idx)`，配置项 `accent`（0..4，默认 0）。
 - **不要**再写死 `#5B3FD6` / `#7C5CFF` 等颜色；封面占位统一用 `theme::cover_grad(i)`（8 组设计稿渐变）。
 - 字号/圆角在 `theme::scale`：圆角 4/6/8/12/14/16；字号 10/11/12/13/14/16/17/20/23/25/34；沉浸页标题 21、歌词 14/17/23；字重 400/500/600/700/800。
-- **颜色出口必须分清**：GDI 文字色用 `c_*` / `rgb`（COLORREF）；`draw_icon` 与所有 GDI+ 填充/描边必须用 `g_*` / `ga`（ARGB）。把 `c_*` 传给图标会因 alpha=0 而完全看不见；把 ARGB 传给文字会红蓝颠倒。
+- **颜色出口必须分清**：GDI 文字色用 `c_*` / `rgb`（COLORREF）；`draw_icon` 按 GDI+ ARGB（`g_*` / `ga`）接收、内部转 COLORREF，alpha 被忽略；其它 GDI+ 填充/描边必须用 `g_*` / `ga`。把 `c_*` 传给图标会因 alpha=0 而完全看不见；把 ARGB 传给文字会红蓝颠倒。
+- **渐变底上的文字**：`SetTextColor` 只取低 24 位，传 `ga(255,白)` 会变成**纯黑**。渐变底（首页 Hero / 详情 Banner）上的文字只能用 `c_on_grad()`（白）与 `c_on_grad_soft(keep)`（白按比例混进渐变中间色），见 §13.1。
 
 ### 2.2 几何 `src/layout.rs`（纯函数、无状态）
 
 | 区域 | 规格 |
 |---|---|
-| 侧栏 | 贯穿全窗；宽 `clamp(180, 20%, 244)`；品牌块 y=22；「发现」中心 y=76；导航从 y=92 起，36 高、36 行距；歌单折叠头在导航后（含右侧「＋」新建），6 行容量；文件夹折叠头随歌单显示行数移动 |
-| 顶栏 | 64 高；返回/前进 30×30 圆形按钮在主区左侧；搜索框 `clamp(100..300)` 宽、34 高、胶囊；右侧 5 键（主题/设置/最小化/最大化/关闭）30×30，设置与窗口三键之间 14px 分隔 |
+| 侧栏 | 贯穿全窗；宽 `clamp(180, 20%, 244)`；品牌块左 24 / y=22；「发现」左 26、中心 y=76；导航从 y=92 起，36 高、36 行距，图标中心 +20、文字 +40；歌单折叠头在导航后（箭头 +18、文字 +30，含右侧「＋」新建），6 行容量；文件夹折叠头随歌单显示行数移动 |
+| 顶栏 | 64 高；返回 28–58、前进 70–100（30×30 圆形按钮，间距 12）；搜索框左缘 `main_x + 118`、`clamp(100..300)` 宽、34 高、胶囊；右侧 5 键（主题/设置/最小化/最大化/关闭）30×30 间距 4，设置与窗口三键之间 21，最右关闭右缘 = `main 右 - 28` |
 | 内容区 | 左右 28、顶 26；页面标题中心在 `view_top + PAD_TOP + 17` |
 | 首页 | 问候中心 `home_hello_y`；Hero 高 184、`hero_rect`；章节标题 `home_section_cy`；表头 `home_table_top`；行起点 `home_list_top`；整页滚动上限 `home_max_scroll(rows)` |
-| 歌曲表 | 表头 34 高；行高 54；表头/行列为 `# / 歌曲 / 歌手 / 专辑 / 时长`；行首 34px 封面占位 + 歌名，序号 36 列，时长右对齐，行尾图标在 `content_right` 附近 |
-| 网格页 | 标题 `grid_title_y`、引导 `grid_lead_y`、小标题 `grid_sub_y`；内容区 `grid_area_top()`；工具按钮 `grid_tool_btn(0/1)`（网格/列表） |
-| 详情页 | Banner `detail_hero()` 200 高；封面 `detail_cover()`；信息列 `detail_info_x()`；播放按钮 `detail_play_btn()`；曲目表头 `detail_table_top()`、行起点 `detail_list_top()` |
-| 播放栏 | 高 104；左封面 60；模式/上一首/播放(46)/下一首 中心在 `play_c/prev_c/next_c/mode_c`；进度条在播放钮下方 `progress()`；右侧音量轨 96 + 喇叭/队列/展开 |
+| 歌曲表 | 表头 34 高；行高 54；列宽按设计稿 `36 / 2fr / 1fr / 1fr / 50`、`gap:12`、`padding:0 10`（`cols()` 纯 fr 推导，`COL_IDX/COL_DUR/COL_PAD/COL_GAP`）；行底铺满整行；行首 34px 封面 + 歌名（gap 10），时长右对齐 |
+| 网格页 | 标题 `grid_title_y`、引导 `grid_lead_y`、小标题 `grid_sub_y`；内容区 `grid_area_top()`；工具按钮 `grid_tool_btn(0/1)`；卡片 `grid_cell_w/grid_cell_h/grid_cell`、hover 角标 `grid_badge`、滚动高度 `grid_content_h` |
+| 详情页 | Banner `detail_hero()` 200 高；封面 `detail_cover()`（`clamp(110,18vw,176)`）；信息列 `detail_info_x()`；文字锚点 `detail_text_anchors()`；按钮 `detail_btn(0=播放全部 / 1=加入歌单)`；曲目表头 `detail_table_top()`、行起点 `detail_list_top()` |
+| 播放栏 | 高 104；左封面 60；模式/上一首/播放(46)/下一首 中心在 `play_c` 与 ±63 / −126（`prev_c/next_c/mode_c`）；进度条 `progress()` + 时间锚点 `progress_time_x()`；右侧音量轨 96 + 喇叭/队列/展开 |
 | 队列小窗 | 340 宽、贴右下、最高 60%；`queue_rect / queue_list_top / queue_row_h(52)` |
-| 队列整页 | 行高 60；`queue_page_clear_btn / queue_save_btn / row_h`，滚动上限走 `content::scroll_max` |
-| 设置页 | 整窗覆盖；侧栏 ≤220；导航 38 高；内容区 `settings_view()`；控件几何在本文件 `settings_*_btn` 辅助函数，绘制与命中同源 |
+| 队列整页 | 行高 60；列宽按设计稿 `26 / 30 / 38 / 2fr / 1fr / 50 / 26`、`gap:12`、`padding:0 12` → `queue_cols()`；`queue_page_clear_btn / queue_save_btn`，滚动上限走 `content::scroll_max` |
+| 设置页 | 整窗覆盖；侧栏 ≤220；导航 38 高；内容区左右 `clamp(18,3.5vw,40)`；卡片宽 `min(可用,760)` = `settings_card_w()`；卡片内边距 `CARD_PAD_X=22`；关闭键 right 22 / top 22；控件几何在本文件 `settings_*_btn` 辅助函数，绘制与命中同源 |
 | 沉浸页 | 两栏各半；左上返回 34×34；封面 `imm_cover()`；`imm_title_y/imm_sub_y/imm_ctrl_y/imm_play_c/prev_c/next_c`；进度 `imm_progress()`；歌词列 `imm_lyric_x/w` |
 | 弹层 | `confirm_card`、`ctx_rect/ctx_item`、`sel_bar/sel_btn`、`tip_card/tip_progress_card/tip_vol_card` |
 
@@ -103,7 +104,7 @@
 | 页面派发 / A-Z / 空态 / 滚动上限 / 列表命中 | `ui/content.rs`（`draw_main`, `scroll_max`, `hit_*`） |
 | 设置 / 设置命中 | `ui/settings.rs`（几何辅助 + `max_scroll` + `hit_settings`） |
 | 播放栏 / 队列 / 侧栏 / 顶栏 / 歌单 / 搜索 / 沉浸 | 各自 `ui/*.rs` |
-| 图标 | `ui/icons.rs::Icon` + `draw(icon, g, cx, cy, size, color)`；`render::gfx::draw_icon` 只是转发。**矢量路径，不用系统图标字体** |
+| 图标 | `render::gfx::draw_icon(icon, g, hdc, cx, cy, size, color)`：系统图标字体 GDI 绘制（`Segoe Fluent Icons` → `Segoe MDL2 Assets` 回退）。`ui/icons.rs` 只存 `Icon` 枚举与主/备码位，**不再手写矢量坐标** |
 | 颜色 / 字号 / 圆角 | `theme.rs` |
 | 滚动裁剪 / 滚动条 | `ui/scroll.rs` |
 | 命中协调顺序 | `ui/mod.rs::hit_test`（确认框 → 右键菜单 → 队列弹窗 → 设置页 → 沉浸页 → 顶栏 → 网格工具 → 底栏/侧栏/内容/A-Z/多选/定位/行） |
@@ -114,9 +115,19 @@
 - 单击歌曲行选中，双击播放；Ctrl / Shift 多选；歌单详情行尾 X 移除；歌单添加页整行点击加入/移出。
 - 首页 Hero：播放/暂停、查看当前专辑；没有当前曲目时播放第一首。
 - 顶栏主题键切深浅（写回 `cfg.dark`）；设置页还可切浅/深、强调色、默认播放模式、关闭行为、ReplayGain、文件夹、扫描。
-- 顶栏搜索是原生 EDIT 子窗口；点搜索框外必须主动失焦；占位文字由顶栏自绘。
+- 顶栏搜索是原生 EDIT 子窗口；点搜索框外必须主动失焦；占位文字由 EDIT 自己在 `WM_PAINT` 里叠画（canvas 画的会被子窗口盖住，见 §13.2）。
 - 悬浮只重绘受影响面板：内容 / 侧栏 / 底栏 / 顶栏；设置页与沉浸页整窗或整页重绘。
 - 滚动条只在溢出时出现；滚轮立即到位；设置页滚动用 `settings::max_scroll`。
+
+### 2.5.1 图标来源与码位约定
+
+- 图标全部来自 Windows 系统图标字体：Win11 用 `Segoe Fluent Icons`，Win10 用 `Segoe MDL2 Assets`；启动时用 `CreateFontW` → `SelectObject` → `GetTextFaceW` 读回真实族名确认，结果缓存（`OnceLock`），**不能只 CreateFontW 就认为成功**。
+- 码位只在 `ui/icons.rs::Icon::glyph()` 登记，使用 Private Use Area（`0xE000`–`0xF8FF`）；每个图标可给一个 `fallback()` 码位。绘制前用 `GetGlyphIndicesW`（`GGI_MARK_NONEXISTING_GLYPHS`）检查字形存在，主码位缺失再试备选，仍缺则不画（不画豆腐块）。
+- 图标风格接受与设计稿线性图标不一致：按**语义最近**选系统字形（如 Home=E80F、Setting=E713、Play=E768、Pause=E769、Shuffle=E8B1、RepeatAll=E8EE、RepeatOne=E8ED 等）；具体表见 `ui/icons.rs` 注释，新增/替换码位时以微软文档为准。
+- 允许的别名：`Queue`=`Playlist`、`Loop`=`RepeatAll`。新增别名必须在测试里登记，否则单测会失败。
+- 图标颜色传入 GDI+ ARGB（`g_*`/`ga`），由 `draw_icon` 内部转 COLORREF；alpha 会被忽略，需要半透明时调用方先与底色混色。
+- 缺图标字体（精简系统）时图标静默不绘制；这是只用系统字体的代价，不保留第二套矢量实现。
+- **禁止**再手写 GDI+ 路径坐标、引入 SVG 渲染器或打包图标字体；新增图标 = 在 `Icon`、`glyph()`、`fallback()`、单测 `ALL` 四处登记。
 
 ### 2.6 已知未接入的视觉开关（设计稿有、配置未实现）
 
@@ -207,7 +218,9 @@ src/
 - `event/press.rs`：按下建立拖拽（音量轨、进度条、队列行）、记录 pressed_*、标题栏拖动。
 - `event/motion.rs`：拖拽优先；否则更新 hover（含卡片/网格、侧栏歌单项、设置控件、顶栏按钮），按 `main_panel / side_panel / bar_panel / title_panel` 精准失效；`HOVER_LEAVE` 清空悬停。
 - `event/keys.rs`：空格播放/暂停；←→ 切歌；↑↓ 音量；Ctrl+A 全选；Ctrl+F 搜索；Esc 顺序：确认框 → 设置子页 → 设置根（退出设置）→ 扫描取消 → 多选 → 右键菜单 → 队列弹窗 → 搜索 → 沉浸 → 专辑/歌手详情返回 → 歌单返回 → 首页。
-- 右键菜单：`ctx.rs`（播放 / 下一首播放 / 复制标题）；`ids::CTX_*`。
+- 右键弹层：`ctx.rs`，两种用途共用一套位置/悬停/收起逻辑，由 `State::ctx_kind` 选择：
+  `CtxKind::Track`（播放 / 下一首播放 / 复制标题）、`CtxKind::AddToPlaylist`（详情页「加入歌单」，条目是歌单名）。
+  **禁止**再建第二套弹层——两套收起条件是历史上"菜单关不掉、整窗点不动"的根因。
 - 关闭：`cfg.close_action` 0 询问 / 1 托盘（默认）/ 2 直接退出；托盘/媒体键在 `tray.rs`。
 
 ---
@@ -217,7 +230,7 @@ src/
 ```text
 cargo check                  # 必须 0 error 0 warning
 cargo clippy -- -D warnings  # 必须 0 warning
-cargo test                   # 当前 37 项全绿
+cargo test                   # 当前 40 项全绿
 cargo build --release        # 交付前必须过
 ```
 
@@ -248,7 +261,7 @@ cargo build --release        # 交付前必须过
 | 布局尺寸、色板、字体、组件 | 本文 §2 + `README.md`（外观） |
 | 视图、命中顺序、滚动策略 | 本文 §2.3–§2.5 / §5 / §6 |
 | 音频、缓存、线程 | 本文 §4 / §5 |
-| 技术债、路线、限制 | `TODO.md` + 本文 §8 |
+| 技术债、路线、限制 | 本文 §8 / §13 |
 | 单测数量、验证命令 | 本文 §0 / §7 |
 | 验收口径 | 本文 §10 |
 
@@ -261,11 +274,12 @@ cargo build --release        # 交付前必须过
 2. 切换强调色 5 组，主按钮/选中态/进度/图表颜色跟随；深浅主题对比度可读。
 3. 列表滚到顶/底无越界；表头不被压；当前曲 3px 竖条 + 强调色标题；行封面渐变不重复错位。
 4. A-Z 仅在支持列表出现；滚动条只在溢出时出现；网格/列表切换按钮状态正确。
-5. 顶栏左返回/前进、右侧 5 键、搜索框胶囊、Win11 圆角 / Win10 直角、无白边黑边。
+5. 顶栏左返回/前进、右侧 5 键、搜索框胶囊（**空且未聚焦时应有灰色占位，输入后文字可读**）、Win11 圆角 / Win10 直角、无白边黑边。
+5.1 渐变底（首页 Hero / 详情 Banner）上的文字必须是**白色**而不是黑色；Hero 封面有 4° 倾斜。
 
 **交互**
 6. 首页 Hero 播放/暂停、查看专辑、全部歌曲标题进入完整歌曲页；无当前曲时播放第一首。
-7. 歌手/专辑卡片点击进详情；详情播放全部；Esc/返回逐级退出。
+7. 歌手/专辑卡片点击进详情；卡片 hover 出现 accent 播放角标，**点角标直接播放**；详情「播放全部」+「加入歌单」（无歌单时自动新建）；Esc/返回逐级退出。
 8. 侧栏歌单折叠/文件夹折叠会推动下方分组；歌单点进详情、添加歌曲、重命名、删除。
 9. 队列弹窗/整页：播放、移除、清空、保存为歌单、拖拽重排；队列行高/命中一致。
 10. 设置：5 分页切换、滚动、添加/移除文件夹、扫描/取消、深浅主题、强调色、默认播放模式、关闭行为、ReplayGain、设置右上关闭。
@@ -279,7 +293,7 @@ cargo build --release        # 交付前必须过
 16. 内存：1200×800 常态 ≤15MB、峰值 <20MB（`measure.ps1` + 任务管理器）；专辑页封面缓存不超过 12 张。
 17. CPU：暂停空闲 ≈0；前台播放 <3%；隐藏播放 <1%。
 18. 音频：隐藏播放 30 分钟无爆音；FLAC 192k 与 5.1 设备各一次；`[audio] underruns` 不增长。
-19. 125%/150% 缩放下矢量图标与文字锐利（DPI 缩放未实现，仅检查不变形）。
+19. 125%/150% 缩放下图标与文字锐利（DPI 缩放未实现，仅检查不变形）；Win11 Fluent / Win10 MDL2 两套字体下无豆腐块、无空白按钮。
 
 ---
 
@@ -308,3 +322,103 @@ cargo build --release        # 交付前必须过
 | 隐藏后 CPU 高 | ticker 可见性 `IsIconic` + `tray::is_hidden` |
 | 播放卡顿 / 爆音 | `[audio] underruns`；环容量；EcoQoS；解码线程优先级；回调是否分配/加锁 |
 | 图片脏边 | 阴影外扩是否包含在失效区；`paint_panels` 是否先铺底 |
+
+---
+
+## 13. 设计稿还原待办（进行中，2026-12）
+
+> 基准：`rustplayer-UI/modern-mainstream.html`。只还原**视觉与结构**，矢量图标继续用系统图标字体（§2.5.1）。
+> 每阶段独立可交付：改完即跑 `cargo check`，阶段末跑 §7 四条命令。做完一项把 `[ ]` 改 `[x]` 并在§2 同步尺寸/字号。
+
+### 13.1 文字颜色出口事故（最高优先，P0）
+
+- [x] **现象**：首页 Hero 的「继续收听」/ 标题 / 副标题、详情页 Banner 的 kind / 标题 / stat、歌手头像首字母、确认框主按钮文字全部渲染成**纯黑**。
+- [x] **根因**：`text*` / `label*` / `text_center_y` 属 GDI 文字，`SetTextColor` 只取低 24 位。调用点传了 GDI+ ARGB（`ga(255, (255,255,255))`、`g_accent()`、`g_text2()`），高位 alpha=255，Windows 取 `0xFFFFFF` 当 BGR → 黑。反之字面白是 `0x00FFFFFF`。
+- [x] **修法**：新增 GDI 文字专用出口，禁止在文字调用点出现 `ga(` / `g_*()`：
+      - `theme::c_on_grad()` → 渐变底上的主文字（白，COLORREF）
+      - `theme::c_on_grad_soft()` → 渐变底上的次级文字：把白按设计稿 `opacity .82/.85` 与渐变色 `blend(accent, accent2, .5)` 预混（GDI 无 alpha，只能混底色）
+      - 已有 `c_accent()` / `c_on_accent()` / `c_text()` / `c_text2()` / `c_mute()` / `c_faint()` 继续用
+- [x] **调用点清单**（已用脚本扫出，改前再扫一遍确认无遗漏）：
+      `ui/library.rs` 146 / 149 / 154（Hero）、254（歌手网格首字母）、366（详情头像首字母）、374 / 375 / 377（详情 kind/标题/stat）、`ui/confirm.rs` 96（主按钮文字）。
+- [x] **验收**：Hero 标题白、副标题略淡可读；详情 Banner 白字压暗层上可读；浅深两主题都对；`cargo clippy -D warnings` 通过（不得用 `#[allow]` 掩盖）。用括号配对脚本全量复扫，文字调用点已无 `ga(` / `g_*()`。
+
+### 13.2 搜索框占位与输入文字不可见（P0）
+
+- [x] **现象**：搜索框里只有放大镜，看不到「搜索歌曲、歌手、专辑或歌单」占位；输入后也不易看出文字位置。
+- [x] **根因**：胶囊与占位由 canvas 自绘，但原生 `EDIT` 子窗口以纯色刷（`edit_brush()` = 面板实色）整块盖在上面；系统不会让子窗口透出兄弟窗口的绘制，所以 canvas 画的占位被完全遮住。
+- [x] **修法**：占位改由 EDIT **自己**画：`edit_proc` 拦截 `WM_PAINT`（先 `CallWindowProcW` 让原生控件画完，再叠占位），空且未聚焦时用 `c_faint()` 叠一层灰字。顶栏不再画占位（避免双层字）。未用 `EM_SETCUEBANNER`：它由系统按控件前景色算灰阶，深浅主题无法控制。
+- [x] 聚焦时 `search_box` 描边用 `accent`、失焦用 `line`；EDIT 文字区左缘改 38（设计稿 `padding 0 14` + 15 图标 + `gap 9`），不再压住放大镜。
+- [x] **验收**：未聚焦且空 → 显示灰色占位；聚焦 → 占位消失、可输入；切换深浅主题后占位与文字都可读；IME 拼字正常。**需实机复核**。
+
+### 13.3 歌曲表列几何与行底宽度（P1）
+
+- [x] **设计稿** `.thead,.trow`：`grid-template-columns:36px minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 50px`、`gap:12px`、`padding:0 10px`；行底覆盖整行（含 padding），`radius 8`。
+- [x] **现状问题**：`layout::cols()` 用 `0.26/0.20` 百分比 + clamp 推列，与设计稿的 fr 分配不一致；`list::track_row` 行底宽 `r.w - 20`，右端停在内缘 20px 处，**时长列被切在行底外**。
+- [x] **修法**：`cols()` 改为纯 fr 推导（新增 `COL_PAD=10` / `COL_GAP=12`，`flex = content_w - 10*2 - COL_IDX - COL_DUR - 4*12`，`2fr = flex/2`、`1fr = flex/4`）；行底改**整行宽**；专辑列右缘 = 时长左缘 - gap；行尾有移除图标时时长左让 24。
+- [x] 表头 `#` 与行序号共用同一列中心；`player_bar` 之外不再自算列。
+- [x] 单测 `song_columns_keep_the_design_two_one_one_ratio`：820 / 1200 / 1600 三个宽度下校验 2:1:1 与时长右缘。
+- [x] **验收**：表头与行左缘逐列对齐；当前曲行底右端不切断时长；A-Z / 滚动条不压字。**窄窗重叠需实机复核**。
+
+### 13.4 字号与字腔复核（P1）
+
+- [x] 设计稿：行名 12/600、行 cell 11/400、时长 11/400（等宽）、序号 11/400、表头 10/500；当前实现一致，**不要**擅自放大。
+- [x] `.hello` / `.view-title` 23/700 + span 14/400 `margin-left:10px`：新增 `widgets::title_with_meta`，按「实测标题宽 + 10」定位，替换掉首页 / 全部歌曲 / 歌手 / 专辑 / 歌单 / 队列 六处硬编码偏移。
+- [x] **验收**：问候副标题、各页标题计数与标题的间距都是 10px，与字数无关。
+
+### 13.5 首页 Hero 还原（P2）
+
+- [x] tag 胶囊按设计稿自适应：`padding 5px 10px`、图标 12、gap 6、字号 10/600、底 `rgba(255,255,255,.18)`、圆角 99（宽度按文字实测）。
+- [x] 两个按钮宽度按内容：`padding 0 16`、图标 14、gap 7、12/700（`layout::hero_btn_w`）。
+- [x] 按钮几何统一到 `layout::{hero_inner, hero_btn}`，`content.rs` 命中与 `library.rs` 绘制同源；宽度测量走 `gfx::measure_w`（命中路径没有 HDC）。
+- [x] 封面 132×132 r10 + `rotate(4deg)`：新增 `gfx::draw_cover_rotated`，用 `GdipSaveGraphics`/`RestoreGraphics` 成对收口世界变换。
+- [x] **不做**：`::after` 的径向白色光晕（GDI+ 无原生径向渐变，用实心叠层会出台阶，见 §2.1 的阴影教训）。
+
+### 13.6 详情页（歌手 / 专辑）还原（P2）
+
+- [x] Banner 200 高、r16、底部压暗改成**竖向渐变**：新增 `gfx::fill_round_grad_v`，整块铺 `rgba(0,0,0,.05)→.55`，不再留硬横线。
+- [x] 封面 `clamp(110,18vw,176)` → 1200 宽下 **176**；信息列 x = 封面右 + 26。
+- [x] 文字锚点统一到 `layout::detail_text_anchors`（kind / h1 / stat 贴 Banner 底部向上堆叠），不再写死 `hy + 46/62/122`。
+- [x] 第二个按钮：「加入歌单」（ghost，38 高 / `padding 0 20`）。复用 `ui/ctx.rs` 弹层，新增 `State::ctx_kind = CtxKind::AddToPlaylist`，条目来自配置歌单；没有歌单时自动新建一个再整体加入。
+- [x] **验收**：仅播放全部 + 加入歌单两个按钮，几何走 `layout::detail_btn(i)`，命中与绘制同源。**需实机复核**。
+
+### 13.7 歌手 / 专辑卡片还原（P2）
+
+- [x] 卡片内边距按设计稿：歌手卡 `padding 14 10`、头像圆形、名字 13/600、曲目数 11/400 `margin-top 4`；专辑卡 `padding 8`、封面 r10、名字 12/600 `margin-top 10`、歌手 11/400 `margin-top 3`。几何集中到 `layout::{grid_cell_w, grid_cell_h, grid_cell, grid_badge}`。
+- [x] hover 播放角标：歌手 36 圆（头像右下 6）、专辑 38 圆（封面右下 10），accent 底 + 白色 play。
+- [x] 列表态（`.list-item`）62 高、`padding 0 12`、gap 14、缩略图 44 r7（圆头像用 50%）。
+- [x] 点击角标 = 直接播放该歌手 / 专辑全部曲目（`Hit::card_play`，命中顺序在卡片之前）。
+- [x] 网格滚动高度统一到 `layout::grid_content_h`（绘制 / 命中 / 滚轮同源）。
+- [ ] **未做**：悬停时缩略图上的 42% 黑底 + 白 play 遮罩（画在封面上会与角标重叠，见 §13.11）。
+- [ ] **验收**：网格/列表切换后角标行为一致；角标命中区不吞掉卡片本身的点击。**需实机复核**。
+
+### 13.8 队列页与队列小窗还原（P2）
+
+- [x] 队列整页列 `26 / 30 / 38 / 2fr / 1fr / 50 / 26`、gap 12、`padding 0 12` → 集中到 `Layout::queue_cols()`（返回 `QueueCols`）；绘制与命中（移除键）同源，不再手算 `x + w*0.62`。
+- [x] 当前曲行序号 / 标题用 accent，行底 `picked || cur`。
+- [x] 小窗：标题 13/700、计数跟标题实测宽度 + 8（不再写死 `x+92`）；缩略图 36 r5、标题 12/600、歌手 10/400、时长 10/400、移除 15。
+- [x] 小窗位置 `bottom = 底栏高 + 14`、`max-height 60%`（`queue_rect` 已按 `bar_y` 自适应）。
+- [ ] **验收**：两处行高/字号/缩略图尺寸一致；拖拽重排命中与高亮不变。**需实机复核**。
+
+### 13.9 播放栏还原（P2）
+
+- [x] `.ctr .buttons gap 24` → 传输组中心距 63（`prev_c/next_c`），`mode_c` 126；`.play` 渐变改 `accent → #9B6BFF`（固定紫，不再跟 `accent2`）。
+- [x] `.pg-line`：总宽 `clamp(680, 42%, 520)`… 实为 `min(bar_w*0.42, 520)`，轨道两侧各让 34（时间）+ 12（gap）；时间锚点走 `layout::progress_time_x()`。
+- [x] `.bar-left`：曲名 13/600、歌手 11/400（原 14/12）。
+- [x] 模式键与上一首/下一首静息色改 `t2`（`g_text2()`），`on` 用 accent。
+- [ ] **验收**：底栏三段（左曲目 / 中传输 / 右音量）在 1200 与 900 宽下都不与相邻段重叠。**需实机复核**。
+
+### 13.10 顶栏 / 侧栏 / 设置页像素级对齐（P3）
+
+- [x] 顶栏：返回 28–58、前进 70–100（`gap:12`）、搜索左缘 `main_x + 118`；搜索框宽 `clamp(100, 300)`。
+- [x] 右侧：设置与最小化之间 21（`gap 4 + winsep 1 + margin 12`），最右关闭右缘 = `main 右 - 28`。
+- [x] 侧栏：品牌块左 24；`.nav` 图标中心 +20、文字 +40；「发现」左 26；折叠头箭头 +18、文字 +30。
+- [x] 设置页：`.set-close` 右 22 / 上 22；内容区左右 padding `clamp(18,3.5vw,40)`；卡片宽 `min(可用, 760)`（`settings_card_w`）；卡片内边距常量 `CARD_PAD_X = 22`。
+- [ ] **验收**：所有数字与设计稿 CSS 一一对应；窄窗下不重叠。**需实机复核**。
+
+### 13.11 未纳入本轮的差异（明确不做，登记在案）
+
+- Hero `::after` 径向光晕、卡片 `box-shadow` 的彩色投影（设计稿 `rgba(124,92,255,.45)`）：GDI+ 只有实心叠层，做了就是脏边。
+- `letter-spacing`：GDI `TextOutW` 无字距控制；中文场景影响极小，不做。
+- `backdrop-filter` / CSS 过渡曲线：桌面端以固定帧动画替代，不追求逐帧一致。
+- 设计稿 700/900/520 三个响应式断点里的「隐藏侧栏 / 折叠专辑列 / 隐藏封面」：本播放器最小窗宽另有约束，只保证不重叠。
+- 网格列表态的 hover 缩略图黑色遮罩：与 hover 播放角标位置重叠，保留角标这一套。

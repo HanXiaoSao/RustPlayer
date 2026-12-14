@@ -33,6 +33,10 @@ pub(crate) const CTX_ITEM_H: f32 = 34.0;
 /// 表格列宽：序号 / 时长
 pub(crate) const COL_IDX: f32 = 36.0;
 pub(crate) const COL_DUR: f32 = 50.0;
+/// 表格行内边距（设计稿 `.thead,.trow{padding:0 10px}`）
+pub(crate) const COL_PAD: f32 = 10.0;
+/// 表格列间距（设计稿 `gap:12px`）
+pub(crate) const COL_GAP: f32 = 12.0;
 /// 侧栏
 pub(crate) const SIDE_MAX: f32 = 244.0;
 pub(crate) const SIDE_MIN: f32 = 180.0;
@@ -101,7 +105,8 @@ impl Layout {
     // 侧栏
     // -----------------------------------------------------------------------
     pub(crate) fn side_brand(&self) -> RECT {
-        rect(self.side_x + 14.0, self.side_y + 22.0, self.side_w - 28.0, 34.0)
+        // 设计稿 `.side{padding:22px 14px}` + `.brand{padding:0 10px}` → 左 24
+        rect(self.side_x + 24.0, self.side_y + 22.0, self.side_w - 38.0, 34.0)
     }
     /// 导航项：从 y=78 起，行高 36，左右内边距 14/8
     pub(crate) fn nav_rect(&self, i: usize) -> RECT {
@@ -145,26 +150,33 @@ impl Layout {
     // 顶栏（主区）
     // -----------------------------------------------------------------------
     /// 顶栏按钮：0 返回 / 1 前进（左），2 主题 / 3 设置 / 4 最小化 / 5 最大化 / 6 关闭（右）
+    ///
+    /// 设计稿 `.topbar{padding:0 28px;gap:12px}` + `.rnd{30x30}`：
+    /// 返回 28–58、前进 70–100。`.top-right{gap:4px}` + `.winsep{margin:0 6px}` 表示
+    /// 设置与最小化之间是 `4 + 1 + 4 + 6 + 6 = 21`，不是 14。
     pub(crate) fn topbar_btn(&self, i: usize) -> RECT {
         let size = 30.0;
         let y = (TOPBAR_H - size) * 0.5;
         if i < 2 {
-            return rect(self.main_x + 28.0 + i as f32 * (size + 4.0), y, size, size);
+            return rect(self.main_x + 28.0 + i as f32 * (size + 12.0), y, size, size);
         }
-        // 右侧 5 键：主题 / 设置 |(14px)| 最小化 / 最大化 / 关闭
-        let total = 5.0 * size + 4.0 * 4.0 + 14.0;
-        let x0 = self.main_x + self.main_w - 20.0 - total;
+        // 右侧 5 键：主题 / 设置 |(21px)| 最小化 / 最大化 / 关闭
+        let sep = 21.0;
+        let total = 5.0 * size + 4.0 * 4.0 + (sep - 4.0);
+        let x0 = self.main_x + self.main_w - 28.0 - total;
         let k = i - 2;
         let mut x = x0;
         for j in 0..k {
-            x += size + if j == 1 { 14.0 } else { 4.0 };
+            x += size + if j == 1 { sep } else { 4.0 };
         }
         rect(x, y, size, size)
     }
     /// 搜索框：主区左侧两个导航键之后，居中可伸缩（高度 34）
+    ///
+    /// 设计稿 `.search{flex:0 1 300px;margin-left:6px}`：左缘 = 前进键右缘 100 + 12(gap) + 6 = 118。
     pub(crate) fn search_box(&self) -> RECT {
-        let left = self.main_x + 28.0 + 30.0 * 2.0 + 4.0 + 12.0;
-        let right_limit = self.topbar_btn(2).left as f32 - 16.0;
+        let left = self.main_x + 28.0 + 30.0 + 12.0 + 30.0 + 12.0 + 6.0;
+        let right_limit = self.topbar_btn(2).left as f32 - 12.0;
         let w = (right_limit - left).clamp(100.0, 300.0);
         rect(left, (TOPBAR_H - 34.0) * 0.5, w, 34.0)
     }
@@ -190,22 +202,53 @@ impl Layout {
     pub(crate) fn play_all_btn(&self) -> RECT {
         rect(self.content_right() - 112.0, self.view_top() + PAD_TOP + 24.0, 112.0, 34.0)
     }
-    /// 表头：序号 + 歌曲 + 歌手 + 专辑 + 时长
+    /// 表格列：序号 + 歌曲 + 歌手 + 专辑 + 时长。
+    ///
+    /// 严格按设计稿 `grid-template-columns:36px 2fr 1fr 1fr 50px; gap:12px;
+    /// padding:0 10px` 推导：可伸缩列平分剩余宽度，与窗口宽度无关地保持
+    /// 「歌曲 : 歌手 : 专辑 = 2 : 1 : 1」。百分比 + clamp 的旧算法会让窄窗下
+    /// 歌手列被挤到歌名上，也会让时长列和行底右端错位。
+    ///
+    /// 返回 `(歌曲列起点 = 行封面 x, 歌手列 x, 专辑列 x, 时长右缘)`。
     pub(crate) fn cols(&self) -> (f32, f32, f32, f32) {
-        let x0 = self.content_left();
-        let w = self.content_w();
-        let dur_x = self.content_right();
-        let album_w = (w * 0.26).clamp(140.0, 340.0);
-        let artist_w = (w * 0.20).clamp(110.0, 260.0);
-        let artist_x = dur_x - COL_DUR - 10.0 - album_w - artist_w;
-        let album_x = artist_x + artist_w;
-        let title_x = x0 + COL_IDX + 8.0;
-        (title_x, artist_x, album_x, dur_x)
+        let inner = (self.content_w() - COL_PAD * 2.0).max(220.0);
+        let flex = (inner - COL_IDX - COL_DUR - COL_GAP * 4.0).max(150.0);
+        let wide = flex * 0.5;      // 2fr
+        let narrow = flex * 0.25;   // 1fr
+        let tx = self.content_left() + COL_PAD + COL_IDX + COL_GAP;
+        let ax = tx + wide + COL_GAP;
+        let alx = ax + narrow + COL_GAP;
+        (tx, ax, alx, self.content_right() - COL_PAD)
     }
     /// 首页 Hero 卡
     pub(crate) fn hero_rect(&self) -> RECT {
         let top = self.view_top() + PAD_TOP + 50.0;
         rect(self.content_left(), top, self.content_w(), 184.0)
+    }
+    /// Hero 卡内部几何��设计稿 `.hero{padding:0 30px}`、`.hero-cover{132x132}`。
+    ///
+    /// `scroll` 是首页整页滚动偏移：Hero 内部所有元素都随它平移，
+    /// 绘制与命中必须用同一个值，否则滚动后点按钮会点空。
+    pub(crate) fn hero_inner(&self, scroll: f32) -> HeroGeom {
+        let h = self.hero_rect();
+        let x = h.left as f32;
+        let y = h.top as f32 - scroll;
+        let w = (h.right - h.left) as f32;
+        let hh = (h.bottom - h.top) as f32;
+        let pad = 30.0;
+        // 封面贴右缘内 pad；文字区在它左边留 20（设计稿 `gap:20px`）
+        let cover = 132.0;
+        HeroGeom {
+            x,
+            y,
+            w,
+            h: hh,
+            pad,
+            cover,
+            cover_x: x + w - cover - pad,
+            cover_y: y + (hh - cover) * 0.5,
+            text_w: (w - pad * 2.0 - cover - 20.0).max(120.0),
+        }
     }
     /// 首页问候语中心 y
     pub(crate) fn home_hello_y(&self) -> f32 { self.view_top() + PAD_TOP + 17.0 }
@@ -217,6 +260,23 @@ impl Layout {
     }
     /// 首页歌曲行起点（表头之下）
     pub(crate) fn home_list_top(&self) -> f32 { self.home_table_top() + 34.0 }
+
+    /// Hero 两个按钮的矩形：`i` = 0 播放/暂停、1 查看专辑。
+    ///
+    /// 宽度按设计稿 `padding:0 16px` + 图标 14 + `gap:7` + 文字实测（`playing`
+    /// 会改变第一个按钮的文案，进而改变宽度）。绘制与命中调用同一个函数，
+    /// 内部只用 `measure_w`，两条路径都不需要 HDC。
+    pub(crate) fn hero_btn(&self, i: usize, scroll: f32, playing: bool) -> RECT {
+        let g = self.hero_inner(scroll);
+        let play_txt = if playing { "暂停" } else { "播放" };
+        let x0 = g.x + g.pad;
+        if i == 0 {
+            rect(x0, g.y + 126.0, hero_btn_w(play_txt), 34.0)
+        } else {
+            rect(x0 + hero_btn_w(play_txt) + 10.0, g.y + 126.0,
+                 hero_btn_w("查看专辑"), 34.0)
+        }
+    }
     /// 首页整页滚动上限：问候 + Hero + 标题 + 表头 + 行 + 底部留白
     pub(crate) fn home_max_scroll(&self, rows: usize) -> f32 {
         let content_h = (self.home_list_top() - self.view_top())
@@ -257,21 +317,36 @@ impl Layout {
 
     /// 传输组中心 x
     pub(crate) fn transport_cx(&self) -> f32 { self.bar_x + self.bar_w * 0.5 }
-    /// 播放钮中心
+    /// 播放钮中心。
+    ///
+    /// 设计稿 `.ctr` 是 `flex-direction:column`（按钮行 + 进度行），
+    /// 竖向按 `gap:9px` 排：按钮行 46 高、进度行 3 高，整组 58，
+    /// 居中后按钮行中心 = bar 中心 - 6。
     pub(crate) fn play_c(&self) -> (f32, f32) {
-        (self.transport_cx(), self.bar_y + 40.0)
+        (self.transport_cx(), self.bar_ctrl_y() - 6.0)
     }
-    pub(crate) fn prev_c(&self) -> (f32, f32) { (self.play_c().0 - 60.0, self.play_c().1) }
-    pub(crate) fn next_c(&self) -> (f32, f32) { (self.play_c().0 + 60.0, self.play_c().1) }
+    /// 设计稿 `.ctr .buttons{gap:24px}`：32/46/32 宽 → 中心距 23+24+16 = 63
+    pub(crate) fn prev_c(&self) -> (f32, f32) { (self.play_c().0 - 63.0, self.play_c().1) }
+    pub(crate) fn next_c(&self) -> (f32, f32) { (self.play_c().0 + 63.0, self.play_c().1) }
     /// 模式键在传输组最左
-    pub(crate) fn mode_c(&self) -> (f32, f32) { (self.play_c().0 - 120.0, self.play_c().1) }
+    pub(crate) fn mode_c(&self) -> (f32, f32) { (self.play_c().0 - 126.0, self.play_c().1) }
 
     /// 进度条（播放钮下方）：返回 (x, y, w, h)
+    ///
+    /// 设计稿 `.pg-line{max-width:520px;gap:12px}`，两侧时间各 34 宽，
+    /// 轨道在中间。这里返回的是**轨道**矩形，时间锚点见 `progress_time_x`。
     pub(crate) fn progress(&self) -> (f32, f32, f32, f32) {
-        let w = (self.bar_w * 0.42).clamp(180.0, 520.0);
-        let x = self.transport_cx() - w * 0.5;
-        let y = self.bar_y + 78.0;
+        let total = (self.bar_w * 0.42).clamp(180.0, 520.0);
+        // 轨道两侧各让出 34（时间）+ 12（gap）
+        let w = (total - 2.0 * (34.0 + 12.0)).max(120.0);
+        let x = self.transport_cx() - total * 0.5 + 34.0 + 12.0;
+        let y = self.play_c().1 + 23.0 + 9.0 + 1.5;
         (x, y, w, 3.0)
+    }
+    /// 进度条两侧时间码的锚点：`(left_right_align_x, right_center_x)`。
+    pub(crate) fn progress_time_x(&self) -> (f32, f32) {
+        let (px, _, pw, _) = self.progress();
+        (px - 12.0, px + pw + 12.0 + 17.0)
     }
     pub(crate) fn bar_right(&self) -> f32 { self.bar_x + self.bar_w }
     /// 右下角：展开（沉浸）键
@@ -305,6 +380,29 @@ impl Layout {
     pub(crate) fn queue_row_h(&self) -> f32 { 52.0 }
     pub(crate) fn queue_list_top(&self) -> f32 {
         self.queue_rect().top as f32 + self.queue_header_h()
+    }
+    /// 队列整页的列：`26 / 30 / 38 / 2fr / 1fr / 50 / 26`、`gap:12`、`padding:0 12`
+    /// （设计稿 `.queue-head,.queue-row`）。
+    ///
+    /// 返回 `(drag_cx, num_cx, thumb_x, info_x, album_x, dur_right, rm_cx)`。
+    /// 绘制与命中都从这里取，不再手算 `x + w*0.62`。
+    pub(crate) fn queue_cols(&self) -> QueueCols {
+        let left = self.content_left();
+        let pad = 12.0;
+        let gap = 12.0;
+        let (drag, num, thumb, dur, rm) = (26.0, 30.0, 38.0, 50.0, 26.0);
+        let inner = (self.content_w() - pad * 2.0).max(260.0);
+        let flex = (inner - drag - num - thumb - dur - rm - gap * 6.0).max(120.0);
+        let info_w = flex * 2.0 / 3.0;
+        let album_w = flex / 3.0;
+        let drag_cx = left + pad + drag * 0.5;
+        let num_cx = drag_cx + drag * 0.5 + gap + num * 0.5;
+        let thumb_x = left + pad + drag + gap + num + gap;
+        let info_x = thumb_x + thumb + gap;
+        let album_x = info_x + info_w + gap;
+        let dur_right = album_x + album_w + gap + dur;
+        let rm_cx = dur_right + gap + rm * 0.5;
+        QueueCols { drag_cx, num_cx, thumb_x, info_x, info_w, album_x, album_w, dur_right, rm_cx }
     }
     pub(crate) fn queue_list_h(&self) -> f32 {
         let r = self.queue_rect();
@@ -354,6 +452,65 @@ impl Layout {
     pub(crate) fn grid_view_h(&self) -> f32 {
         (self.main_y + self.main_h - 12.0 - self.grid_area_top()).max(0.0)
     }
+    /// 网格单元宽度：`grid-template-columns:repeat(auto-fill,minmax(min_w,1fr))`、
+    /// 列间距 16（设计稿 `gap:20px 16px`）。
+    pub(crate) fn grid_cell_w(&self, cols: usize) -> f32 {
+        (self.content_w() - 16.0 * (cols.max(1) as f32 - 1.0)) / cols.max(1) as f32
+    }
+    /// 网格单元高度。
+    ///
+    /// 设计稿两张卡的内边距不同，高度不能共用一个常数：
+    /// - 歌手卡 `padding:14px 10px` + 圆形头像（宽 = cell - 20）+ `margin-bottom:12px`
+    ///   + 名字 13/600 + `margin-top:4px` 的曲目数 11/400
+    /// - 专辑卡 `padding:8px` + 方形封面（宽 = cell - 16）+ `margin-top:10px`
+    ///   + 名字 12/600 + `margin-top:3px` 的歌手 11/400
+    ///
+    /// 行间距 20 由调用方的 `cell_h + 20` 承担，这里只返回单元自身高度。
+    pub(crate) fn grid_cell_h(&self, cols: usize, artists: bool) -> f32 {
+        let cw = self.grid_cell_w(cols);
+        if artists {
+            14.0 + (cw - 20.0) + 12.0 + 18.0 + 4.0 + 15.0 + 14.0
+        } else {
+            8.0 + (cw - 16.0) + 10.0 + 17.0 + 3.0 + 15.0 + 8.0
+        }
+    }
+    /// 网格单元的屏幕矩形。`scroll` 是网格页滚动偏移。
+    pub(crate) fn grid_cell(&self, i: usize, cols: usize, scroll: f32, artists: bool) -> RECT {
+        let cols = cols.max(1);
+        let cw = self.grid_cell_w(cols);
+        let ch = self.grid_cell_h(cols, artists);
+        let row = i / cols;
+        let col = i % cols;
+        rect(self.content_left() + col as f32 * (cw + 16.0),
+             self.grid_area_top() + row as f32 * (ch + 20.0) - scroll,
+             cw, ch)
+    }
+    /// 网格页内容总高度（滚动上限的唯一来源：绘制、命中、滚轮都调它）。
+    pub(crate) fn grid_content_h(&self, count: usize, artists: bool, grid: bool) -> f32 {
+        if !grid { return count as f32 * CARD_ROW_H; }
+        let cols = self.grid_cols(if artists { 130.0 } else { 150.0 });
+        count.div_ceil(cols) as f32 * (self.grid_cell_h(cols, artists) + 20.0)
+    }
+    /// 网格卡片上的 hover 播放角标。
+    ///
+    /// 设计稿：歌手 `right:6px;bottom:6px;36x36`（相对**头像**），
+    /// 专辑 `right:10px;bottom:10px;38x38`（相对**封面**）。
+    pub(crate) fn grid_badge(&self, cell: RECT, artists: bool) -> RECT {
+        let cw = (cell.right - cell.left) as f32;
+        if artists {
+            // 头像：cell 内缩 10，方形 → 右/下内缩 6
+            let ava_x = cell.left as f32 + 10.0;
+            let ava_y = cell.top as f32 + 14.0;
+            let ava = cw - 20.0;
+            rect(ava_x + ava - 6.0 - 36.0, ava_y + ava - 6.0 - 36.0, 36.0, 36.0)
+        } else {
+            // 封面：cell 内缩 8，方形 → 右/下内缩 10
+            let art_x = cell.left as f32 + 8.0;
+            let art_y = cell.top as f32 + 8.0;
+            let art = cw - 16.0;
+            rect(art_x + art - 10.0 - 38.0, art_y + art - 10.0 - 38.0, 38.0, 38.0)
+        }
+    }
     // -----------------------------------------------------------------------
     // 详情页（歌手 / 专辑 / 歌单）
     // -----------------------------------------------------------------------
@@ -363,17 +520,52 @@ impl Layout {
     }
     /// 详情页曲目标题中心 y
     pub(crate) fn detail_section_cy(&self) -> f32 { self.detail_hero().bottom as f32 + 40.0 }
-    /// 详情页封面 (x, y, size)
+    /// 详情页封面 (x, y, size)。
+    ///
+    /// 设计稿 `.detail-cover{width:clamp(110px,18vw,176px)}`：1200 宽时为 176。
+    /// 内边距 `clamp(16px,3vw,26px)` → 1200 宽时为 26（与 `.detail-hero padding` 一致）。
     pub(crate) fn detail_cover(&self) -> (f32, f32, f32) {
         let h = self.detail_hero();
-        let cs = 132.0f32;
-        (h.left as f32 + 24.0, h.top as f32 + ((h.bottom - h.top) as f32 - cs) * 0.5, cs)
+        let cs = (self.w * 0.18).clamp(110.0, 176.0).round();
+        let pad = (self.w * 0.03).clamp(16.0, 26.0).round();
+        (h.left as f32 + pad, h.top as f32 + ((h.bottom - h.top) as f32 - cs) * 0.5, cs)
     }
-    pub(crate) fn detail_info_x(&self) -> f32 { self.detail_cover().0 + 132.0 + 26.0 }
-    /// 详情页「播放全部」按钮
-    pub(crate) fn detail_play_btn(&self) -> RECT {
+    /// 信息列起点：封面右缘 + `gap:26px`（设计稿 `.detail-hero{gap:26px}`）
+    pub(crate) fn detail_info_x(&self) -> f32 {
+        let (cx, _, cs) = self.detail_cover();
+        cx + cs + 26.0
+    }
+    /// 详情页信息列的文字锚点 `(kind_cy, title_top, stat_cy)`。
+    ///
+    /// 设计稿 `.detail-hero{align-items:flex-end}` + `.detail-info{padding-bottom:6px}`，
+    /// 信息块**贴着 Banner 底部**堆叠：kind → h1（`margin:8px 0 10px`）→ stat
+    /// → play-row（`margin-top:18px`）。旧实现把这些 y 写死在 `hy + 46/62/122`，
+    /// Banner 一改高度或封面一改尺寸就全错位。
+    pub(crate) fn detail_text_anchors(&self) -> (f32, f32, f32) {
         let h = self.detail_hero();
-        rect(self.detail_info_x(), h.top as f32 + 142.0, 116.0, 36.0)
+        let pad = (self.w * 0.03).clamp(16.0, 26.0).round();
+        let btn = self.detail_btn(0);
+        // stat：按钮上方 18（play-row margin-top）+ 自身半高 8
+        let stat_cy = btn.top as f32 - 18.0 - 8.0;
+        // h1：stat 上方 10（h1 margin-bottom）后，再往上 1 行（34px，line-height 1.1 ≈ 37）
+        let title_top = stat_cy - 8.0 - 10.0 - 37.0;
+        // kind：h1 上方 8（h1 margin-top）+ 自身半高 6
+        let kind_cy = title_top - 8.0 - 6.0;
+        let _ = (h, pad);
+        (kind_cy, title_top, stat_cy)
+    }
+    /// 详情页按钮：`i` = 0 播放全部 / 1 加入歌单。
+    ///
+    /// 设计稿 `.dbtn{height:38px;padding:0 20px;font-size:12px;gap:8px}`，
+    /// `.play-row{margin-top:18px}`；按钮宽度按文字实测（两个按钮文案不同）。
+    pub(crate) fn detail_btn(&self, i: usize) -> RECT {
+        let h = self.detail_hero();
+        let hh = (h.bottom - h.top) as f32;
+        let y = h.top as f32 + hh - (self.w * 0.03).clamp(16.0, 26.0).round() - 38.0;
+        let w0 = detail_btn_w("播放全部");
+        let x = if i == 0 { self.detail_info_x() } else { self.detail_info_x() + w0 + 10.0 };
+        let w = if i == 0 { w0 } else { detail_btn_w("加入歌单") };
+        rect(x, y, w, 38.0)
     }
     /// 详情页表头 y
     pub(crate) fn detail_table_top(&self) -> f32 { self.detail_hero().bottom as f32 + 66.0 }
@@ -424,15 +616,29 @@ impl Layout {
         (self.w * 0.2).clamp(160.0, 220.0).round()
     }
     pub(crate) fn settings_nav(&self, i: usize) -> RECT {
+        // 设计稿 `.set-side{padding:26px 14px}`、`.set-nav{height:38;margin-bottom:4}`：
+        // 标题 18/700 `padding:0 12px 22px` 占 26 + 18 + 22 = 66 之后开始
         rect(14.0, 70.0 + i as f32 * 42.0, self.settings_side_w() - 28.0, 38.0)
     }
     pub(crate) fn settings_close_btn(&self) -> RECT {
-        rect(self.w - 54.0, 16.0, 32.0, 32.0)
+        // 设计稿 `.set-close{right:22px;top:22px;32x32}`
+        rect(self.w - 22.0 - 32.0, 22.0, 32.0, 32.0)
     }
-    pub(crate) fn settings_main_x(&self) -> f32 { self.settings_side_w() + 34.0 }
+    /// 内容区左缘：设计稿 `.set-main{padding: … clamp(18px,3.5vw,40px)}`，1200 宽下 40
+    pub(crate) fn settings_main_x(&self) -> f32 {
+        self.settings_side_w() + (self.w * 0.035).clamp(18.0, 40.0).round()
+    }
     pub(crate) fn settings_main_w(&self) -> f32 {
-        (self.w - self.settings_side_w() - 68.0).max(200.0)
+        let pad = (self.w * 0.035).clamp(18.0, 40.0).round();
+        (self.w - self.settings_side_w() - pad * 2.0).max(200.0)
     }
+    /// 设置卡片宽度：`min(可用宽度, max-width:760)`。
+    /// 所有设置卡片的绘制与内部控件几何都必须用它，不能再用 `settings_main_w`。
+    pub(crate) fn settings_card_w(&self) -> f32 {
+        self.settings_main_w().min(self.settings_panel_max_w())
+    }
+    /// 设置卡片最大宽度（设计稿 `.panel{max-width:760px}`）
+    pub(crate) const fn settings_panel_max_w(&self) -> f32 { 760.0 }
     /// 设置页内容滚动视口
     pub(crate) fn settings_view(&self) -> RECT {
         rect(self.settings_main_x(), 70.0, self.settings_main_w(), (self.h - 94.0).max(0.0))
@@ -565,6 +771,48 @@ pub(crate) fn rect(x: f32, y: f32, w: f32, h: f32) -> RECT {
     RECT { left: x as i32, top: y as i32, right: (x + w) as i32, bottom: (y + h) as i32 }
 }
 
+/// 首页 Hero 的内部几何。所有字段都由 `Layout::hero_inner` 一次算出，
+/// 绘制与命中都从这里取，禁止另外算一遍。
+pub(crate) struct HeroGeom {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) w: f32,
+    pub(crate) h: f32,
+    pub(crate) pad: f32,
+    pub(crate) cover: f32,
+    pub(crate) cover_x: f32,
+    pub(crate) cover_y: f32,
+    pub(crate) text_w: f32,
+}
+
+/// 队列整页的列锚点，由 `Layout::queue_cols` 一次算出。
+pub(crate) struct QueueCols {
+    pub(crate) drag_cx: f32,
+    pub(crate) num_cx: f32,
+    pub(crate) thumb_x: f32,
+    pub(crate) info_x: f32,
+    pub(crate) info_w: f32,
+    pub(crate) album_x: f32,
+    pub(crate) album_w: f32,
+    pub(crate) dur_right: f32,
+    pub(crate) rm_cx: f32,
+}
+
+/// Hero 按钮宽度：设计稿 `padding:0 16px` + 图标 14 + `gap:7px`。
+/// 文字宽度必须实测，否则「播放」和「查看专辑」共用一个宽度必然有一个偏。
+pub(crate) fn hero_btn_w(text: &str) -> f32 {
+    let tw = crate::render::gfx::measure_w(text, crate::theme::scale::F_SM,
+                                          crate::theme::scale::W_BOLD);
+    (16.0 + 14.0 + 7.0 + tw + 16.0).max(72.0)
+}
+
+/// 详情页按钮宽度：设计稿 `padding:0 20px` + 图标 16 + `gap:8px` + 12px 文字。
+pub(crate) fn detail_btn_w(text: &str) -> f32 {
+    let tw = crate::render::gfx::measure_w(text, crate::theme::scale::F_SM,
+                                          crate::theme::scale::W_BOLD);
+    (20.0 + 16.0 + 8.0 + tw + 20.0).max(84.0)
+}
+
 pub(crate) fn rect_hit(r: &RECT, x: f32, y: f32) -> bool {
     x >= r.left as f32 && x < r.right as f32 && y >= r.top as f32 && y < r.bottom as f32
 }
@@ -595,6 +843,23 @@ mod tests {
         let (tx, ax, alx, right) = l.cols();
         assert!(tx < ax && ax < alx && alx < right);
         assert!(right <= l.main_x + l.main_w);
+    }
+
+    /// 设计稿 `grid-template-columns:36px 2fr 1fr 1fr 50px`：
+    /// 歌曲列应是歌手/专辑列的两倍宽，且三列比不随窗宽变化。
+    #[test]
+    fn song_columns_keep_the_design_two_one_one_ratio() {
+        for w in [820.0, 1200.0, 1600.0] {
+            let l = Layout::new(w, 800.0);
+            let (tx, ax, alx, right) = l.cols();
+            let title = ax - COL_GAP - tx;
+            let artist = alx - COL_GAP - ax;
+            let album = (right - COL_DUR - COL_GAP) - alx;
+            assert!((title / artist - 2.0).abs() < 0.02, "w={w} title/artist");
+            assert!((artist / album - 1.0).abs() < 0.02, "w={w} artist/album");
+            // 时长列右缘必须落在内容内缘，行底才不会被切
+            assert!((right - (l.content_right() - COL_PAD)).abs() < 0.5);
+        }
     }
 
     /// 顶栏从窗口顶部开始，不能加 main_y；否则按钮/搜索框会掉到内容区上。

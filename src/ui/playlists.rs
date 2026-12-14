@@ -21,8 +21,7 @@ pub(crate) unsafe fn draw_playlists(g: *mut c_void, hdc: HDC, s: &State, l: &Lay
     let top = l.view_top();
     let n = s.cfg.playlists.len();
 
-    label(hdc, "歌单", x, top + 34.0, 200.0, c_text(), F_4XL, W_BOLD);
-    label(hdc, &format!("{} 个歌单", n), x + 70.0, top + 36.0, 200.0, c_mute(), F_LG, W_REG);
+    widgets::title_with_meta(hdc, x, top + 34.0, "歌单", &format!("{} 个歌单", n), l.content_w());
 
     let nb = l.pl_new_btn();
     widgets::button(g, hdc, nb, widgets::ButtonKind::Primary, "新建歌单",

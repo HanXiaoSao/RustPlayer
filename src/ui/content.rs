@@ -3,7 +3,7 @@ use winapi::ctypes::c_void;
 use winapi::shared::windef::HDC;
 
 use crate::layout::{rect, rect_hit, Layout, ROW_H};
-use crate::render::gfx::{draw_icon, fill_round, label, text_center_y};
+use crate::render::gfx::{draw_icon, fill_round, text_center_y};
 use crate::state::{State, View};
 use crate::theme::scale::*;
 use crate::theme::{c_mute, c_text, g_dim, ga, th};
@@ -57,9 +57,8 @@ unsafe fn draw_all_songs(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     let x = l.content_left();
     let top = l.view_top();
 
-    label(hdc, "全部歌曲", x, top + 34.0, 200.0, c_text(), F_4XL, W_BOLD);
-    label(hdc, &format!("{} 首歌", s.alive_count()), x + 110.0, top + 36.0,
-          200.0, c_mute(), F_LG, W_REG);
+    widgets::title_with_meta(hdc, x, top + 34.0, "全部歌曲",
+                             &format!("{} 首歌", s.alive_count()), l.content_w());
 
     // 播放全部
     let pb = l.play_all_btn();
@@ -217,23 +216,26 @@ pub(crate) fn hit_mode(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bo
         return false;
     }
     if s.view == View::Library {
-        // 首页 Hero 上的两个按钮：暂停 / 播放、查看专辑
+        // 首页 Hero 上的两个按钮：暂停 / 播放、查看专辑。
+        // 几何统一走 `layout::hero_btn`，与绘制完全同源（按钮宽度按文字实测）。
         let scroll = s.scroll_list.clamp(0.0, l.home_max_scroll(s.order.len())).round();
-        let hy = l.hero_rect().top as f32 - scroll;
-        let hx = l.content_left();
-        if rect_hit(&rect(hx + 30.0, hy + 126.0, 104.0, 34.0), x, y) {
+        if rect_hit(&l.hero_btn(0, scroll, s.playing), x, y) {
             h.btn = ids::HERO_PLAY;
             return true;
         }
-        if rect_hit(&rect(hx + 144.0, hy + 126.0, 104.0, 34.0), x, y) {
+        if rect_hit(&l.hero_btn(1, scroll, s.playing), x, y) {
             h.btn = ids::HERO_ALBUM;
             return true;
         }
         return false;
     }
     if matches!(s.view, View::Artist(_) | View::Album(_)) {
-        if rect_hit(&l.detail_play_btn(), x, y) {
+        if rect_hit(&l.detail_btn(0), x, y) {
             h.btn = ids::PLAY_ALL;
+            return true;
+        }
+        if rect_hit(&l.detail_btn(1), x, y) {
+            h.btn = ids::DETAIL_ADD_PL;
             return true;
         }
         return false;
@@ -289,13 +291,7 @@ pub(crate) fn scroll_max(s: &State, l: &Layout) -> f32 {
             let artists = s.view == View::Artists;
             let grid = if artists { s.artist_grid } else { s.album_grid };
             let n = if artists { s.artist_groups.len() } else { s.album_order.len() };
-            let content = if grid {
-                let cols = l.grid_cols(if artists { 130.0 } else { 150.0 });
-                let wcell = (l.content_w() - 16.0 * (cols as f32 - 1.0)) / cols as f32;
-                n.div_ceil(cols) as f32 * (wcell + 52.0)
-            } else {
-                n as f32 * crate::layout::CARD_ROW_H
-            };
+            let content = l.grid_content_h(n, artists, grid);
             (content - l.grid_view_h()).max(0.0)
         }
         View::Library => l.home_max_scroll(s.order.len()),
@@ -328,16 +324,20 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
         let area_top = l.grid_area_top();
         let min_w = if artists { 130.0 } else { 150.0 };
         let cols = l.grid_cols(min_w);
-        let w = l.content_w();
         let scroll = s.scroll_list;
         if y < area_top || y > l.main_y + l.main_h { return; }
         if grid {
-            let wcell = (w - 16.0 * (cols as f32 - 1.0)) / cols as f32;
+            let cell_h = l.grid_cell_h(cols, artists);
             for i in 0..n {
-                let r = i / cols;
-                let ry = area_top + r as f32 * (wcell + 52.0) - scroll;
-                let cx = l.content_left() + (i % cols) as f32 * (wcell + 16.0);
-                let rect_i = rect(cx, ry, wcell, wcell + 44.0);
+                let cell = l.grid_cell(i, cols, scroll, artists);
+                // 角标优先：点角标 = 直接播放，点卡片其余部分 = 进详情。
+                // 两者若不做区分，进详情和播放就永远分不开。
+                if rect_hit(&l.grid_badge(cell, artists), x, y) {
+                    h.card_play = Some(i);
+                    return;
+                }
+                let rect_i = rect(cell.left as f32, cell.top as f32,
+                                  (cell.right - cell.left) as f32, cell_h);
                 if rect_hit(&rect_i, x, y) { h.card_idx = Some(i); return; }
             }
         } else {
@@ -359,11 +359,13 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
         let row_h = crate::layout::QUEUE_ROW_H;
         let max = (n as f32 * row_h - l.list_view_h(View::Queue)).max(0.0);
         let scroll = s.scroll_list.clamp(0.0, max).round();
+        let qc = l.queue_cols();
         if y >= top && y < l.main_y + l.main_h {
             let rel = y - top + scroll;
             if rel >= 0.0 && rel < n as f32 * row_h {
                 let i = (rel / row_h) as usize;
-                if x >= l.content_right() - 26.0 && x <= l.content_right() {
+                // 移除键命中区 = 行尾图标周围 20px，与绘制同源
+                if (x - qc.rm_cx).abs() <= 20.0 {
                     h.queue_remove = Some(i);
                 } else {
                     h.row = Some(i);

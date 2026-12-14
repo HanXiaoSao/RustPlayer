@@ -12,7 +12,7 @@ use crate::state::{PlayMode, State};
 use crate::theme::scale::*;
 use crate::theme::{
     c_mute, c_text, g_accent, g_accent2, g_dim, g_hover_bg, g_line, g_mute,
-    g_on_accent, g_text, ga, th,
+    g_on_accent, g_text, g_text2, ga, th,
 };
 use crate::ui::icons::Icon;
 use crate::ui::ids;
@@ -38,12 +38,14 @@ unsafe fn draw_bar_art(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     let ty = l.bar_title_y();
     if let Some(i) = s.current {
         if let Some(t) = s.tracks.get(i) {
-            label(hdc, &t.title, tx, ty, tw, c_text(), F_MD + 1, W_SEMI);
+            // 设计稿 `.bar-info b{font-size:13px;font-weight:600}`
+            label(hdc, &t.title, tx, ty, tw, c_text(), F_MD, W_SEMI);
+            // `.bar-info span{font-size:11px;margin-top:5px}`
             label(hdc, if t.artist.is_empty() { "未知艺术家" } else { &t.artist },
-                  tx, l.bar_sub_y(), tw, c_mute(), F_SM, W_REG);
+                  tx, l.bar_sub_y(), tw, c_mute(), F_XS, W_REG);
         }
     } else {
-        label(hdc, "未在播放", tx, ty, tw, c_text(), F_LG, W_SEMI);
+        label(hdc, "未在播放", tx, ty, tw, c_text(), F_MD, W_SEMI);
         label(hdc, "从列表中选择一首开始", tx, l.bar_sub_y(), tw, c_mute(), F_XS, W_REG);
     }
 }
@@ -67,7 +69,8 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
         let hot = s.hover_btn == id || s.pressed_btn == id;
         if hot { fill_round(g, mxc - 16.0, myc - 16.0, 32.0, 32.0, R_MD, g_hover_bg()); }
         let on = s.play_mode != PlayMode::Loop;
-        let col = if on { g_accent() } else if hot { g_text() } else { g_mute() };
+        // 设计稿 `.ctr .tp{color:var(--t2)}`、`.tp.on{color:var(--accent)}`
+        let col = if on { g_accent() } else if hot { g_text() } else { g_text2() };
         let ic = match s.play_mode {
             PlayMode::Shuffle => Icon::Shuffle,
             PlayMode::Single => Icon::RepeatOne,
@@ -80,7 +83,8 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
     for (x, id, ic) in [(vcx, ids::PREV, Icon::Prev), (ncx, ids::NEXT, Icon::Next)] {
         let hot = s.hover_btn == id;
         if hot { fill_round(g, x - 16.0, pcy - 16.0, 32.0, 32.0, R_MD, g_hover_bg()); }
-        draw_icon(g, hdc, ic, x, pcy, 18.0, if hot { g_text() } else { g_dim() });
+        // 设计稿 `.ctr .tp{color:var(--t2)}`：上一首/下一首静息用 t2，不是 t3
+        draw_icon(g, hdc, ic, x, pcy, 17.0, if hot { g_text() } else { g_text2() });
     }
 
     // 播放键：46px 渐变实心圆
@@ -88,8 +92,10 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
     if hot {
         fill_round(g, pcx - 27.0, pcy - 27.0, 54.0, 54.0, 27.0, ga(30, th().accent));
     }
+    // 设计稿 `.play{background:linear-gradient(140deg,var(--accent),#9B6BFF)}`：
+    // 第二端是固定的紫，不是主题的 accent2（否则青色调下按钮会变青）
     fill_round_grad(g, pcx - 23.0, pcy - 23.0, 46.0, 46.0, 23.0,
-                    g_accent(), g_accent2());
+                    g_accent(), crate::theme::ga(255, (0x9B, 0x6B, 0xFF)));
     draw_icon(g, hdc, if playing { Icon::Pause } else { Icon::Play },
               pcx + if playing { 0.0 } else { 1.0 }, pcy, 20.0, g_on_accent());
 
@@ -118,12 +124,14 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
             fill_round(g, cx - r, ty + trk * 0.5 - r, r * 2.0, r * 2.0, r, g_on_accent());
         }
     }
-    // 时间码（进度条两端）
-    let (fx, fy) = (px - 12.0, ty + trk * 0.5);
-    let tw = crate::render::gfx::text_w(hdc, "0:00", F_10, W_REG) as f32;
-    crate::render::gfx::text_right_center_y(hdc, &fmt_time(elapsed), fx, fy, c_mute(), F_10, W_REG);
-    crate::render::gfx::text_center_y(hdc, &fmt_time(total), px + pw + 10.0, fy, c_mute(), F_10, W_REG);
-    let _ = tw;
+    // 时间码（进度条两端，各占 34 宽：左侧右对齐、右侧左对齐，设计稿 `.pg-line span`）
+    let (left_x, right_cx) = l.progress_time_x();
+    let fy = ty + trk * 0.5;
+    crate::render::gfx::text_right_center_y(hdc, &fmt_time(elapsed), left_x, fy,
+                                            c_mute(), F_10, W_REG);
+    // 右侧时间：设计稿 span 宽 34、文字左对齐，居中锚点 = 轨道尾 + 12 + 17
+    crate::render::gfx::text_center_y(hdc, &fmt_time(total), right_cx, fy,
+                                      c_mute(), F_10, W_REG);
 
     // 右区：音量 + 队列 + 展开
     let muted = a.shared.get_volume() <= 0.001;

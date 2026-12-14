@@ -3,10 +3,15 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ptr;
+use std::sync::OnceLock;
 use winapi::ctypes::c_void;
-use winapi::shared::windef::{HDC, RECT, SIZE};
-use winapi::um::wingdi::{CreateFontW, CreateSolidBrush, GetTextExtentPoint32W, SelectObject, SetBkMode, SetTextColor, TextOutW, SaveDC, RestoreDC, IntersectClipRect};
-use winapi::um::winuser::{DrawTextW, FillRect, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER};
+use winapi::shared::windef::{HDC, HGDIOBJ, RECT, SIZE};
+use winapi::um::wingdi::{
+    CreateFontW, CreateSolidBrush, DeleteObject, GetGlyphIndicesW, GetTextExtentPoint32W,
+    GetTextFaceW, SelectObject, SetBkMode, SetTextColor, TextOutW, SaveDC, RestoreDC,
+    IntersectClipRect,
+};
+use winapi::um::winuser::{DrawTextW, FillRect, GetDC, ReleaseDC, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER};
 
 // ---------------------------------------------------------------------------
 // GDI+ flat API
@@ -33,14 +38,11 @@ extern "system" {
     pub(crate) fn GdipCreateSolidFill(color: u32, brush: *mut *mut c_void) -> i32;
 pub(crate) fn GdipDeleteBrush(brush: *mut c_void) -> i32;
     pub(crate) fn GdipCreatePen1(color: u32, width: f32, unit: i32, pen: *mut *mut c_void) -> i32;
-    pub(crate) fn GdipSetPenLineCap197819(pen: *mut c_void, start: i32, end: i32, dash: i32) -> i32;
-    pub(crate) fn GdipSetPenLineJoin(pen: *mut c_void, join: i32) -> i32;
     pub(crate) fn GdipDeletePen(pen: *mut c_void) -> i32;
     pub(crate) fn GdipCreatePath(mode: i32, path: *mut *mut c_void) -> i32;
     pub(crate) fn GdipAddPathArc(path: *mut c_void, x: f32, y: f32, w: f32, h: f32,
                       start: f32, sweep: f32) -> i32;
     pub(crate) fn GdipAddPathLine(path: *mut c_void, x1: f32, y1: f32, x2: f32, y2: f32) -> i32;
-    pub(crate) fn GdipAddPathRectangle(path: *mut c_void, x: f32, y: f32, w: f32, h: f32) -> i32;
     pub(crate) fn GdipClosePathFigure(path: *mut c_void) -> i32;
     pub(crate) fn GdipFillPath(g: *mut c_void, brush: *mut c_void, path: *mut c_void) -> i32;
     pub(crate) fn GdipDeletePath(path: *mut c_void) -> i32;
@@ -59,9 +61,13 @@ pub(crate) fn GdipDeleteBrush(brush: *mut c_void) -> i32;
                              src_unit: i32, attrs: *mut c_void,
                              callback: *mut c_void, data: *mut c_void) -> i32;
     // Stage 5: alpha text, clipping, flat background
-    pub(crate) fn GdipAddPathEllipse(path: *mut c_void, x: f32, y: f32, w: f32, h: f32) -> i32;
     pub(crate) fn GdipSetInterpolationMode(g: *mut c_void, mode: i32) -> i32;
     pub(crate) fn GdipDrawPath(g: *mut c_void, pen: *mut c_void, path: *mut c_void) -> i32;
+    /// 世界变换：首页 Hero 封面按设计稿 `transform:rotate(4deg)` 倾斜。
+    /// 只影响 GDI+ 图元，不影响 GDI 文字；用完必须 `GdipResetWorldTransform`。
+    pub(crate) fn GdipRotateWorldTransform(g: *mut c_void, angle: f32, order: i32) -> i32;
+    pub(crate) fn GdipTranslateWorldTransform(g: *mut c_void, dx: f32, dy: f32, order: i32) -> i32;
+    pub(crate) fn GdipResetWorldTransform(g: *mut c_void) -> i32;
     pub(crate) fn GdipCreateBitmapFromScan0(w: i32, h: i32, stride: i32, format: i32,
                                  scan0: *mut u8, bitmap: *mut *mut c_void) -> i32;
     // 纹理画刷：用「填充」代替「裁剪」来画圆角封面。
@@ -193,6 +199,27 @@ pub(crate) unsafe fn flush_gp() {
     if !g.is_null() { GdipFlush(g, 0); }
 }
 
+/// 竖向渐变填充圆角矩形：Hero / 详情 Banner 的压暗层需要"上透明下变黑"，
+/// 用 `fill_round_grad` 的对角渐变会左右不平衡。
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn fill_round_grad_v(
+    g: *mut c_void, x: f32, y: f32, w: f32, h: f32, r: f32,
+    top: u32, bottom: u32,
+) {
+    if w <= 0.0 || h <= 0.0 { return; }
+    let p1 = PointF { x, y };
+    let p2 = PointF { x, y: y + h };
+    let mut brush: *mut c_void = ptr::null_mut();
+    if GdipCreateLineBrush(&p1, &p2, top, bottom, 0, &mut brush) != 0 || brush.is_null() {
+        return;
+    }
+    GdipSetLineWrapMode(brush, 0);
+    let path = rounded_path(x, y, w, h, r);
+    GdipFillPath(g, brush, path);
+    GdipDeletePath(path);
+    GdipDeleteBrush(brush);
+}
+
 pub(crate) unsafe fn fill_round(g: *mut c_void, x: f32, y: f32, w: f32, h: f32, r: f32, color: u32) {
     let b = solid_fill(color);
     if b.is_null() { return; }
@@ -202,14 +229,107 @@ pub(crate) unsafe fn fill_round(g: *mut c_void, x: f32, y: f32, w: f32, h: f32, 
 }
 
 // ---------------------------------------------------------------------------
-// Text (GDI: one cached font per size/weight, ClearType off the DIB)
+// System icon font (Segoe Fluent Icons -> Segoe MDL2 Assets fallback)
+//
+// 唯一图标入口：GDI 字体绘制。字体族必须“选进 DC 再读回真实族名”，
+// 因为 CreateFontW 找不到字体时会静默替换成别的字体。
 // ---------------------------------------------------------------------------
-/// 唯一图标入口：矢量路径绘制，不依赖系统图标字体。
-/// 传入 GDI+ Graphics 与 `ui::icons::Icon`。
-pub(crate) unsafe fn draw_icon(_g: *mut c_void, _hdc: HDC, icon: crate::ui::icons::Icon,
+thread_local! {
+    static ICON_FONTS: RefCell<HashMap<i32, usize>> = RefCell::new(HashMap::new());
+}
+
+unsafe fn face_available(name: &str) -> bool {
+    let hdc = GetDC(ptr::null_mut());
+    if hdc.is_null() { return false; }
+    let face: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    let font = CreateFontW(-16, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
+    let mut ok = false;
+    if !font.is_null() {
+        let old = SelectObject(hdc, font as *mut c_void);
+        let mut buf = [0u16; 64];
+        let n = GetTextFaceW(hdc, buf.len() as i32, buf.as_mut_ptr());
+        if n > 0 {
+            let got = String::from_utf16_lossy(&buf[..(n as usize - 1).min(buf.len())]);
+            ok = got.eq_ignore_ascii_case(name);
+        }
+        SelectObject(hdc, old);
+        DeleteObject(font as HGDIOBJ);
+    }
+    ReleaseDC(ptr::null_mut(), hdc);
+    ok
+}
+
+/// Win11 用 Fluent Icons、Win10 用 MDL2 Assets；都没有时返回 None（不画图标）。
+fn icon_face() -> Option<&'static str> {
+    static FACE: OnceLock<Option<&'static str>> = OnceLock::new();
+    *FACE.get_or_init(|| unsafe {
+        if face_available("Segoe Fluent Icons") {
+            Some("Segoe Fluent Icons")
+        } else if face_available("Segoe MDL2 Assets") {
+            Some("Segoe MDL2 Assets")
+        } else {
+            None
+        }
+    })
+}
+
+unsafe fn icon_font(px: i32) -> usize {
+    ICON_FONTS.with(|m| {
+        let mut m = m.borrow_mut();
+        *m.entry(px).or_insert_with(|| {
+            let Some(face) = icon_face() else { return 0 };
+            let w: Vec<u16> = face.encode_utf16().chain(std::iter::once(0)).collect();
+            // CLEARTYPE_QUALITY(5)：小字号下比 ANTIALIASED 更锐
+            CreateFontW(-px, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, w.as_ptr()) as usize
+        })
+    })
+}
+
+/// 当前字体是否包含该码位（PUA 码位缺失时会画成豆腐块，必须查）。
+unsafe fn glyph_available(hdc: HDC, font: usize, ch: u16) -> bool {
+    let old = SelectObject(hdc, font as *mut c_void);
+    let wide = [ch];
+    let mut idx: u16 = 0;
+    // GGI_MARK_NONEXISTING_GLYPHS = 0x0001，缺失字形返回 0xFFFF
+    let ok = GetGlyphIndicesW(hdc, wide.as_ptr(), 1, &mut idx, 0x0001) != 0xFFFF_FFFF
+        && idx != 0xFFFF;
+    SelectObject(hdc, old);
+    ok
+}
+
+fn argb_to_colorref(color: u32) -> u32 {
+    ((color & 0xFF) << 16) | (color & 0xFF00) | ((color >> 16) & 0xFF)
+}
+
+/// 用图标字体画一个码位。`color` 是 GDI+ ARGB，alpha 会被忽略。
+unsafe fn draw_icon_font(hdc: HDC, ch: u16, cx: f32, cy: f32, size: f32, color: u32) -> bool {
+    if icon_face().is_none() { return false; }
+    let px = size.round().max(8.0) as i32;
+    let font = icon_font(px);
+    if font == 0 || !glyph_available(hdc, font, ch) { return false; }
+    flush_gp();
+    let old = SelectObject(hdc, font as *mut c_void);
+    SetTextColor(hdc, argb_to_colorref(color));
+    SetBkMode(hdc, 1);
+    let wide = [ch];
+    let mut sz: SIZE = std::mem::zeroed();
+    GetTextExtentPoint32W(hdc, wide.as_ptr(), 1, &mut sz);
+    TextOutW(hdc, (cx - sz.cx as f32 * 0.5).round() as i32,
+             (cy - sz.cy as f32 * 0.5).round() as i32, wide.as_ptr(), 1);
+    SelectObject(hdc, old);
+    true
+}
+
+/// 唯一图标入口：系统图标字体绘制。
+/// 传入 GDI+ Graphics 与 `ui::icons::Icon`；缺主码位时试 fallback，仍缺则不画。
+pub(crate) unsafe fn draw_icon(_g: *mut c_void, hdc: HDC, icon: crate::ui::icons::Icon,
                                cx: f32, cy: f32, size: f32, color: u32) {
-    if _g.is_null() { return; }
-    crate::ui::icons::draw(icon, _g, cx, cy, size, color);
+    if hdc.is_null() { return; }
+    let primary = icon.glyph();
+    if draw_icon_font(hdc, primary, cx, cy, size, color) { return; }
+    if let Some(alt) = icon.fallback() {
+        draw_icon_font(hdc, alt, cx, cy, size, color);
+    }
 }
 
 thread_local! {
@@ -257,6 +377,22 @@ pub(crate) unsafe fn text_w(hdc: HDC, s: &str, size: i32, weight: i32) -> i32 {
     GetTextExtentPoint32W(hdc, wide.as_ptr(), wide.len() as i32, &mut sz);
     SelectObject(hdc, old);
     sz.cx
+}
+
+/// 不需要调用方持有 HDC 的文字宽度测量。
+///
+/// 命中路径（`ui::hit_test`）拿不到绘制 DC，但按钮宽度按设计稿是"文字实测宽度
+/// + 内边距"——如果命中用估算、绘制用实测，两者会错开几像素，点按钮边角就点空。
+///
+/// 这里借用一次屏幕 DC 走同一个 `text_w`（含 `MEASURE` 缓存），两头都拿到同一个数。
+pub(crate) fn measure_w(s: &str, size: i32, weight: i32) -> f32 {
+    unsafe {
+        let hdc = GetDC(ptr::null_mut());
+        if hdc.is_null() { return 0.0; }
+        let w = text_w_cached(hdc, s, size, weight) as f32;
+        ReleaseDC(ptr::null_mut(), hdc);
+        w
+    }
 }
 
 /// 在 `cy` 为**视觉中心**的水平带上画一行文字。
@@ -449,6 +585,43 @@ unsafe fn blit_cover(g: *mut c_void, img: *mut c_void, src: i32,
 pub(crate) unsafe fn draw_cover(g: *mut c_void, img: *mut c_void, px: i32,
                                 x: f32, y: f32, size: f32, radius: f32) {
     blit_cover(g, img, px, x, y, size, radius);
+}
+
+/// 绕自身中心旋转绘制封面。设计稿首页 Hero 封面 `transform:rotate(4deg)`。
+///
+/// 世界变换只作用于 GDI+，所以这里把 `SaveDC` 之类的 GDI 状态都放在变换之外，
+/// 并用 `GdipSaveGraphics` / `GdipRestoreGraphics` 成对收口——漏掉恢复会让
+/// 后面所有绘制（包括整页文字）都跟着转，这类 bug 极难定位。
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn draw_cover_rotated(
+    g: *mut c_void, img: Option<*mut c_void>, px: i32,
+    x: f32, y: f32, size: f32, radius: f32, deg: f32,
+    fallback: (u32, u32),
+) {
+    if deg.abs() < 0.01 {
+        match img {
+            Some(i) => blit_cover(g, i, px, x, y, size, radius),
+            None => fill_round_grad(g, x, y, size, size, radius, fallback.0, fallback.1),
+        }
+        return;
+    }
+    let mut st: u32 = 0;
+    let saved = GdipSaveGraphics(g, &mut st) == 0;
+    // 先平移到中心 → 旋转 → 平移回来，等价于绕中心转
+    let cx = x + size * 0.5;
+    let cy = y + size * 0.5;
+    GdipTranslateWorldTransform(g, cx, cy, 0);
+    GdipRotateWorldTransform(g, deg, 0);
+    GdipTranslateWorldTransform(g, -cx, -cy, 0);
+    match img {
+        Some(i) => blit_cover(g, i, px, x, y, size, radius),
+        None => fill_round_grad(g, x, y, size, size, radius, fallback.0, fallback.1),
+    }
+    if saved {
+        GdipRestoreGraphics(g, st);
+    } else {
+        GdipResetWorldTransform(g);
+    }
 }
 
 /// Solid fill straight through GDI: no brush lifetime to manage.

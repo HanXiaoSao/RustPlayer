@@ -1,7 +1,7 @@
 //! 侧栏：品牌 + 导航（首页/歌手/专辑/播放队列）+ 歌单列表（可折叠）+ 文件夹（可折叠）。
 //!
 //! 设计稿风格：深色侧栏底、选中项 active 底 + accent 图标、行高 36。
-//! 纯文字 + 矢量图标，无彩色圆点。
+//! 纯文字 + 系统图标字体，无彩色圆点。
 use winapi::ctypes::c_void;
 use winapi::shared::windef::{HDC, RECT};
 use crate::render::gfx::{draw_icon, fill_round, label, text_center_y, text_w};
@@ -38,9 +38,10 @@ unsafe fn side_row(
         fill_round(g, x, y, w, h, R_MD, g_hover_bg());
     }
     let cy = y + h * 0.5;
-    let tx = if icon.is_some() { x + 38.0 } else { x + 10.0 };
+    // 设计稿 `.nav{padding:0 12px;gap:12px}`：图标 16 在 12..28，文字从 12+16+12 = 40 起
+    let tx = if icon.is_some() { x + 40.0 } else { x + 12.0 };
     if let Some(ic) = icon {
-        draw_icon(g, hdc, ic, x + 18.0, cy, 16.0,
+        draw_icon(g, hdc, ic, x + 20.0, cy, 16.0,
                   if active { g_accent() } else { g_mute() });
     }
     let avail = (x + w - tx - if meta.is_empty() { 10.0 } else { 52.0 }).max(20.0);
@@ -71,8 +72,9 @@ pub(crate) unsafe fn draw_sidebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layou
     text_center_y(hdc, "RustPlayer", bx + 44.0, by + 12.0, c_text(), F_LG + 1, W_BOLD);
     text_center_y(hdc, "你的音乐，你的节奏", bx + 44.0, by + 27.0, c_mute(), F_10, W_REG);
 
-    // 分组标签
-    label(hdc, "发现", l.side_x + 24.0, l.side_y + 76.0, 80.0, c_mute(), F_10, W_MED);
+    // 分组标签：设计稿 `.navgroup{padding:0 12px}`，侧栏内缘 14 + 12 = 26…… 加上
+    // `.nav` 行的 12 内边距对齐，视觉左缘取 26
+    label(hdc, "发现", l.side_x + 26.0, l.side_y + 76.0, 80.0, c_mute(), F_10, W_MED);
 
     // 主导航 4 项
     let icons_arr = [Icon::Home, Icon::Person, Icon::Disc, Icon::Playlist];
@@ -90,9 +92,10 @@ pub(crate) unsafe fn draw_sidebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layou
     let (px, py) = (ph.left as f32, ph.top as f32);
     if ph_hot { fill_round(g, px, py, (ph.right - ph.left) as f32, (ph.bottom - ph.top) as f32, 6.0, g_hover_bg()); }
     let pcy = py + (ph.bottom - ph.top) as f32 * 0.5;
+    // 设计稿 `.fold-head{padding:6px 12px;gap:6px}`：箭头 12 在 12..24，文字从 12+12+6 = 30 起
     draw_icon(g, hdc, if s.cfg.playlists_open { Icon::ChevronDown } else { Icon::ChevronRight },
-              px + 10.0, pcy, 12.0, g_mute());
-    label(hdc, "歌单列表", px + 22.0, pcy, 120.0, c_mute(), F_10, W_SEMI);
+              px + 12.0 + 6.0, pcy, 12.0, g_mute());
+    label(hdc, "歌单列表", px + 30.0, pcy, 120.0, c_mute(), F_10, W_SEMI);
     // 新建歌单：折叠头右缘的小「＋」（否则没有歌单时无法创建）
     let plus_hot = s.hover_btn == ids::PL_NEW;
     if plus_hot {
@@ -121,8 +124,8 @@ pub(crate) unsafe fn draw_sidebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layou
     if fh_hot { fill_round(g, fx, fy, (fh.right - fh.left) as f32, (fh.bottom - fh.top) as f32, 6.0, g_hover_bg()); }
     let fcy = fy + (fh.bottom - fh.top) as f32 * 0.5;
     draw_icon(g, hdc, if s.cfg.folders_open { Icon::ChevronDown } else { Icon::ChevronRight },
-              fx + 10.0, fcy, 12.0, g_mute());
-    label(hdc, "文件夹", fx + 22.0, fcy, 120.0, c_mute(), F_10, W_SEMI);
+              fx + 12.0 + 6.0, fcy, 12.0, g_mute());
+    label(hdc, "文件夹", fx + 30.0, fcy, 120.0, c_mute(), F_10, W_SEMI);
 
     if s.cfg.folders_open {
         let cap = l.folder_rows_capacity_at(fh);

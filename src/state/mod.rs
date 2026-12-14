@@ -36,6 +36,17 @@ pub(crate) enum PlayMode {
     Shuffle,
 }
 
+/// 右键弹层的用途。两种菜单共用同一套弹出位置、悬停、命中与绘制，
+/// 只有条目与提交动作不同——不另建一套弹层，否则又要维护两份收起逻辑。
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum CtxKind {
+    /// 歌曲行右键：播放 / 下一首播放 / 复制标题
+    #[default]
+    Track,
+    /// 详情页「加入歌单」：把该歌手 / 专辑的全部曲目加进某个歌单
+    AddToPlaylist,
+}
+
 impl PlayMode {
     /// 单键轮换：列表循环 → 单曲循环 → 随机 → 列表循环。
     /// 底栏只留一个模式键（Apple Music 的右下角那颗），三态靠图标区分。
@@ -184,7 +195,10 @@ pub(crate) struct State {
     /// 正在改名的歌单：绘制时把标题让位给真的 EDIT 子窗口
     pub(crate) renaming: Option<usize>,
     /// 行右键菜单：`(track 下标, 弹出点 x, 弹出点 y)`。None 表示菜单关着。
+    /// 菜单里有哪些项由 `ctx_kind` 决定，两者必须同时设置 / 同时清空。
     pub(crate) ctx: Option<(usize, f32, f32)>,
+    /// 菜单类型：歌曲右键 / 选歌单。共用同一套弹层与命中。
+    pub(crate) ctx_kind: CtxKind,
     /// 菜单里悬停 / 按下的项序号（0..=n）
     pub(crate) hover_ctx: Option<usize>,
     pub(crate) pressed_ctx: Option<usize>,

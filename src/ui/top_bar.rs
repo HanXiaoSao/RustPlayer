@@ -5,13 +5,13 @@ use winapi::um::winuser::{GetFocus, IsZoomed};
 
 use crate::layout::{rect_hit, Layout};
 use crate::render::gfx::{
-    draw_icon, fill_round, label, rounded_path,
+    draw_icon, fill_round, rounded_path,
     GdipCreatePen1, GdipDeletePath, GdipDeletePen, GdipDrawPath,
 };
 use crate::state::State;
 use crate::theme::scale::*;
 use crate::theme::{
-    c_faint, close_fill, control_fill, g_accent, g_line, g_line2, g_mute, g_panel,
+    close_fill, control_fill, g_accent, g_line, g_line2, g_mute, g_panel,
     g_text, ga, search_bg, th,
 };
 use crate::ui::icons::Icon;
@@ -55,12 +55,11 @@ pub(crate) unsafe fn draw_titlebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
         GdipDeletePath(p);
         GdipDeletePen(pen);
     }
-    draw_icon(g, hdc, Icon::Search, sx + 18.0, cy, 15.0,
+    // 设计稿 `.search{padding:0 14;gap:9}`：15px 放大镜中心 = 14 + 7.5。
+    draw_icon(g, hdc, Icon::Search, sx + 21.5, cy, 15.0,
               if editing || shot { g_text() } else { g_mute() });
-    if !editing && crate::search_edit::edit_is_empty() {
-        label(hdc, "搜索歌曲、歌手、专辑或歌单", sx + 34.0, cy, sw - 46.0,
-              c_faint(), F_SM, W_REG);
-    }
+    // 占位由 EDIT 自己画（`search_edit::paint_placeholder`）。canvas 画的会被
+    // 子窗口整块盖掉，这里不再重复绘制，否则会拼出两层字。
 
     // 右侧 7 键
     {

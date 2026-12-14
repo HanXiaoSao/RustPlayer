@@ -7,22 +7,27 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Mutex;
 
-use winapi::shared::windef::{HBRUSH, HGDIOBJ, HWND};
+use winapi::ctypes::c_void;
+use winapi::shared::windef::{HBRUSH, HGDIOBJ, HWND, RECT};
 use winapi::shared::minwindef::{LPARAM, LRESULT, UINT, WPARAM};
-use winapi::um::wingdi::{CreateSolidBrush, DeleteObject};
+use winapi::um::wingdi::{
+    CreateSolidBrush, DeleteObject, SelectObject, SetBkMode, SetTextColor,
+};
 use winapi::um::winuser::{
-    CreateWindowExW, GetWindowTextW, SetFocus, SetWindowTextW, SetWindowPos,
-    ShowWindow, TrackMouseEvent, SetWindowLongPtrW, CallWindowProcW,
-    SendMessageW, InvalidateRect, WM_KEYDOWN, WM_SETFONT, SWP_NOMOVE, SWP_NOSIZE, WM_SETFOCUS, WM_KILLFOCUS, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSELEAVE, WS_CHILD, WS_VISIBLE,
-    ES_LEFT, ES_AUTOHSCROLL, ES_NOHIDESEL, HWND_TOP, SWP_NOACTIVATE, TRACKMOUSEEVENT,
-    TME_LEAVE, GWLP_WNDPROC,
+    CallWindowProcW, CreateWindowExW, DrawTextW, GetClientRect, GetDC, GetFocus,
+    GetWindowTextW, InvalidateRect, ReleaseDC, SendMessageW,
+    SetFocus, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    TrackMouseEvent, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
+    ES_LEFT, ES_AUTOHSCROLL, ES_NOHIDESEL, GWLP_WNDPROC, HWND_TOP, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, TME_LEAVE, TRACKMOUSEEVENT, WM_KEYDOWN, WM_KILLFOCUS,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSELEAVE, WM_PAINT, WM_SETFOCUS,
+    WM_SETFONT, WS_CHILD, WS_VISIBLE,
 };
 
 use crate::app::wide;
 use crate::layout::Layout;
 use crate::render::gfx::font_for;
-use crate::theme::{rgb, search_bg};
+use crate::theme::{c_faint, rgb, search_bg};
 use crate::{CANVAS_HWND, MAIN_HWND};
 // ---------------------------------------------------------------------------
 // 共享状态：搜索框 / 改名的全部静态量都住在这里，和它们的唯一使用方同文件。
@@ -70,6 +75,40 @@ pub(crate) static mut EDIT_HOVER: bool = false;
 pub(crate) static mut EDIT_PRESSED: bool = false;
 
 pub(crate) const EN_CHANGE_CODE: u32 = 0x0300;
+
+/// 搜索框占位文案。**只能**由 EDIT 自己画：canvas 画的占位会被这个子窗口的
+/// 实色画刷整块盖掉（子窗口永远在兄弟窗口之上，且不会透出兄弟的绘制）。
+const PLACEHOLDER: &str = "搜索歌曲、歌手、专辑或歌单";
+
+/// 在空且未聚焦的输入框里补画占位。由 `edit_proc` 的 `WM_PAINT` 调用，
+/// 此时原生控件已经画完自己的底与文字，叠加一层灰字即可。
+unsafe fn paint_placeholder(hwnd: HWND) {
+    if !edit_is_empty() || GetFocus() == hwnd {
+        return;
+    }
+    let mut rc: RECT = std::mem::zeroed();
+    if GetClientRect(hwnd, &mut rc) == 0 {
+        return;
+    }
+    let hdc = GetDC(hwnd);
+    if hdc.is_null() {
+        return;
+    }
+    let font = font_for(12, 400);
+    let old = if font == 0 { std::ptr::null_mut() } else {
+        SelectObject(hdc, font as *mut c_void)
+    };
+    SetBkMode(hdc, 1); // TRANSPARENT
+    SetTextColor(hdc, c_faint());
+    let wide: Vec<u16> = PLACEHOLDER.encode_utf16().collect();
+    let mut r = RECT { left: rc.left, top: rc.top, right: rc.right, bottom: rc.bottom };
+    DrawTextW(hdc, wide.as_ptr(), wide.len() as i32, &mut r,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    if !old.is_null() {
+        SelectObject(hdc, old);
+    }
+    ReleaseDC(hwnd, hdc);
+}
 
 
 pub(crate) unsafe fn edit_brush() -> HBRUSH {
@@ -128,9 +167,9 @@ pub(crate) unsafe fn edit_place(l: &Layout) {
     // HWND_TOP: the canvas covers the whole client and paints itself, so a child
     // created after it ends up *below* it and the typed text stays invisible.
     // 单行 EDIT 把文字画在客户区顶端：高度收到 18、上下各留 7 才是视觉居中；
-    // 左缘 32 与 14px 放大镜的右边缘（24）留 8px。
-    SetWindowPos(e, HWND_TOP, b.left + 32, b.top + 7,
-                 (b.right - b.left) - 44, 18,
+    // 左缘 38 = 设计稿 `padding 0 14` + 15px 放大镜 + `gap 9`，右缘同样留 14。
+    SetWindowPos(e, HWND_TOP, b.left + 38, b.top + 7,
+                 (b.right - b.left) - 52, 18,
                  SWP_NOACTIVATE);
 }
 
@@ -190,6 +229,15 @@ pub(crate) unsafe fn edit_show(on: bool) {
 /// ESC clears the field, Enter just leaves it - both are the edit control's own
 /// key events, so the field has to be subclassed to see them.
 unsafe extern "system" fn edit_proc(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARAM) -> LRESULT {
+    // EDIT 自己画完后再叠占位；留给 DefWindowProc 的画会被自己覆盖。
+    if msg == WM_PAINT {
+        if OLD_EDIT_PROC == 0 { return 0; }
+        let old: unsafe extern "system" fn(HWND, UINT, WPARAM, LPARAM) -> LRESULT =
+            std::mem::transmute(OLD_EDIT_PROC);
+        let ret = CallWindowProcW(Some(old), hwnd, msg, w, l);
+        paint_placeholder(hwnd);
+        return ret;
+    }
     if msg == WM_MOUSEMOVE {
         // moves over the child never reach the canvas, so a button hovered right
         // before would stay lit forever

@@ -16,7 +16,9 @@ use crate::render::gfx::{
     GdipCreatePen1, GdipDeletePath, GdipDeletePen, GdipDrawPath, GdipDrawLine,
 };
 use crate::state::State;
-use crate::theme::{argb, c_mute, c_text, c_text2, control_fill, g_accent, g_bar, g_dim, ga, hov, th};
+use crate::theme::{
+    argb, c_mute, c_on_accent, c_text, c_text2, control_fill, g_accent, g_bar, g_dim, ga, hov, th,
+};
 use crate::ui::Hit;
 
 /// 三个可点区域
@@ -101,7 +103,7 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
             fill_round(g, rx, ry, rw, rh, rh * 0.5, bg);
             let tw = text_w(hdc, label, 11, 600) as f32;
             text_center_y(hdc, label, rx + (rw - tw) * 0.5, ry + rh * 0.5,
-                          ga(255, th().on_accent), 11, 600);
+                          c_on_accent(), 11, 600);
         }
     }
 

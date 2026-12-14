@@ -277,6 +277,22 @@ pub(crate) fn c_accent() -> u32 { rgb(th().accent) }
 /// GDI 文字用的主色上的前景（COLORREF）。
 pub(crate) fn c_on_accent() -> u32 { rgb(th().on_accent) }
 
+/// 渐变底（首页 Hero / 详情 Banner）上的主文字（COLORREF）。
+///
+/// **必须**用 COLORREF：这两处底色是渐变，文字只能纯白。
+/// 传 `ga(255, (255,255,255))` 会被 `SetTextColor` 当成 `0xFFFFFF` BGR → 渲染成纯黑。
+pub(crate) fn c_on_grad() -> u32 { rgb((255, 255, 255)) }
+
+/// 渐变底上的次级文字（COLORREF）：白按 `keep` 比例与渐变色预混。
+///
+/// 设计稿用 `opacity:.82/.85`；GDI 文字没有 alpha，只能把白混进底色。
+/// 渐变中段取 `blend(accent, accent2, .5)`，与 Hero/Banner 的实际中间色一致。
+pub(crate) fn c_on_grad_soft(keep: f32) -> u32 {
+    let t = th();
+    let mid = blend(t.accent, t.accent2, 0.5);
+    rgb(blend(mid, (255, 255, 255), keep))
+}
+
 
 pub(crate) fn g_dim() -> u32 { ga(255, th().dim) }
 

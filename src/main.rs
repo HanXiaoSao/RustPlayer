@@ -229,7 +229,8 @@ fn main() {
         scroll_fade: 0.0, scroll_hold: 0, scroll_hover: false, hover_prog: false,
         tip_x: 0.0, tip_y: 0.0,
         hover_row: None, hover_nav: 0, hover_btn: 0,
-        hover_pl: None, hover_side_pl: None, renaming: None, ctx: None, hover_ctx: None, pressed_ctx: None,
+        hover_pl: None, hover_side_pl: None, renaming: None,
+        ctx: None, ctx_kind: Default::default(), hover_ctx: None, pressed_ctx: None,
         queue: Vec::new(), shuffle: Vec::new(), shuffle_pos: 0,
         play_mode: PlayMode::from_str(&cfg.play_mode),
         folder_filter: None,
@@ -498,10 +499,12 @@ fn main() {
                     {
                         let (x, y) = (rx as f32, ry as f32);
                         s.ctx = None;
+                        s.ctx_kind = Default::default();
                         let h = hit_test(&s, &l, x, y);
                         if let Some(r) = h.row {
                             if let Some(ti) = s.track_at_row(r) {
                                 s.ctx = Some((ti, x, y));
+                                s.ctx_kind = crate::state::CtxKind::Track;
                         // 右键菜单弹出的动画起点
                         s.anim_pop_at = crate::anim::now_ms();
                             }

@@ -16,7 +16,6 @@ use winapi::um::winuser::{
 
 use crate::app::wide;
 use crate::config;
-use crate::theme::c_page;
 
 // 进程级节能节流（EcoQoS）只有 Win11 认；winapi 0.3 没导出这个类，这里按文档补一条绑定。
 #[link(name = "kernel32")]
@@ -24,12 +23,12 @@ extern "system" {
     fn SetProcessInformation(h: *mut c_void, class: u32, info: *mut c_void, size: u32) -> i32;
 }
 
-/// DWM 外框：Win11 给系统默认圆角 + 隐藏 1px 边框线；Win10 两个属性都不认，
-/// 调用失败即忽略，自然保持系统默认的直角边框。
+/// DWM 外框：只声明 Win11 的系统圆角，边框与窗口阴影全部使用系统默认。
 ///
-/// 圆角用 `DWMWA_WINDOW_CORNER_PREFERENCE`（33 = DWMWCP_ROUND）显式声明：
-/// Win11 对顶层窗口本来就会圆角，但显式设一次就不会被第三方主题/兼容层改回直角；
-/// 不需要判断系统版本，也不需要自绘圆角（自绘会在 Win10 上多出一圈锯齿）。
+/// - Win11：`DWMWA_WINDOW_CORNER_PREFERENCE`（33 = DWMWCP_ROUND）使用系统圆角；
+/// - Win10：不认这个属性，调用失败即忽略，自然保持系统直角；
+/// - 不再设置 `DWMWA_BORDER_COLOR`：自定义边框色会盖掉系统默认边框，也会让
+///   DWM 的窗口阴影看起来不是默认效果。让系统按当前主题自己画边框与阴影。
 pub(crate) unsafe fn set_dwm_border(hwnd: HWND) {
     let dwm = LoadLibraryW(wide("dwmapi.dll").as_ptr());
     if dwm.is_null() {
@@ -42,13 +41,10 @@ pub(crate) unsafe fn set_dwm_border(hwnd: HWND) {
     let set_attr: unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32 =
         std::mem::transmute(p);
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
-    const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWCP_ROUND: u32 = 2;
     let corner = DWMWCP_ROUND;
     set_attr(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
              &corner as *const u32 as *const c_void, 4);
-    let color: u32 = c_page(); // COLORREF, same packing DWM expects
-    set_attr(hwnd, DWMWA_BORDER_COLOR, &color as *const u32 as *const c_void, 4);
 }
 
 /// 关闭 Windows 11 的后台节能节流（EcoQoS）。

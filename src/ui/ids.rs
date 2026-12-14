@@ -54,6 +54,8 @@ pub(crate) const QUEUE_SAVE: u8 = 86;
 pub(crate) const HERO_PLAY: u8 = 88;
 /// 首页 Hero：「查看专辑」
 pub(crate) const HERO_ALBUM: u8 = 89;
+/// 详情页（歌手 / 专辑）「加入歌单」
+pub(crate) const DETAIL_ADD_PL: u8 = 107;
 
 // ---- 设置页 -------------------------------------------------------------
 pub(crate) const SET_CLOSE: u8 = 21;

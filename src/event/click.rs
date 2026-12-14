@@ -123,6 +123,29 @@ let mut resume_play: Option<(usize, u64)> = None;
 // 右键菜单：命中在 hit_test 最前面，所以这里必须先于所有控件判断
 if s.ctx.is_some() {
     let ti = s.ctx.map(|c| c.0);
+    // 「加入歌单」菜单：点中哪个歌单就把这批曲目整体加进去
+    if s.ctx_kind == crate::state::CtxKind::AddToPlaylist {
+        if let ids::CTX_PLAY..=ids::CTX_COPY = h.btn {
+            let pi = (h.btn - ids::CTX_PLAY) as usize;
+            let n = s.cfg.playlists.len();
+            if pi < n && !s.order.is_empty() {
+                let add: Vec<String> = s.order.iter()
+                    .filter_map(|&i| s.tracks.get(i))
+                    .map(|t| t.path.clone()).collect();
+                let pl = &mut s.cfg.playlists[pi];
+                for p in add {
+                    if !pl.tracks.contains(&p) { pl.tracks.push(p); }
+                }
+                s.cfg.save();
+            }
+        }
+        s.ctx = None;
+        s.hover_ctx = None;
+        s.pressed_ctx = None;
+        drop(s);
+        unsafe { InvalidateRect(ch, ptr::null(), 0); }
+        return;
+    }
     match h.btn {
         ids::CTX_PLAY => {
             s.ctx = None;
@@ -146,6 +169,7 @@ if s.ctx.is_some() {
         _ => {}
     }
     s.ctx = None;
+    s.ctx_kind = Default::default();
     s.hover_ctx = None;
     s.pressed_ctx = None;
     drop(s);
@@ -360,6 +384,26 @@ if h.btn == ids::IMM_EXPAND {
     unsafe { InvalidateRect(ch, ptr::null(), 0); }
     return;
 }
+// 卡片角标：直接播放该歌手 / 专辑的全部曲目
+if let Some(ci) = h.card_play {
+    let first = match s.view {
+        View::Artists => {
+            s.set_view(View::Artist(ci));
+            s.play_all()
+        }
+        View::Albums => {
+            if let Some(&ai) = s.album_order.get(ci) {
+                s.set_view(View::Album(ai));
+                s.play_all()
+            } else { None }
+        }
+        _ => None,
+    };
+    drop(s);
+    if let Some(ti) = first { play_at(state, audio, ti); }
+    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+    return;
+}
 if let Some(ci) = h.card_idx {
     match s.view {
         View::Artists => { s.set_view(View::Artist(ci)); }
@@ -468,6 +512,31 @@ if h.btn == ids::HERO_PLAY {
 if h.btn == ids::HERO_ALBUM {
     if let Some(ai) = s.album_of_current() {
         s.set_view(View::Album(ai));
+    }
+    drop(s);
+    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+    return;
+}
+// 详情页「加入歌单」：在弹出的歌单选择菜单里点一个
+if h.btn == ids::DETAIL_ADD_PL {
+    if s.cfg.playlists.is_empty() {
+        // 没有歌单就先建一个，再把当前详情页的曲目整体加进去——
+        // 比弹一个「还没有歌单」的死菜单有用
+        let pi = s.new_playlist();
+        let add: Vec<String> = s.order.iter()
+            .filter_map(|&i| s.tracks.get(i))
+            .map(|t| t.path.clone()).collect();
+        let pl = &mut s.cfg.playlists[pi];
+        for p in add {
+            if !pl.tracks.contains(&p) { pl.tracks.push(p); }
+        }
+        s.cfg.save();
+    } else {
+        // 复用右键弹层：位置贴在按钮左下角，条目是歌单名
+        let r = l.detail_btn(1);
+        s.ctx = Some((0, r.left as f32, (r.bottom + 6) as f32));
+        s.ctx_kind = crate::state::CtxKind::AddToPlaylist;
+        s.hover_ctx = None;
     }
     drop(s);
     unsafe { InvalidateRect(ch, ptr::null(), 0); }
