@@ -1,0 +1,26 @@
+# build output
+/target
+**/*.exe
+**/*.pdb
+**/*.dll
+**/*.lib
+**/*.exp
+**/*.obj
+
+# local test library (2.6 GB of audio) and dev screenshots
+/test_flac100
+/screenshots
+
+# dead entry points kept for reference, not part of the build
+/legacy
+
+# editor / tooling state
+/.workbuddy
+/.idea
+/.vscode
+*.swp
+Thumbs.db
+desktop.ini
+
+# 临时编译日志
+check.log
