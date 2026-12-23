@@ -507,6 +507,7 @@ body{
 .switch.on{background:var(--accent)}
 .switch.on::after{transform:translateX(18px)}
 .seg{display:inline-flex;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:3px;gap:2px}
+.seg.static button{pointer-events:none;cursor:default;opacity:.85}
 .seg button{height:26px;padding:0 14px;border:0;border-radius:6px;background:transparent;color:var(--t2);font:inherit;font-size:11px;cursor:pointer}
 .seg button.on{background:var(--accent);color:#fff;font-weight:600}
 .swatches{display:flex;gap:10px;align-items:center}
@@ -965,7 +966,7 @@ body{
           <div class="srow no-first" style="border-top:0"><div><div class="k">后台扫描新增或修改的曲目，界面不会卡顿。</div></div></div>
           <div class="srow"><div><div class="k">启动时自动扫描</div><div class="d">打开软件时检查新增文件并更新索引</div></div><div class="switch on"></div></div>
           <div class="srow"><div><div class="k">递归扫描子目录</div><div class="d">包含所选文件夹下所有子目录</div></div><div class="switch on"></div></div>
-          <div class="srow"><div><div class="k">扫描完成通知</div><div class="d">扫描结束后显示结果提示</div></div><div class="switch"></div></div>
+          <div class="srow"><div><div class="k">扫描完成通知</div><div class="d">扫描结束后显示结果提示</div></div><div class="switch on"></div></div>
           <div style="padding-top:12px"><button class="add-btn"><svg class="ic"><use href="#i-wave"/></svg>开始扫描</button></div>
         </div>
         <div class="panel">
@@ -985,7 +986,7 @@ body{
         <div class="lead">主题、强调色与界面细节，让播放器更符合你的习惯。</div>
         <div class="panel">
           <h4>主题</h4>
-          <div class="srow no-first"><div><div class="k">配色模式</div><div class="d">选择浅色或深色主题</div></div><div class="seg" data-seg="theme"><button>浅色</button><button class="on">深色</button></div></div>
+          <div class="srow no-first"><div><div class="k">配色模式</div><div class="d">选择浅色、深色或跟随系统</div></div><div class="seg" data-seg="theme"><button>浅色</button><button class="on">深色</button><button>跟随系统</button></div></div>
           <div class="srow"><div><div class="k">界面密度</div><div class="d">影响列表行高与间距</div></div><div class="seg" data-seg="density"><button>紧凑</button><button class="on">标准</button><button>宽松</button></div></div>
         </div>
         <div class="panel">
@@ -996,7 +997,7 @@ body{
         </div>
         <div class="panel">
           <h4>界面细节</h4>
-          <div class="srow no-first"><div><div class="k">显示专辑封面</div><div class="d">在播放栏与沉浸页显示封面图</div></div><div class="switch on"></div></div>
+          <div class="srow no-first"><div><div class="k">显示专辑封面</div><div class="d">在列表、播放栏与沉浸页显示封面图</div></div><div class="switch on"></div></div>
           <div class="srow"><div><div class="k">显示 A-Z 索引栏</div><div class="d">在长列表右侧显示字母快速跳转</div></div><div class="switch on"></div></div>
           <div class="srow"><div><div class="k">窗口圆角</div><div class="d">Windows 11 下使用系统圆角边框</div></div><div class="switch on"></div></div>
         </div>
@@ -1046,7 +1047,7 @@ body{
         <div class="panel">
           <h4>输出</h4>
           <div class="srow no-first"><div><div class="k">输出设备</div><div class="d">系统默认 · 48.0 kHz · 2 声道</div></div><button class="btn" style="height:30px;padding:0 14px;border-radius:99px;background:var(--panel-2);color:var(--t1);font-size:11px;font-weight:500;border:0">系统默认</button></div>
-          <div class="srow"><div><div class="k">采样率</div><div class="d">按声卡自适应，高采样率会增加 CPU 占用</div></div><div class="seg" data-seg="rate"><button>44.1 kHz</button><button class="on">48 kHz</button><button>96 kHz</button></div></div>
+          <div class="srow"><div><div class="k">采样率</div><div class="d">按声卡自适应，仅展示当前采样率</div></div><div class="seg static" data-seg="rate"><button>44.1 kHz</button><button class="on">48 kHz</button><button>96 kHz</button></div></div>
           <div class="srow"><div><div class="k">缓冲大小</div><div class="d">越大越不易卡顿，延迟也略高。</div></div><div class="seg" data-seg="buffer"><button class="on">默认</button><button>256</button><button>512</button><button>1024</button></div></div>
         </div>
         <div class="panel">
@@ -1425,7 +1426,11 @@ document.querySelectorAll('.switch').forEach(s=>s.onclick=()=>s.classList.toggle
 document.querySelectorAll('.seg').forEach(seg=>{
   seg.querySelectorAll('button').forEach(b=>b.onclick=()=>{
     seg.querySelectorAll('button').forEach(x=>x.classList.remove('on')); b.classList.add('on');
-    if(seg.dataset.seg==='theme'){ const wantDark=b.textContent==='深色'; if((root.dataset.theme==='dark')!==wantDark) document.getElementById('themeBtn').click(); }
+    if(seg.dataset.seg==='rate') return;
+    if(seg.dataset.seg==='theme'){
+      if(b.textContent==='跟随系统'){ const dark=matchMedia('(prefers-color-scheme: dark)').matches; root.dataset.theme=dark?'dark':'light'; }
+      else { const wantDark=b.textContent==='深色'; if((root.dataset.theme==='dark')!==wantDark) document.getElementById('themeBtn').click(); }
+    }
     if(seg.dataset.seg==='mode'){
       const map={'列表循环':'#i-repeat','随机播放':'#i-shuffle','单曲循环':'#i-repeatone'};
       document.querySelector('#modeBtn use').setAttribute('href',map[b.textContent]);
