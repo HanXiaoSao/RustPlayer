@@ -15,7 +15,7 @@ use std::time::UNIX_EPOCH;
 use crate::flac::Track;
 
 // 版本号：字段布局变化就改这里，旧缓存自动作废（宁可慢一次，不要错位）
-const MAGIC: [u8; 4] = *b"SCN3";
+const MAGIC: [u8; 4] = *b"SCN6";
 /// 条目上限：防止异常曲库把缓存文件写爆（6 万首 ≈ 12MB 磁盘）
 const MAX_ENTRIES: usize = 60_000;
 /// 单个字符串字段的上限（路径 / 标签不会有 4KB）
@@ -34,6 +34,7 @@ pub(crate) struct Entry {
     pub(crate) title: String,
     pub(crate) artist: String,
     pub(crate) album: String,
+    pub(crate) py: String,
 }
 
 fn path() -> PathBuf {
@@ -60,6 +61,7 @@ impl Entry {
             title: t.title.clone(),
             artist: t.artist.clone(),
             album: t.album.clone(),
+            py: t.py.clone(),
         }
     }
 
@@ -77,6 +79,8 @@ impl Entry {
             rate: self.rate,
             bits: self.bits,
             album_idx: 0,
+            py: self.py.clone(),
+            size: self.size,
         }
     }
 }
@@ -118,8 +122,9 @@ pub(crate) fn load() -> HashMap<String, Entry> {
         let Some(title) = read_str(&mut r) else { break };
         let Some(artist) = read_str(&mut r) else { break };
         let Some(album) = read_str(&mut r) else { break };
+        let Some(py) = read_str(&mut r) else { break };
         map.insert(p, Entry { size, mtime, duration, cover_offset, cover_len, gain, rate, bits,
-                              title, artist, album });
+                              title, artist, album, py });
         if map.len() >= MAX_ENTRIES { break; }
     }
     map
@@ -150,7 +155,8 @@ pub(crate) fn save(map: &HashMap<String, Entry>, keep: &HashSet<String>) {
                 && w.write_all(&[e.bits]).is_ok()
                 && write_str(&mut w, &e.title).is_ok()
                 && write_str(&mut w, &e.artist).is_ok()
-                && write_str(&mut w, &e.album).is_ok();
+                && write_str(&mut w, &e.album).is_ok()
+                && write_str(&mut w, &e.py).is_ok();
             if !ok { break; }
             n += 1;
             if n >= MAX_ENTRIES { break; }

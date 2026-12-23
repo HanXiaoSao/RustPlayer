@@ -39,6 +39,14 @@ pub(crate) struct Track {
     pub(crate) rate: u32,
     /// 位深（bit）；0 = 未知
     pub(crate) bits: u8,
+    /// 标题/歌手/专辑的全拼+连写+首字母搜索串（扫描期生成，查询期只用包含比较）
+    pub(crate) py: String,
+    /// 文件字节数（设置页文件夹统计用）
+    pub(crate) size: u64,
+}
+
+fn py_of(title: &str, artist: &str, album: &str) -> String {
+    crate::pinyin_search::combined(title, artist, album)
 }
 
 /// `"+2.35 dB"` / `"-1.20 dB"` / `"2.35"` → f32；解析不出来就当没有标签（0 dB）。
@@ -49,6 +57,7 @@ fn parse_gain_db(s: &str) -> f32 {
 
 pub(crate) fn scan_flac(path: &str) -> Option<Track> {
     let mut f = File::open(path).ok()?;
+    let file_size = f.metadata().map(|m| m.len()).unwrap_or(0);
     let mut sig = [0u8; 4];
     if f.read_exact(&mut sig).is_err() { return None; }
     // 有的压制工具会在 FLAC 前面贴一个 ID3v2 头（foobar2000 旧版、部分脚本）。
@@ -159,9 +168,11 @@ pub(crate) fn scan_flac(path: &str) -> Option<Track> {
     }
 
     let name = Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("?").to_string();
+    let title = if title.is_empty() { name } else { title };
+    let py = py_of(&title, &artist, &album);
     Some(Track {
         path: path.to_string(),
-        title: if title.is_empty() { name } else { title },
+        title,
         artist,
         album,
         album_idx: 0,
@@ -171,6 +182,8 @@ pub(crate) fn scan_flac(path: &str) -> Option<Track> {
         gain,
         rate,
         bits,
+        py,
+        size: file_size,
     })
 }
 
@@ -200,6 +213,7 @@ fn scan_other(path: &str) -> Option<Track> {
     use symphonia::core::probe::Hint;
 
     let file = File::open(path).ok()?;
+    let file_size = file.metadata().map(|m| m.len()).unwrap_or(0);
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = Path::new(path).extension().and_then(|e| e.to_str()) {
@@ -256,9 +270,11 @@ fn scan_other(path: &str) -> Option<Track> {
         .and_then(|s| s.to_str())
         .unwrap_or("?")
         .to_string();
+    let title = if title.is_empty() { name } else { title };
+    let py = py_of(&title, &artist, &album);
     Some(Track {
         path: path.to_string(),
-        title: if title.is_empty() { name } else { title },
+        title,
         artist,
         album,
         album_idx: 0,
@@ -268,6 +284,8 @@ fn scan_other(path: &str) -> Option<Track> {
         gain,
         rate,
         bits,
+        py,
+        size: file_size,
     })
 }
 
@@ -295,7 +313,19 @@ fn id3_picture(path: &str) -> Option<(u64, u32)> {
     }
     let flags = h[5];
     let tag_end = 10 + syncsafe(&h[6..10]) as u64;
-    let mut pos = 10 + if flags & 0x10 != 0 { 10 } else { 0 };
+    let mut pos = 10u64;
+    // 扩展头（0x40）：v2.4 长度是 syncsafe，v2.3 是普通大端 4 字节（含自身）
+    if flags & 0x40 != 0 && pos + 4 <= tag_end {
+        f.seek(SeekFrom::Start(pos)).ok()?;
+        let mut eh = [0u8; 4];
+        f.read_exact(&mut eh).ok()?;
+        let ext = if ver == 4 {
+            syncsafe(&eh) as u64
+        } else {
+            u32::from_be_bytes(eh) as u64
+        };
+        pos += ext.max(4);
+    }
 
     while pos + 10 <= tag_end {
         f.seek(SeekFrom::Start(pos)).ok()?;
@@ -356,7 +386,7 @@ fn apic_data_offset(b: &[u8]) -> Option<usize> {
 fn mp4_cover(path: &str) -> Option<(u64, u32)> {
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
-    let ilst = find_atom(&mut f, 8, len, b"ilst", 0)?;
+    let ilst = find_atom(&mut f, 0, len, b"ilst", 0)?;
     let covr = find_atom(&mut f, ilst.0, ilst.1, b"covr", 0)?;
     let data = find_atom(&mut f, covr.0, covr.1, b"data", 0)?;
     let start = data.0 + 8;

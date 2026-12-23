@@ -27,26 +27,29 @@ pub(super) fn build_output(
     shared: &Arc<Shared>,
     out_rate: u32,
     out_ch: u16,
+    buffer: u32,
 ) -> Option<cpal::Stream> {
     let cfg = cpal::StreamConfig {
         channels: out_ch,
         sample_rate: out_rate,
-        buffer_size: cpal::BufferSize::Default,
+        buffer_size: if buffer > 0 { cpal::BufferSize::Fixed(buffer) } else { cpal::BufferSize::Default },
     };
     let cb = shared.clone();
-    // 淡入淡出：150ms 线性斜坡，全部在播放回调里完成，不动解码线程。
-    // 切歌（gen 变）从静音淡入；暂停先淡出再真正静音；音量条不参与斜坡。
     let mut cur_gain: f32 = 0.0;
     // 欠载恢复增益：断点之后 4ms 内拉回满幅，避免"零 → 满幅"的硬边
     let mut xrun_gain: f32 = 1.0;
     let mut last_gen: usize = usize::MAX;
     let mut last_epoch: u32 = u32::MAX;
-    let ramp = (0.15 * out_rate as f32 * out_ch as f32).max(1.0);
-    let step = 1.0 / ramp;
     // 断点淡出 / 恢复都只做 4ms：足够消掉"啪"，又不会被听成渐弱
     let xrun_ramp = (0.004 * out_rate as f32 * out_ch as f32).max(1.0);
     let xrun_step = 1.0 / xrun_ramp;
     let callback = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+        let fade = cb.fade_ms.load(Ordering::Relaxed);
+        let step = if fade == 0 {
+            1.0
+        } else {
+            1.0 / ((fade as f32 * 0.001 * out_rate as f32 * out_ch as f32).max(1.0))
+        };
         let vol = cb.get_volume();
         let rg = cb.get_rg();
         let playing = cb.playing.load(Ordering::Relaxed);

@@ -29,9 +29,16 @@ unsafe { GetCursorPos(&mut pt); ScreenToClient(ch, &mut pt); }
 // 以前只有 EDIT 自己丢焦点才重绘，而画布不可聚焦 → 高亮框一直挂着。
 {
     let b = l.search_box();
-    let inside = pt.x >= b.left && pt.x < b.right
-        && pt.y >= b.top && pt.y < b.bottom;
-    if !inside && unsafe { EDIT_HWND != 0 && GetFocus() == EDIT_HWND as HWND } {
+    let f = l.pl_filter_box();
+    let inside = (pt.x >= b.left && pt.x < b.right
+        && pt.y >= b.top && pt.y < b.bottom)
+        || (pt.x >= f.left && pt.x < f.right
+            && pt.y >= f.top && pt.y < f.bottom);
+    let fcs = unsafe { GetFocus() };
+    let on_edit = (unsafe { EDIT_HWND } != 0 && fcs == unsafe { EDIT_HWND } as HWND)
+        || (unsafe { crate::search_edit::PL_EDIT_HWND } != 0
+            && fcs == unsafe { crate::search_edit::PL_EDIT_HWND } as HWND);
+    if !inside && on_edit {
         unsafe { SetFocus(ch); InvalidateRect(ch, ptr::null(), 0); }
     }
 }

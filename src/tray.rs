@@ -86,6 +86,9 @@ fn notify() {
     });
 }
 
+/// 允许窗口过程/其它模块唤醒事件循环（如全局热键、系统主题变化）
+pub(crate) fn wake() { notify(); }
+
 pub(crate) fn take_action() -> Option<u8> {
     match PENDING.swap(0, Ordering::SeqCst) {
         0 => None,

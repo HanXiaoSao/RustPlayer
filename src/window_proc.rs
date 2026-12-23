@@ -13,18 +13,20 @@ use winapi::um::winuser::{
     CallWindowProcW, GetClientRect, InvalidateRect, GetMonitorInfoW,
     FillRect,
     IsZoomed, MonitorFromWindow, ScreenToClient, KillTimer, WM_ACTIVATE, WM_TIMER, WM_ERASEBKGND, WM_MOUSEMOVE,
-    WM_MOUSELEAVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCPAINT,
-    WM_RBUTTONDOWN, WM_SIZE, WM_COMMAND,
+    WM_MOUSELEAVE, WM_NCCALCSIZE, WM_NCHITTEST,
+    WM_RBUTTONDOWN, WM_SIZE, WM_COMMAND, WM_HOTKEY, WM_SETTINGCHANGE,
     WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, HTBOTTOM, HTBOTTOMLEFT,
     HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
     HTTRANSPARENT, SIZE_MINIMIZED, WA_INACTIVE, NCCALCSIZE_PARAMS, MONITORINFO,
     MONITOR_DEFAULTTONEAREST,
 };
-use crate::search_edit::{edit_brush, edit_pending_store, edit_text, hover_left, track_leave};
+use crate::search_edit::{edit_brush, edit_pending_store, edit_text, hover_left, track_leave,
+    pl_edit_pending_store, pl_edit_text, PL_EDIT_HWND};
 use crate::theme::{c_bg, c_text, rgb, search_bg};
 use crate::{
     CANVAS_HWND, EDIT_HWND, OLD_CANVAS_PROC, OLD_FRAME_PROC,
     RIGHT_CLICK, EN_CHANGE_CODE, RESIZE_BAND, SEARCH_FIRE, SEARCH_TIMER,
+    TOAST_FIRE, TOAST_TIMER,
 };
 
 pub(crate) unsafe extern "system" fn frame_proc(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -34,6 +36,19 @@ pub(crate) unsafe extern "system" fn frame_proc(hwnd: HWND, msg: UINT, w: WPARAM
         return ret;
     }
     match msg {
+        WM_HOTKEY => {
+            if crate::hotkeys::on_hotkey(w) {
+                crate::tray::wake();
+            }
+            0
+        }
+        WM_SETTINGCHANGE => {
+            crate::THEME_CHANGED.store(true, Ordering::Relaxed);
+            crate::tray::wake();
+            let old: unsafe extern "system" fn(HWND, UINT, WPARAM, LPARAM) -> LRESULT =
+                std::mem::transmute(OLD_FRAME_PROC);
+            CallWindowProcW(Some(old), hwnd, msg, w, l)
+        }
         WM_NCCALCSIZE if w != 0 => {
             let p = l as *mut NCCALCSIZE_PARAMS;
             if p.is_null() {
@@ -94,12 +109,21 @@ pub(crate) unsafe extern "system" fn frame_proc(hwnd: HWND, msg: UINT, w: WPARAM
                 }
                 return 0;
             }
+            if PL_EDIT_HWND != 0 && (l as HWND) == (PL_EDIT_HWND as HWND) && code == EN_CHANGE_CODE {
+                pl_edit_pending_store(pl_edit_text());
+                let cv = CANVAS_HWND as HWND;
+                if !cv.is_null() {
+                    InvalidateRect(cv, ptr::null(), 0);
+                }
+                return 0;
+            }
             let old: unsafe extern "system" fn(HWND, UINT, WPARAM, LPARAM) -> LRESULT =
                 std::mem::transmute(OLD_FRAME_PROC);
             CallWindowProcW(Some(old), hwnd, msg, w, l)
         }
         WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC
-            if EDIT_HWND != 0 && (l as HWND) == (EDIT_HWND as HWND) => {
+            if (EDIT_HWND != 0 && (l as HWND) == (EDIT_HWND as HWND))
+                || (PL_EDIT_HWND != 0 && (l as HWND) == (PL_EDIT_HWND as HWND)) => {
             let hdc = w as HDC;
             SetTextColor(hdc, c_text());
             SetBkColor(hdc, rgb(search_bg()));
@@ -114,11 +138,19 @@ pub(crate) unsafe extern "system" fn frame_proc(hwnd: HWND, msg: UINT, w: WPARAM
             }
             0
         }
-        // no title bar, so nothing outside the client may be painted. Without
-        // these two, activation repaints the (empty) frame in the border colour
-        // and that shows up as a bright rim along the top edge.
-        WM_NCACTIVATE => 1,
-        WM_NCPAINT => 0,
+        WM_TIMER if w == TOAST_TIMER => {
+            KillTimer(hwnd, TOAST_TIMER);
+            TOAST_FIRE.store(true, Ordering::Relaxed);
+            let c = CANVAS_HWND as HWND;
+            if !c.is_null() {
+                InvalidateRect(c, ptr::null(), 0);
+            }
+            0
+        }
+        // WM_NCACTIVATE / WM_NCPAINT are deliberately forwarded to DefWindowProc
+        // (default arm below): swallowing them skips the DWM frame-state update
+        // and Windows drops the native window shadow. The client owns the whole
+        // window rect via WM_NCCALCSIZE, so there is no non-client area to paint.
         WM_NCHITTEST => {
             let mut pt = POINT { x: (l & 0xFFFF) as i16 as i32,
                                  y: ((l >> 16) & 0xFFFF) as i16 as i32 };

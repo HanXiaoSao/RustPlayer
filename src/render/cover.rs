@@ -17,10 +17,10 @@ use winapi::um::objbase::CoInitialize;
 use winapi::um::unknwnbase::IUnknown;
 use winapi::um::winnt::GENERIC_READ;
 use winapi::um::wincodec::{
-    GUID_WICPixelFormat32bppBGRA, IWICBitmapDecoder, IWICBitmapFrameDecode,
+    GUID_WICPixelFormat32bppBGRA, IWICBitmapClipper, IWICBitmapDecoder, IWICBitmapFrameDecode,
     IWICBitmapScaler, IWICFormatConverter, IWICImagingFactory,
     WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant,
-    WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnDemand,
+    WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnDemand, WICRect,
 };
 
 use crate::render::gfx::{GdipCreateBitmapFromScan0, GdipDisposeImage};
@@ -79,10 +79,12 @@ impl Cover {
         Some(Cover { img, _pix: pix, id, px })
     }
 
-    /// 绘制封面：源图按自身尺寸映射到目标矩形。
-    pub(crate) unsafe fn paint(&self, g: *mut c_void, x: f32, y: f32, size: f32, radius: f32) {
+    /// 绘制封面并沿边缘盖一圈所在表面色的遮罩环，遮住缩放/圆角锯齿。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) unsafe fn paint_on(&self, g: *mut c_void, x: f32, y: f32,
+                                  size: f32, radius: f32, ring: u32) {
         if !self.img.is_null() {
-            crate::render::gfx::draw_cover(g, self.img, self.px, x, y, size, radius);
+            crate::render::gfx::draw_cover_on(g, self.img, self.px, x, y, size, radius, ring);
         }
     }
 
@@ -141,10 +143,31 @@ unsafe fn wic_tile(src: &Path, px: i32) -> Option<Vec<u8>> {
 
     let mut scaler: *mut IWICBitmapScaler = ptr::null_mut();
     let mut converter: *mut IWICFormatConverter = ptr::null_mut();
+    let mut clipper: *mut IWICBitmapClipper = ptr::null_mut();
     let bytes = tile_bytes(px);
     let mut out = vec![0u8; bytes];
+    // 非正方形封面：先取中心最大正方形，再缩放到 px，避免被直接拉伸变形
+    let mut fw: u32 = 0;
+    let mut fh: u32 = 0;
+    let sz_ok = (*frame).GetSize(&mut fw, &mut fh) == 0 && fw > 0 && fh > 0;
+    let mut src: *const _ = frame as *const _;
+    let mut has_clip = false;
+    if sz_ok && fw != fh {
+        let side = fw.min(fh);
+        let rect = WICRect {
+            X: ((fw - side) / 2) as i32,
+            Y: ((fh - side) / 2) as i32,
+            Width: side as i32,
+            Height: side as i32,
+        };
+        if (*factory).CreateBitmapClipper(&mut clipper) == 0 && !clipper.is_null()
+            && (*clipper).Initialize(frame as *const _, &rect) == 0 {
+            src = clipper as *const _;
+            has_clip = true;
+        }
+    }
     let ok = (*factory).CreateBitmapScaler(&mut scaler) == 0 && !scaler.is_null()
-        && (*scaler).Initialize(frame as *const _, px as u32, px as u32,
+        && (*scaler).Initialize(src, px as u32, px as u32,
             WICBitmapInterpolationModeFant) == 0
         && (*factory).CreateFormatConverter(&mut converter) == 0 && !converter.is_null()
         && (*converter).Initialize(scaler as *const _, &GUID_WICPixelFormat32bppBGRA,
@@ -154,13 +177,34 @@ unsafe fn wic_tile(src: &Path, px: i32) -> Option<Vec<u8>> {
 
     release(converter);
     release(scaler);
+    if has_clip { release(clipper); }
     release(frame);
     release(decoder);
     release(factory);
     if ok { Some(out) } else { None }
 }
 
-/// 解码 FLAC 内嵌封面：先查磁盘缓存，未命中才写临时文件走 WIC 缩放解码。
+/// 根据图片魔数选扩展名：WIC 的 `CreateDecoderFromFilename` 依赖扩展名选择解码器，
+/// 旧实现把内嵌图临时文件一律写成 `.src`，很多机器上直接解码失败（封面不显示）。
+fn image_ext(h: &[u8]) -> &'static str {
+    if h.len() >= 3 && h[0] == 0xFF && h[1] == 0xD8 && h[2] == 0xFF {
+        "jpg"
+    } else if h.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "png"
+    } else if h.starts_with(b"GIF8") {
+        "gif"
+    } else if h.starts_with(b"BM") {
+        "bmp"
+    } else if h.starts_with(&[0x49, 0x49, 0x2A, 0x00]) || h.starts_with(&[0x4D, 0x4D, 0x00, 0x2A]) {
+        "tif"
+    } else if h.len() >= 12 && &h[0..4] == b"RIFF" && &h[8..12] == b"WEBP" {
+        "webp"
+    } else {
+        "jpg"
+    }
+}
+
+/// 解码内嵌封面：先查磁盘缓存，未命中才写临时文件走 WIC 缩放解码。
 pub(crate) fn decode_cover(path: &str, offset: u64, len: u32, px: i32) -> Option<Vec<u8>> {
     if len == 0 || len > 6_000_000 { return None; }
     let fsize = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
@@ -171,8 +215,11 @@ pub(crate) fn decode_cover(path: &str, offset: u64, len: u32, px: i32) -> Option
 
     let dir = cache_dir();
     let _ = fs::create_dir_all(&dir);
-    let tmp = dir.join(cache.file_name()?.to_string_lossy().replace(".bin", ".src"));
+    let hash = cache.file_name()?.to_string_lossy().replace(".bin", "");
+    let tmp = dir.join(format!("{hash}.tmp"));
     // 流式搬运：固定 64KB 缓冲，峰值与封面大小无关（原来是 vec![0u8; len]，最多 6MB）
+    let mut head = [0u8; 16];
+    let mut head_n = 0usize;
     {
         let mut f = File::open(path).ok()?;
         f.seek(SeekFrom::Start(offset)).ok()?;
@@ -186,14 +233,25 @@ pub(crate) fn decode_cover(path: &str, offset: u64, len: u32, px: i32) -> Option
                 let _ = fs::remove_file(&tmp);
                 return None;
             }
+            if head_n < head.len() {
+                let take = (head.len() - head_n).min(n);
+                head[head_n..head_n + take].copy_from_slice(&buf[..take]);
+                head_n += take;
+            }
             left -= n;
         }
     }
-    let pix = unsafe { wic_tile(&tmp, px) };
-    let _ = fs::remove_file(&tmp);
+    let ext = image_ext(&head[..head_n]);
+    let tmp_ext = dir.join(format!("{hash}.tmp.{ext}"));
+    if fs::rename(&tmp, &tmp_ext).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return None;
+    }
+    let pix = unsafe { wic_tile(&tmp_ext, px) };
+    let _ = fs::remove_file(&tmp_ext);
     let pix = pix?;
     // 原子落盘：先写临时名再改名，避免读到半张图
-    let partial = dir.join(format!("{}.part", cache.file_name()?.to_string_lossy()));
+    let partial = dir.join(format!("{hash}.part"));
     if let Ok(mut w) = File::create(&partial) {
         if w.write_all(&pix).is_ok() {
             let _ = fs::rename(&partial, &cache);
@@ -210,9 +268,10 @@ fn trim_cache() {
     for e in rd.flatten() {
         let p = e.path();
         let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-        if name.ends_with(".src") || name.ends_with(".part") {
+        if !name.ends_with(".bin") {
+            // 临时源文件 / 半成品 / 旧版残留 `.src` 一律清掉
             let _ = fs::remove_file(&p);
-        } else if name.ends_with(".bin") {
+        } else {
             let Ok(md) = e.metadata() else { continue };
             let sz = md.len();
             total += sz;
@@ -233,5 +292,19 @@ pub(crate) fn cover_worker(rx: Receiver<CoverJob>, tx: Sender<CoverDone>) {
     while let Ok(job) = rx.recv() {
         let pix = decode_cover(&job.path, job.offset, job.len, job.px).unwrap_or_default();
         if tx.send(CoverDone { album: job.album, gen: job.gen, px: job.px, pix }).is_err() { break; }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::image_ext;
+
+    #[test]
+    fn sniff_common_cover_formats() {
+        assert_eq!(image_ext(&[0xFF, 0xD8, 0xFF, 0xE0]), "jpg");
+        assert_eq!(image_ext(b"\x89PNG\r\n\x1a\n"), "png");
+        assert_eq!(image_ext(b"BM...."), "bmp");
+        assert_eq!(image_ext(b"GIF89a"), "gif");
+        assert_eq!(image_ext(b"RIFF\0\0\0\0WEBPVP8"), "webp");
     }
 }

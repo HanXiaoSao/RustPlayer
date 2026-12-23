@@ -77,6 +77,11 @@ impl State {
     /// 把当前队列与位置写进配置。`live_ms` 传界面上显示的位置（音频时钟或恢复值）。
     /// 存**路径**而不是下标：曲库重扫后下标会变，路径才稳定。
     pub(crate) fn persist_queue(&mut self, live_ms: u64) {
+        // 按曲目续播：退出 / 隐藏到托盘 / 关闭时把当前曲的进度记进路径表
+        if let Some(t) = self.current.and_then(|i| self.tracks.get(i)) {
+            let (path, dur) = (t.path.clone(), t.duration);
+            self.remember_position(&path, live_ms, dur);
+        }
         self.cfg.queue = self.queue.iter()
             .filter_map(|&i| self.tracks.get(i))
             .map(|t| t.path.clone())
@@ -99,7 +104,7 @@ impl State {
         }
         // 路径转成下标后立刻释放：1000 首约 100KB，不该常驻
         self.cfg.queue = Vec::new();
-        let ms = self.cfg.queue_ms;
+        let ms = if self.cfg.resume_position { self.cfg.queue_ms } else { 0 };
         self.cfg.queue_ms = 0;
         if q.is_empty() {
             self.cfg.queue_pos = 0;

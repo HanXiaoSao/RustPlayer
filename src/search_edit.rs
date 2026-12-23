@@ -46,6 +46,11 @@ pub(crate) static mut EDIT_HWND: usize = 0;
 
 static mut OLD_EDIT_PROC: usize = 0;
 
+/// 歌单详情页筛选框：第二个原生 EDIT（与搜索框互不影响）
+pub(crate) static mut PL_EDIT_HWND: usize = 0;
+static mut PL_OLD_PROC: usize = 0;
+static mut PL_EDIT_SHOWN: bool = false;
+pub(crate) static PL_EDIT_PENDING: Mutex<Option<String>> = Mutex::new(None);
 static mut EDIT_BRUSH: usize = 0;
 
 static mut EDIT_BRUSH_COLOR: u32 = 0;
@@ -79,15 +84,17 @@ pub(crate) const EN_CHANGE_CODE: u32 = 0x0300;
 /// 搜索框占位文案。**只能**由 EDIT 自己画：canvas 画的占位会被这个子窗口的
 /// 实色画刷整块盖掉（子窗口永远在兄弟窗口之上，且不会透出兄弟的绘制）。
 const PLACEHOLDER: &str = "搜索歌曲、歌手、专辑或歌单";
+const PL_PLACEHOLDER: &str = "筛选当前歌单";
 
-/// 在空且未聚焦的输入框里补画占位。由 `edit_proc` 的 `WM_PAINT` 调用，
+/// 在空且未聚焦的输入框里补画占位。由 EDIT 的 `WM_PAINT` 调用，
 /// 此时原生控件已经画完自己的底与文字，叠加一层灰字即可。
-unsafe fn paint_placeholder(hwnd: HWND) {
-    if !edit_is_empty() || GetFocus() == hwnd {
-        return;
-    }
+unsafe fn paint_placeholder(hwnd: HWND, text: &str) {
     let mut rc: RECT = std::mem::zeroed();
     if GetClientRect(hwnd, &mut rc) == 0 {
+        return;
+    }
+    let mut buf = [0u16; 1];
+    if GetWindowTextW(hwnd, buf.as_mut_ptr(), 1) > 0 || GetFocus() == hwnd {
         return;
     }
     let hdc = GetDC(hwnd);
@@ -100,7 +107,7 @@ unsafe fn paint_placeholder(hwnd: HWND) {
     };
     SetBkMode(hdc, 1); // TRANSPARENT
     SetTextColor(hdc, c_mute());
-    let wide: Vec<u16> = PLACEHOLDER.encode_utf16().collect();
+    let wide: Vec<u16> = text.encode_utf16().collect();
     let mut r = RECT { left: rc.left, top: rc.top, right: rc.right, bottom: rc.bottom };
     DrawTextW(hdc, wide.as_ptr(), wide.len() as i32, &mut r,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -193,17 +200,6 @@ pub(crate) fn edit_pending_take() -> Option<String> {
     g.take()
 }
 
-/// 搜索框是否为空——顶栏用它决定要不要自绘占位提示。
-/// 不用 EM_SETCUEBANNER：那行字由系统按 EDIT 前台色算灰阶，深色底上必然发暗。
-pub(crate) unsafe fn edit_is_empty() -> bool {
-    let e = EDIT_HWND as HWND;
-    if e.is_null() {
-        return true;
-    }
-    let mut buf = [0u16; 1];
-    GetWindowTextW(e, buf.as_mut_ptr(), 1) <= 0
-}
-
 pub(crate) unsafe fn edit_text() -> String {
     let e = EDIT_HWND as HWND;
     if e.is_null() {
@@ -235,7 +231,7 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARAM)
         let old: unsafe extern "system" fn(HWND, UINT, WPARAM, LPARAM) -> LRESULT =
             std::mem::transmute(OLD_EDIT_PROC);
         let ret = CallWindowProcW(Some(old), hwnd, msg, w, l);
-        paint_placeholder(hwnd);
+        paint_placeholder(hwnd, PLACEHOLDER);
         return ret;
     }
     if msg == WM_MOUSEMOVE {
@@ -338,4 +334,114 @@ pub(crate) unsafe fn create_search_edit(parent: HWND) {
     // focusable and typeable but painted over
     SetWindowPos(e, HWND_TOP, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+// ---------------------------------------------------------------------------
+// 歌单筛选框（第二个原生 EDIT）
+// ---------------------------------------------------------------------------
+unsafe extern "system" fn pl_edit_proc(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARAM) -> LRESULT {
+    if msg == WM_PAINT {
+        if PL_OLD_PROC == 0 { return 0; }
+        let old: unsafe extern "system" fn(HWND, UINT, WPARAM, LPARAM) -> LRESULT =
+            std::mem::transmute(PL_OLD_PROC);
+        let ret = CallWindowProcW(Some(old), hwnd, msg, w, l);
+        paint_placeholder(hwnd, PL_PLACEHOLDER);
+        return ret;
+    }
+    if msg == WM_KEYDOWN {
+        match w as i32 {
+            0x1B => {
+                edit_set_text_hwnd(hwnd, "");
+                edit_chrome_dirty();
+                SetFocus(MAIN_HWND as HWND);
+                return 0;
+            }
+            0x0D => {
+                SetFocus(MAIN_HWND as HWND);
+                return 0;
+            }
+            _ => {}
+        }
+    }
+    if msg == WM_SETFOCUS || msg == WM_KILLFOCUS {
+        edit_chrome_dirty();
+    }
+    if PL_OLD_PROC == 0 {
+        return 0;
+    }
+    let old: unsafe extern "system" fn(HWND, UINT, WPARAM, LPARAM) -> LRESULT =
+        std::mem::transmute(PL_OLD_PROC);
+    CallWindowProcW(Some(old), hwnd, msg, w, l)
+}
+
+unsafe fn edit_set_text_hwnd(hwnd: HWND, t: &str) {
+    let w = wide(t);
+    SetWindowTextW(hwnd, w.as_ptr());
+}
+
+pub(crate) unsafe fn create_playlist_edit(parent: HWND) {
+    if PL_EDIT_HWND != 0 {
+        return;
+    }
+    let class = wide("EDIT");
+    let style = WS_CHILD | ES_LEFT | ES_AUTOHSCROLL | ES_NOHIDESEL;
+    let e = CreateWindowExW(0, class.as_ptr(), ptr::null(), style,
+                            0, 0, 120, 18, parent, ptr::null_mut(), ptr::null_mut(),
+                            ptr::null_mut());
+    if e.is_null() {
+        return;
+    }
+    PL_EDIT_HWND = e as usize;
+    SendMessageW(e, WM_SETFONT, font_for(12, 400), 1);
+    PL_OLD_PROC = SetWindowLongPtrW(e, GWLP_WNDPROC, pl_edit_proc as *const () as isize) as usize;
+}
+
+pub(crate) unsafe fn pl_edit_text() -> String {
+    let e = PL_EDIT_HWND as HWND;
+    if e.is_null() {
+        return String::new();
+    }
+    let mut buf = [0u16; 256];
+    let n = GetWindowTextW(e, buf.as_mut_ptr(), buf.len() as i32);
+    if n <= 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buf[..n as usize])
+}
+
+pub(crate) unsafe fn pl_edit_set_text(t: &str) {
+    let e = PL_EDIT_HWND as HWND;
+    if e.is_null() {
+        return;
+    }
+    edit_set_text_hwnd(e, t);
+}
+
+pub(crate) unsafe fn pl_edit_place(l: &Layout) {
+    let e = PL_EDIT_HWND as HWND;
+    if e.is_null() {
+        return;
+    }
+    let b = l.pl_filter_box();
+    SetWindowPos(e, HWND_TOP, b.left + 10, b.top + 7,
+                 (b.right - b.left) - 20, 16, SWP_NOACTIVATE);
+}
+
+pub(crate) unsafe fn pl_edit_show(on: bool) {
+    let e = PL_EDIT_HWND as HWND;
+    if e.is_null() || PL_EDIT_SHOWN == on {
+        return;
+    }
+    PL_EDIT_SHOWN = on;
+    ShowWindow(e, if on { 5 } else { 0 });
+}
+
+pub(crate) fn pl_edit_pending_store(t: String) {
+    let mut g = PL_EDIT_PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    *g = Some(t);
+}
+
+pub(crate) fn pl_edit_pending_take() -> Option<String> {
+    let mut g = PL_EDIT_PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    g.take()
 }

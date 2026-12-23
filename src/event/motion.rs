@@ -135,15 +135,20 @@ s.hover_side_pl = h.pl_item;
 s.hover_folder = h.folder;
 s.hover_nav_folder = h.nav_folder;
 s.hover_letter = h.letter;
+let immersive = s.immersive;
 unsafe { refresh_tip(ch, &s, &l); }
 drop(s);
 unsafe {
-    if main_dirty { InvalidateRect(ch, &l.main_panel(), 0); }
-    if side_dirty { InvalidateRect(ch, &l.side_panel(), 0); }
-    if bar_dirty { InvalidateRect(ch, &l.bar_panel(), 0); }
-    // 顶栏（返回 / 前进 / 主题 / 设置 / 窗口键 / 搜索框）的悬停态
-    if title_dirty {
-        InvalidateRect(ch, &l.title_panel(), 0);
+    if immersive {
+        if btn_changed { InvalidateRect(ch, std::ptr::null(), 0); }
+    } else {
+        if main_dirty { InvalidateRect(ch, &l.main_panel(), 0); }
+        if side_dirty { InvalidateRect(ch, &l.side_panel(), 0); }
+        if bar_dirty { InvalidateRect(ch, &l.bar_panel(), 0); }
+        // 顶栏（返回 / 前进 / 主题 / 设置 / 窗口键 / 搜索框）的悬停态
+        if title_dirty {
+            InvalidateRect(ch, &l.title_panel(), 0);
+        }
     }
 }
 }

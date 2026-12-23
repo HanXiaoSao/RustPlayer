@@ -34,8 +34,9 @@ pub(crate) fn begin_scan(state: &Rc<RefCell<State>>, paths: &[String]) {
         .filter(|(a, _)| **a)
         .map(|(_, t)| t.path.clone())
         .collect();
-    let (progress, rx) = crate::scan::spawn(paths.to_vec(), known);
+    let (progress, rx) = crate::scan::spawn_opts(paths.to_vec(), known, s.cfg.scan_recursive);
     s.scan = Some(crate::state::ScanJob { rx, progress });
+    crate::log::info(&format!("启动后台扫描：{} 个目录/文件", paths.len()));
 }
 
 /// 同步扫描：只给命令行启动用（必须在 `play_at(start_index)` 之前把曲库备好）。
@@ -43,9 +44,12 @@ pub(crate) fn scan_now(state: &Rc<RefCell<State>>, audio: &Audio, paths: &[Strin
     if paths.is_empty() {
         return;
     }
-    let known: Vec<String> = state.borrow().tracks.iter().map(|t| t.path.clone()).collect();
+    let (known, recursive): (Vec<String>, bool) = {
+        let s = state.borrow();
+        (s.tracks.iter().map(|t| t.path.clone()).collect(), s.cfg.scan_recursive)
+    };
     let progress = std::sync::Arc::new(crate::scan::Progress::default());
-    let out = crate::scan::run(paths, &known, &progress);
+    let out = crate::scan::run_opts(paths, &known, &progress, recursive);
     let mut s = state.borrow_mut();
     apply_scan(&mut s, audio, out);
 }
@@ -112,7 +116,7 @@ pub(crate) fn apply_scan(s: &mut State, audio: &Audio, out: crate::scan::Outcome
             .filter(|(a, _)| **a)
             .map(|(_, t)| t.path.clone())
             .collect();
-        let (progress, rx) = crate::scan::spawn(paths, known);
+        let (progress, rx) = crate::scan::spawn_opts(paths, known, s.cfg.scan_recursive);
         s.scan = Some(crate::state::ScanJob { rx, progress });
     }
 }
@@ -230,7 +234,8 @@ pub(crate) fn add_folder(state: &Rc<RefCell<State>>, owner: HWND, canvas: HWND) 
         if !s.cfg.folders.iter().any(|x| x.eq_ignore_ascii_case(&dir)) {
             s.cfg.folders.push(dir.clone());
             if !s.cfg.save() {
-                s.notice = Some("配置保存失败，已保留旧配置（歌单/队列未受影响）".to_string());
+                crate::log::error("配置保存失败，已保留旧配置");
+                s.notify("配置保存失败，已保留旧配置（歌单/队列未受影响）");
             }
         }
     }
@@ -288,6 +293,25 @@ pub(crate) fn reload_library(state: &Rc<RefCell<State>>, audio: &Audio, canvas: 
 pub(crate) fn play_at(state: &Rc<RefCell<State>>, audio: &Audio, idx: usize) {
     let mut s = state.borrow_mut();
     if !s.is_alive(idx) { return; }
+    // 按曲目续播：切走前把上一首的当前进度记进路径表；下一首只有换了曲目才取续播点
+    let old_current = s.current;
+    let live = audio.shared.elapsed_ms();
+    if let Some(old) = old_current {
+        if old != idx {
+            if let Some(t) = s.tracks.get(old) {
+                let (path, dur) = (t.path.clone(), t.duration);
+                let ms = s.shown_elapsed_ms(live);
+                s.remember_position(&path, ms, dur);
+            }
+        }
+    }
+    let saved_ms = if s.cfg.resume_position && old_current != Some(idx) {
+        s.tracks.get(idx)
+            .map(|t| s.saved_position(&t.path, t.duration))
+            .unwrap_or(0)
+    } else {
+        0
+    };
     // 队列只跟着「从哪个列表开始播放」走：点到的歌已经在队列里（自动续播、
     // 上一首/下一首、在队列页点行）就不动它；点的是队列外的歌，才按当前列表重建。
     // 以前用 queue_key != context_key 判断，导致切视图后下一首自动播放就把队列
@@ -298,8 +322,14 @@ pub(crate) fn play_at(state: &Rc<RefCell<State>>, audio: &Audio, idx: usize) {
     s.current = Some(idx);
     s.sync_shuffle_pos(idx);
     let path = s.tracks[idx].path.clone();
-    // 播放计数：只在这里加，自动续播也会经过，所以「听了几次」是准的
+    // 播放计数与最近播放：只改内存，落盘交给退出时已有的 `cfg.save()`。
     s.note_play(idx);
+    {
+        let path = s.tracks[idx].path.clone();
+        s.cfg.recent.retain(|p| p != &path);
+        s.cfg.recent.insert(0, path);
+        s.cfg.recent.truncate(100);
+    }
     // 真正开播了：恢复位置作废，界面改看音频时钟；上一次的设备错误提示也一笔勾销
     s.resume_ms = 0;
     s.notice = None;
@@ -330,6 +360,9 @@ pub(crate) fn play_at(state: &Rc<RefCell<State>>, audio: &Audio, idx: usize) {
     audio.shared.set_rg(rg);
     audio.shared.playing.store(true, Ordering::Relaxed);
     let _ = audio.tx.send((gen, path));
+    if saved_ms > 0 {
+        audio.shared.seek(saved_ms);
+    }
     unsafe { crate::tray::set_tip(crate::l_hwnd(), &tip); }
     }
 
@@ -339,16 +372,26 @@ pub(crate) fn play_at(state: &Rc<RefCell<State>>, audio: &Audio, idx: usize) {
 pub(crate) fn toggle_play(state: &Rc<RefCell<State>>, audio: &Audio) {
     let playing = audio.shared.playing.load(Ordering::Relaxed);
     if !playing {
-        let (resume, cur) = {
+        let (resume, cur, resume_enabled) = {
             let s = state.borrow();
-            (s.resume_ms, s.current)
+            (s.resume_ms, s.current, s.cfg.resume_position)
         };
-        if resume > 0 {
+        if resume > 0 && resume_enabled {
             if let Some(ti) = cur {
                 play_at(state, audio, ti);
                 audio.shared.seek(resume);
                 return;
             }
+        }
+    } else {
+        // 暂停时记住当前曲目的播放进度（按曲目续播）
+        let live = audio.shared.elapsed_ms();
+        let mut s = state.borrow_mut();
+        if let Some(t) = s.current.and_then(|i| s.tracks.get(i)) {
+            let (path, dur) = (t.path.clone(), t.duration);
+            let ms = s.shown_elapsed_ms(live);
+            s.remember_position(&path, ms, dur);
+            s.cfg.save();
         }
     }
     audio.shared.playing.store(!playing, Ordering::Relaxed);
@@ -399,40 +442,139 @@ pub(crate) unsafe fn window_box(h: HWND) -> Option<config::WindowBox> {
     Some(config::WindowBox { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top })
 }
 
-/// 本帧需要的 160px 封面：主角（底栏 / 沉浸 / 首页 Hero）+ 专辑详情
-/// + 专辑页当前可见的卡片（上限 12，避免一次把整库封面都拉进内存）。
+/// 收集当前屏幕需要的 160px 封面：当前播放与详情主图、队列弹窗、当前可见列表与网格行。
+/// 底栏、沉浸页、首页 Hero 共用当前曲目封面；总张数上限 18，避免把整库封面拉进内存。
 pub(crate) fn want_set(s: &State, l: &crate::layout::Layout) -> Vec<u64> {
-    const GRID_COVER_CAP: usize = 12;
-    let mut hero: Vec<u64> = Vec::with_capacity(14);
-    if let Some(ai) = s.album_of_current().and_then(|ai| s.album_key_of_idx(ai)) { hero.push(ai); }
-    if let View::Album(ai) = s.view {
-        if let Some(key) = s.album_key_of_idx(ai) { hero.push(key); }
+    const COVER_CAP: usize = 18;
+    if !s.cfg.show_covers {
+        return Vec::new();
     }
-    if s.view == View::Albums && s.search_query.is_empty() {
-        let n = s.album_order.len();
-        let scroll = s.scroll_list;
-        let (start, end) = if s.album_grid {
-            let cols = l.grid_cols(150.0);
-            let wcell = (l.content_w() - 16.0 * (cols as f32 - 1.0)) / cols as f32;
-            let cell_h = wcell + 52.0;
-            let first_row = (scroll / cell_h).floor().max(0.0) as usize;
-            let last_row = ((scroll + l.grid_view_h()) / cell_h).ceil().max(0.0) as usize;
-            (first_row * cols, ((last_row + 1) * cols).min(n))
-        } else {
-            let rh = crate::layout::CARD_ROW_H;
-            let first = (scroll / rh).floor().max(0.0) as usize;
-            let count = (l.grid_view_h() / rh) as usize + 2;
-            (first, (first + count).min(n))
-        };
-        for i in start..end.min(start + GRID_COVER_CAP) {
-            if let Some(&ai) = s.album_order.get(i) {
-                if let Some(key) = s.album_key_of_idx(ai) { hero.push(key); }
+    let mut want: Vec<u64> = Vec::with_capacity(COVER_CAP);
+    let mut add = |key: Option<u64>| {
+        if let Some(k) = key {
+            if want.len() < COVER_CAP && !want.contains(&k) {
+                want.push(k);
             }
         }
+    };
+    let track_key = |ti: usize| -> Option<u64> { s.cover_key_for_track(ti) };
+
+    // 1) 底栏 / 沉浸页 / 首页 Hero 共用当前曲目封面；详情页主封面
+    add(s.current.and_then(track_key));
+    match s.view {
+        View::Album(ai) => add(s.album_key_of_idx(ai)),
+        View::Artist(ai) => add(s.artist_cover_key(ai)),
+        _ => {}
     }
-    hero.sort_unstable();
-    hero.dedup();
-    hero
+
+    // 2) 右下角队列小窗里的可见行
+    if s.queue_open {
+        let list = s.queue_display();
+        let row_h = l.queue_row_h();
+        let first = (s.queue_scroll / row_h).floor().max(0.0) as usize;
+        let count = (l.queue_list_h() / row_h) as usize + 2;
+        for &ti in list.iter().skip(first).take(count) {
+            add(track_key(ti));
+        }
+    }
+
+    // 3) 主列表（搜索 / 首页 / 全部歌曲 / 详情 / 歌单 / 队列页）
+    let rows_spec: Option<(&[usize], f32, f32, f32)> = if !s.search_query.trim().is_empty() {
+        let list = s.search_results();
+        let top = l.table_top(View::AllSongs) + crate::layout::THEAD_H;
+        let vh = (l.main_y + l.main_h - 12.0 - top).max(0.0);
+        Some((list, s.scroll_list, crate::layout::list_row_h(), vh))
+    } else {
+        match s.view {
+            View::Library => {
+                let off = l.home_list_top() - l.main_y;
+                let first = ((s.scroll_list - off) / crate::layout::list_row_h()).floor().max(0.0) as usize;
+                let count = (l.main_h / crate::layout::list_row_h()) as usize + 2;
+                for &ti in s.order.iter().skip(first).take(count) {
+                    add(track_key(ti));
+                }
+                None
+            }
+            View::AllSongs | View::Playlist(_) | View::PlaylistAdd(_) => {
+                Some((&s.order, s.scroll_list, crate::layout::list_row_h(),
+                      l.list_view_h(s.view)))
+            }
+            View::Artist(_) | View::Album(_) => {
+                Some((&s.order, s.scroll_list, crate::layout::list_row_h(),
+                      l.detail_list_h()))
+            }
+            View::Queue => {
+                let list = s.queue_display();
+                Some((list, s.scroll_list, crate::layout::queue_row_h(),
+                      l.list_view_h(View::Queue)))
+            }
+            View::Albums => {
+                let order = s.visible_album_order();
+                if s.album_grid {
+                    let cols = l.grid_cols(150.0).max(1);
+                    let cell_h = l.grid_cell_h(cols, false);
+                    let step = cell_h + 20.0;
+                    let scroll = s.scroll_list;
+                    let first_row = (scroll / step).floor().max(0.0) as usize;
+                    let last_row = ((scroll + l.grid_view_h()) / step).ceil().max(0.0) as usize;
+                    let start = first_row * cols;
+                    let end = ((last_row + 1) * cols).min(order.len());
+                    for i in start..end {
+                        if let Some(&ai) = order.get(i) {
+                            add(s.album_key_of_idx(ai));
+                        }
+                    }
+                } else {
+                    let rh = crate::layout::card_row_h();
+                    let first = (s.scroll_list / rh).floor().max(0.0) as usize;
+                    let count = (l.grid_view_h() / rh) as usize + 2;
+                    for i in first..(first + count).min(order.len()) {
+                        if let Some(&ai) = order.get(i) {
+                            add(s.album_key_of_idx(ai));
+                        }
+                    }
+                }
+                None
+            }
+            View::Artists => {
+                let order = s.visible_artist_order();
+                if s.artist_grid {
+                    let cols = l.grid_cols(130.0).max(1);
+                    let cell_h = l.grid_cell_h(cols, true);
+                    let step = cell_h + 20.0;
+                    let scroll = s.scroll_list;
+                    let first_row = (scroll / step).floor().max(0.0) as usize;
+                    let last_row = ((scroll + l.grid_view_h()) / step).ceil().max(0.0) as usize;
+                    let start = first_row * cols;
+                    let end = ((last_row + 1) * cols).min(order.len());
+                    for i in start..end {
+                        if let Some(&ai) = order.get(i) {
+                            add(s.artist_cover_key(ai));
+                        }
+                    }
+                } else {
+                    let rh = crate::layout::card_row_h();
+                    let first = (s.scroll_list / rh).floor().max(0.0) as usize;
+                    let count = (l.grid_view_h() / rh) as usize + 2;
+                    for i in first..(first + count).min(order.len()) {
+                        if let Some(&ai) = order.get(i) {
+                            add(s.artist_cover_key(ai));
+                        }
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    };
+    if let Some((list, scroll, row_h, view_h)) = rows_spec {
+        let first = (scroll / row_h).floor().max(0.0) as usize;
+        let count = (view_h / row_h) as usize + 2;
+        for &ti in list.iter().skip(first).take(count) {
+            add(track_key(ti));
+        }
+    }
+    want
 }
 
 // 扫描相关的单测在 `scan.rs`（纯逻辑模块），这里只做动作编排。

@@ -160,6 +160,23 @@ pub(crate) const ACCENTS: [AccentPair; 5] = [
     ((0xE3, 0x6F, 0xA8), (0xA5, 0x6B, 0xFF)),
 ];
 
+/// 歌单 5 色主题色（与原型 `playlistToneList()` 一致），新建时按数量循环。
+pub(crate) const PLAYLIST_TONES: [(u8, u8, u8); 5] = [
+    (0xA8, 0xCB, 0xD7),
+    (0xAF, 0xC4, 0x90),
+    (0xDF, 0xB3, 0x91),
+    (0xC2, 0xAE, 0xCD),
+    (0xD9, 0xC9, 0x86),
+];
+
+pub(crate) fn playlist_tone(i: u8) -> (u8, u8, u8) {
+    PLAYLIST_TONES[(i as usize) % PLAYLIST_TONES.len()]
+}
+
+pub(crate) fn g_playlist_tone(i: u8) -> u32 {
+    ga(255, playlist_tone(i))
+}
+
 /// 当前调色板。按值返回，调用方照常用 `th().xxx`。
 pub(crate) fn th() -> Theme {
     let mut t = if DARK_MODE.load(Ordering::Relaxed) { DARK_T } else { LIGHT_T };
@@ -222,6 +239,8 @@ pub(crate) fn ga(a: u8, c: (u8, u8, u8)) -> u32 {
 // ---- GDI+ 填充 / 描边出口（ARGB） ---------------------------------------------
 
 pub(crate) fn g_side() -> u32 { ga(255, th().side) }
+/// 整窗主区底色（设置页主区等）
+pub(crate) fn g_bg() -> u32 { ga(255, th().bg) }
 /// 面板底：卡片、底栏、搜索框、队列弹窗全部用它，不再区分 `g_menu`。
 pub(crate) fn g_panel() -> u32 { ga(255, th().panel) }
 pub(crate) fn g_panel2() -> u32 { ga(255, th().panel2) }
@@ -288,6 +307,46 @@ pub(crate) fn close_fill(hover: bool, press: bool) -> u32 {
 
 pub(crate) fn shadow_col() -> u32 {
     argb(th().shadow_a, th().shadow_rgb.0, th().shadow_rgb.1, th().shadow_rgb.2)
+}
+
+/// 把带 alpha 的叠加色合成到不透明底色上，返回 ARGB（alpha=255）。
+/// 封面遮罩环需要与所在行/卡片的实际底色完全一致，才能把锯齿边缘“盖干净”。
+pub(crate) fn compose(base: (u8, u8, u8), over: u32) -> u32 {
+    let a = (over >> 24) & 0xFF;
+    if a == 0 {
+        return ga(255, base);
+    }
+    let mix = |c: u8, o: u32| -> u8 {
+        ((c as u32 * (255 - a) + o * a + 127) / 255) as u8
+    };
+    let r = mix(base.0, (over >> 16) & 0xFF);
+    let g = mix(base.1, (over >> 8) & 0xFF);
+    let b = mix(base.2, over & 0xFF);
+    argb(255, r, g, b)
+}
+
+/// 列表行 / 卡片在悬停、选中后的实际表面色（用于封面遮罩环）。
+pub(crate) fn g_row_surface(hover: bool, picked: bool, held: bool) -> u32 {
+    let over = if held || picked {
+        th().active_a
+    } else if hover {
+        th().hover_a
+    } else {
+        0
+    };
+    compose(th().bg, over)
+}
+
+/// 面板内部行（队列小窗）的表面色。
+pub(crate) fn g_panel_surface(hover: bool, picked: bool, held: bool) -> u32 {
+    let over = if held || picked {
+        th().active_a
+    } else if hover {
+        th().hover_a
+    } else {
+        0
+    };
+    compose(th().panel, over)
 }
 
 /// 搜索框胶囊与原生 EDIT 必须共用同一个填充色，否则控件边缘会露出接缝。

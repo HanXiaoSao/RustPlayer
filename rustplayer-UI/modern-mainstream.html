@@ -3,24 +3,27 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>RustPlayer · 现代版界面概念</title>
+<title>RustPlayer · 现代版界面设计（与实际软件同步）</title>
 <style>
 /* ============================================================
-   RustPlayer — Modern Concept
-   纯 HTML/CSS 预览；所有视觉元素均可由 GDI/GDI+ 自绘实现：
-   - 渐变  → GDI+ LinearGradientBrush
-   - 圆角  → GDI+ GraphicsPath / DWM 系统圆角
-   - 阴影  → GDI+ 半透明圆角矩形叠加（或 DWM 阴影）
-   - 模糊底→ 低分辨率 DIB + box blur（项目已有 ImmBg）
-   - 图标  → Segoe Fluent Icons 系统字体（draw_icon）
-   - 字体  → Segoe UI Variable 系统字体，不内嵌
+   RustPlayer — Modern Concept（与当前软件功能一一对应）
+   纯 HTML/CSS 预览，所有视觉元素均可由 GDI/GDI+ 自绘：
+   - 渐变  → LinearGradientBrush
+   - 圆角  → GraphicsPath / DWM 系统圆角
+   - 阴影  → GDI+ 半透明层 / DWM 窗口阴影
+   - 模糊底→ 低分辨率 DIB + box blur（ImmBg）
+   - 图标  → 预览用内联 SVG；软件内使用系统图标字体
+             （Segoe Fluent Icons → Segoe MDL2 Assets）的近似字形
+   - 字体  → 微软雅黑（Microsoft YaHei），不内嵌
+   说明：不包含尚未实现的功能（跟随系统主题已支持、界面密度已支持、
+   淡入淡出与全局快捷键、设备/缓冲切换、歌词内嵌均已在软件中实现；
+   Ctrl+K 命令面板按决定不做）。
    ============================================================ */
 :root{
   --ico:"Segoe Fluent Icons","Segoe MDL2 Assets";
-  --ui:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei",sans-serif;
-  --mono:"Cascadia Mono","Consolas",monospace;
-  --accent:#7C5CFF;          /* 主强调：紫 */
-  --accent-2:#3EC8C4;        /* 次强调：青 */
+  --ui:"Microsoft YaHei","Segoe UI Variable Text","Segoe UI",sans-serif;
+  --accent:#7C5CFF;
+  --accent-2:#3EC8C4;
   --accent-soft:rgba(124,92,255,.14);
   --ease:cubic-bezier(.2,.8,.25,1);
 }
@@ -37,11 +40,10 @@
   --hover:rgba(20,22,32,.05); --active:rgba(20,22,32,.09);
   --line:rgba(20,22,32,.08); --line-2:rgba(20,22,32,.15);
   --t1:#14161D; --t2:#5B6072; --t3:#9DA2B2;
-  --shadow:0 16px 44px rgba(30,34,50,.12);
+  --shadow:0 16px 44px rgba(30,34,50,.14);
   --stage:#E9EBF2;
 }
 *{box-sizing:border-box;margin:0;padding:0}
-/* 统一 SVG 图标：描边跟随文字色，尺寸继承父级 font-size */
 .ic{width:1em;height:1em;display:block;fill:none;stroke:currentColor;stroke-width:1.7;
     stroke-linecap:round;stroke-linejoin:round;flex:none}
 .ic.fill{fill:currentColor;stroke:none}
@@ -50,27 +52,14 @@ body{
   min-height:100vh; display:flex; flex-direction:column; align-items:center;
   justify-content:center; gap:12px; padding:16px; -webkit-font-smoothing:antialiased;
 }
-.hint{
-  width:min(1200px,100%); display:flex; align-items:center; gap:12px; flex-wrap:wrap;
-  font-size:12px; color:var(--t3);
-}
-.hint b{color:var(--t1); font-weight:600}
-.hint .pill{
-  padding:3px 9px; border:1px solid var(--line-2); border-radius:99px;
-  background:var(--panel); font-size:11px;
-}
-.mini{
-  font:inherit; font-size:12px; color:var(--t1); background:var(--panel);
-  border:1px solid var(--line-2); border-radius:7px; padding:6px 12px; cursor:pointer;
-}
-.mini:hover{background:var(--hover)}
-.mini.pri{border-color:transparent;background:var(--accent);color:#fff}
+.hint{width:min(1200px,100%);display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--t3)}
+.hint b{color:var(--t1);font-weight:600}
+.pill{padding:3px 9px;border:1px solid var(--line-2);border-radius:99px;background:var(--panel);font-size:11px;color:var(--t2)}
 
 /* ---------- 窗口 ---------- */
 .app{
-  width:min(1200px,100%); height:min(800px,calc(100vh - 70px)); min-height:520px;
+  width:min(1200px,100%); height:min(800px,calc(100vh - 70px)); min-height:560px;
   display:grid; grid-template-columns:clamp(180px,20%,244px) minmax(0,1fr);
-  grid-template-rows:minmax(0,1fr);
   background:var(--bg); border:1px solid var(--line-2); border-radius:14px;
   overflow:hidden; position:relative; box-shadow:var(--shadow);
 }
@@ -78,52 +67,54 @@ body{
 /* ---------- 侧栏 ---------- */
 .side{
   background:var(--side); border-right:1px solid var(--line);
-  padding:22px 14px 16px; display:flex; flex-direction:column; min-height:0;
+  padding:22px 14px 16px; display:flex; flex-direction:column; min-height:0; overflow:hidden;
 }
-.brand{display:flex;align-items:center;gap:11px;padding:0 10px 22px}
+.brand{display:flex;align-items:center;gap:11px;padding:0 10px 22px;flex:none}
 .brand .logo{
-  width:34px;height:34px;border-radius:10px;display:grid;place-items:center;
+  width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;
   background:linear-gradient(140deg,var(--accent),#A855F7 55%,var(--accent-2));
-  color:#fff;box-shadow:0 6px 18px rgba(124,92,255,.35);
+  color:#fff;box-shadow:0 6px 18px rgba(124,92,255,.3);
 }
 .brand .logo .ic{width:19px;height:19px;stroke-width:1.9}
-.brand b{font-size:15px;font-weight:700;letter-spacing:-.2px}
-.brand small{display:block;font-size:10px;color:var(--t3);font-weight:400;margin-top:1px}
-
-.navgroup{font-size:10px;font-weight:600;letter-spacing:.9px;color:var(--t3);padding:0 12px;margin:14px 0 8px}
-/* 可折叠分组标题 */
+.brand b{font-size:15px;font-weight:700;line-height:1.15;display:block}
+.brand small{display:block;font-size:10px;color:var(--t3);font-weight:400;margin-top:2px}
+.navgroup{font-size:10px;font-weight:600;letter-spacing:.9px;color:var(--t3);padding:0 12px;margin:14px 0 8px;flex:none}
 .fold-head{
   display:flex;align-items:center;gap:6px;width:100%;text-align:left;
-  background:transparent;border:0;font:inherit;cursor:pointer;
+  background:transparent;border:0;font:inherit;cursor:pointer;flex:none;
   font-size:10px;font-weight:600;letter-spacing:.9px;color:var(--t3);
-  padding:6px 12px;margin:10px 0 4px;border-radius:6px;
+  padding:6px 12px;margin:10px 0 4px;border-radius:6px;height:26px;
 }
 .fold-head:hover{background:var(--hover);color:var(--t2)}
-.fold-head > .ic{width:12px;height:12px;transition:transform .16s var(--ease)}
+.fold-head > .ic{width:12px;height:12px}
 .fold-head.closed > .ic{transform:rotate(-90deg)}
+.fold-head .plus{margin-left:auto;width:22px;height:22px;border-radius:6px;display:grid;place-items:center;color:var(--t3)}
+.fold-head .plus:hover{background:var(--hover);color:var(--t1)}
+.fold-head .plus .ic{width:12px;height:12px}
+.pl-list{overflow-y:auto;min-height:0;scrollbar-width:none;flex:none}
+.pl-list::-webkit-scrollbar{display:none}
 .pl-list.collapsed{display:none}
 .nav{
-  height:36px;display:flex;align-items:center;gap:12px;padding:0 12px;width:100%;
+  height:36px;display:flex;align-items:center;gap:12px;padding:0 12px;width:100%;flex:none;
   border:0;border-radius:8px;background:transparent;color:var(--t2);
-  font:inherit;font-size:13px;cursor:pointer;text-align:left;transition:.14s var(--ease);
+  font:inherit;font-size:13px;font-weight:400;cursor:pointer;text-align:left;transition:.14s var(--ease);
 }
 .nav:hover{background:var(--hover);color:var(--t1)}
 .nav.on{background:var(--active);color:var(--t1);font-weight:600}
 .nav > .ic{width:16px;height:16px;color:var(--t3)}
 .nav.on > .ic{color:var(--accent)}
-.nav .n{margin-left:auto;font-size:11px;color:var(--t3);font-family:var(--mono)}
-.pl-list{overflow-y:auto;min-height:0;scrollbar-width:none;margin-bottom:8px}
-.pl-list::-webkit-scrollbar{display:none}
+.nav .n{margin-left:auto;font-size:11px;color:var(--t3)}
 .pl{
   height:34px;display:flex;align-items:center;gap:10px;padding:0 12px;border-radius:7px;
-  font-size:12px;color:var(--t2);cursor:pointer;
+  font-size:12px;color:var(--t2);cursor:pointer;flex:none;
 }
 .pl:hover{background:var(--hover);color:var(--t1)}
 .pl > .ic{width:15px;height:15px;color:var(--t3);flex:none}
+.pl .dot{width:9px;height:9px;border-radius:50%;flex:none;margin:0 3px}
 .pl .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
-.pl .n{margin-left:auto;font-size:10px;color:var(--t3);font-family:var(--mono);padding-left:8px}
+.pl .n{margin-left:auto;font-size:10px;color:var(--t3);padding-left:8px}
 
-/* ---------- 主区 ---------- */
+/* ---------- 主区 / 顶栏 ---------- */
 .main{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
 .topbar{
   height:64px;flex:none;display:flex;align-items:center;gap:12px;padding:0 28px;
@@ -131,7 +122,8 @@ body{
 }
 .rnd{
   width:30px;height:30px;border-radius:50%;border:1px solid var(--line-2);
-  background:var(--panel);color:var(--t2);display:grid;place-items:center;cursor:pointer;
+  background:var(--panel);color:var(--t2);display:grid;place-items:center;cursor:pointer;flex:none;
+  transition:.14s var(--ease);
 }
 .rnd:hover{color:var(--t1);background:var(--hover)}
 .rnd > .ic{width:14px;height:14px}
@@ -144,27 +136,27 @@ body{
 .search > .ic{width:15px;height:15px;color:var(--t3)}
 .search input{flex:1;min-width:0;border:0;outline:0;background:none;color:var(--t1);font:inherit;font-size:12px}
 .search input::placeholder{color:var(--t3)}
-.search kbd{font-family:var(--mono);font-size:10px;color:var(--t3);border:1px solid var(--line-2);border-radius:4px;padding:1px 5px}
 .top-right{margin-left:auto;display:flex;align-items:center;gap:4px}
+.ib{
+  width:30px;height:30px;border:0;border-radius:8px;background:transparent;
+  color:var(--t3);cursor:pointer;display:grid;place-items:center;flex:none;transition:.14s var(--ease);
+}
+.ib:hover{background:var(--hover);color:var(--t1)}
+.ib > .ic{width:16px;height:16px}
+.ib.on{color:var(--accent)}
 .winsep{width:1px;height:18px;background:var(--line-2);margin:0 6px}
 .ib.win-close:hover{color:#fff;background:#E0483C}
-.chip{
-  height:30px;padding:0 12px;border-radius:99px;border:1px solid var(--line-2);
-  background:transparent;color:var(--t2);font:inherit;font-size:12px;cursor:pointer;
-  display:flex;align-items:center;gap:6px;
-}
-.chip:hover{background:var(--hover);color:var(--t1)}
-.chip .ic{width:14px;height:14px}
-.chip.on{background:var(--accent-soft);border-color:transparent;color:var(--accent)}
 
+/* ---------- 内容滚动区 ---------- */
 .scroller{flex:1;overflow-y:auto;min-height:0;padding:26px 28px 40px;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
 .scroller::-webkit-scrollbar{width:8px}
 .scroller::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:4px}
-
-.hello{font-size:23px;font-weight:700;letter-spacing:-.5px}
+.view-page{display:none}
+.view-page.on{display:block}
+.hello{font-size:23px;font-weight:700}
 .hello span{color:var(--t3);font-weight:400;font-size:14px;margin-left:10px}
 .sectionhead{display:flex;align-items:baseline;justify-content:space-between;margin:30px 0 14px}
-.sectionhead h2{font-size:17px;font-weight:700;letter-spacing:-.2px}
+.sectionhead h2{font-size:17px;font-weight:700}
 .sectionhead a{font-size:11px;color:var(--t3);cursor:pointer}
 .sectionhead a:hover{color:var(--t1)}
 
@@ -172,32 +164,28 @@ body{
 .hero{
   position:relative;height:184px;border-radius:14px;overflow:hidden;margin-top:20px;
   background:linear-gradient(110deg,#5B3FD6 0%,#7C5CFF 38%,#3EC8C4 130%);
-  display:flex;align-items:center;padding:0 30px;gap:20px;box-shadow:0 14px 36px rgba(92,63,214,.22);
-}
-.hero::after{
-  content:"";position:absolute;right:-40px;top:-80px;width:320px;height:320px;border-radius:50%;
-  background:radial-gradient(circle,rgba(255,255,255,.22),transparent 68%);
+  display:flex;align-items:center;padding:0 30px;gap:20px;
 }
 .hero-txt{position:relative;z-index:2;color:#fff;flex:1;min-width:0}
 .hero-txt .tag{
-  display:inline-flex;align-items:center;gap:6px;font-size:10px;font-weight:600;letter-spacing:.8px;
-  background:rgba(255,255,255,.18);padding:5px 10px;border-radius:99px;margin-bottom:12px;
+  display:inline-flex;align-items:center;gap:6px;font-size:10px;font-weight:600;
+  background:rgba(255,255,255,.18);padding:4px 10px;border-radius:99px;margin-bottom:12px;height:22px;
 }
-.hero-txt h3{font-size:25px;font-weight:700;letter-spacing:-.4px}
-.hero-txt p{font-size:12px;opacity:.82;margin-top:7px}
+.hero-txt h3{font-size:25px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hero-txt p{font-size:12px;opacity:.82;margin-top:6px}
 .hero-txt .row{margin-top:16px;display:flex;gap:10px}
-.hero-txt .btn{
+.btn{
   height:34px;padding:0 16px;border-radius:99px;border:0;cursor:pointer;
   background:#fff;color:#1B1230;font:inherit;font-size:12px;font-weight:700;
-  display:flex;align-items:center;gap:7px;
+  display:inline-flex;align-items:center;gap:7px;
 }
-.hero-txt .tag .ic{width:12px;height:12px}
-.hero-txt .btn .ic{width:14px;height:14px}
-.hero-txt .btn.ghost{background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.3)}
+.btn.ghost{background:rgba(255,255,255,.15);color:#fff;border:1px solid rgba(255,255,255,.33)}
+.tag .ic{width:12px;height:12px}
+.btn .ic{width:14px;height:14px}
 .hero-cover{
   position:relative;z-index:2;width:132px;height:132px;border-radius:10px;flex:none;
-  background:linear-gradient(145deg,#E2794F,#7A2E1A);
-  box-shadow:0 16px 40px rgba(0,0,0,.35);transform:rotate(4deg);
+  background:linear-gradient(145deg,#E0794E,#742A18);
+  transform:rotate(4deg);box-shadow:0 16px 36px rgba(0,0,0,.28);
 }
 
 /* 歌曲表 */
@@ -206,7 +194,7 @@ body{
   display:grid;grid-template-columns:36px minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 50px;
   align-items:center;gap:12px;padding:0 10px;
 }
-.thead{height:32px;font-size:10px;color:var(--t3);border-bottom:1px solid var(--line);letter-spacing:.3px}
+.thead{height:32px;font-size:10px;font-weight:500;color:var(--t3);border-bottom:1px solid var(--line)}
 .thead .c{text-align:center}.thead .r{text-align:right}
 .trow{height:54px;border-radius:8px;position:relative;cursor:default;transition:background .12s}
 .trow:hover{background:var(--hover)}
@@ -215,222 +203,180 @@ body{
   content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);
   width:3px;height:20px;border-radius:2px;background:var(--accent);
 }
-.trow .num{font-family:var(--mono);font-size:11px;color:var(--t3);text-align:center}
-.trow.cur .num{color:var(--accent);font-weight:700}
-.eq{display:flex;align-items:flex-end;gap:2px;height:12px;justify-content:center}
-.eq i{width:2px;background:var(--accent);border-radius:1px;animation:eq .9s ease-in-out infinite alternate}
-.eq i:nth-child(1){height:6px;animation-delay:-.2s}.eq i:nth-child(2){height:12px;animation-delay:-.5s}.eq i:nth-child(3){height:8px;animation-delay:-.35s}
-@keyframes eq{from{height:3px}to{height:12px}}
+.trow .num{font-size:11px;color:var(--t3);text-align:center}
+.eq{display:inline-flex;align-items:flex-end;gap:2px;height:12px}
+.eq i{width:2px;background:var(--accent);border-radius:1px}
+.eq i:nth-child(1){height:6px}.eq i:nth-child(2){height:12px}.eq i:nth-child(3){height:8px}
 .trow .name{display:flex;align-items:center;gap:10px;min-width:0}
 .trow .name .mini-cover{width:34px;height:34px;border-radius:5px;flex:none}
 .trow .name b{font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .trow.cur .name b{color:var(--accent)}
 .trow .cell{font-size:11px;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.trow .time{font-family:var(--mono);font-size:11px;color:var(--t3);text-align:right}
+.trow .time{font-size:11px;color:var(--t3);text-align:right}
+.trow .rm{position:absolute;right:8px;top:50%;transform:translateY(-50%);opacity:0;color:var(--t3);display:grid;place-items:center;cursor:pointer}
+.trow:hover .rm{opacity:1}
+.trow .rm:hover{color:var(--t1)}
+.trow .rm .ic{width:14px;height:14px}
 
-/* ---------- 主内容分页（首页 / 歌手 / 专辑） ---------- */
-.view-page{display:none}
-.view-page.on{display:block}
-.view-title{font-size:23px;font-weight:700;letter-spacing:-.5px}
+/* 分页标题 / 工具 */
+.view-title{font-size:23px;font-weight:700}
 .view-title span{color:var(--t3);font-weight:400;font-size:14px;margin-left:10px}
-.view-lead{font-size:12px;color:var(--t3);margin-top:6px;margin-bottom:24px}
+.view-lead{font-size:12px;color:var(--t3);margin-top:6px}
 .subhead{display:flex;align-items:center;justify-content:space-between;margin:4px 0 16px}
 .subhead h3{font-size:16px;font-weight:700}
-.subhead a{font-size:11px;color:var(--t3);cursor:pointer}
-.subhead a:hover{color:var(--t1)}
 .view-tools{display:flex;gap:8px;align-items:center}
 .tool-btn{
   height:30px;padding:0 13px;border-radius:99px;border:1px solid var(--line-2);
   background:transparent;color:var(--t2);font:inherit;font-size:11px;cursor:pointer;
-  display:flex;align-items:center;gap:6px;
+  display:inline-flex;align-items:center;gap:6px;transition:.14s var(--ease);
 }
 .tool-btn:hover{background:var(--hover);color:var(--t1)}
-.tool-btn.on{background:var(--accent-soft);border-color:transparent;color:var(--accent)}
+.tool-btn.on{background:var(--accent-soft);border-color:transparent;color:var(--accent);font-weight:600}
 .tool-btn .ic{width:14px;height:14px}
 
-/* 歌手卡片：圆形头像 + 名字 + 曲目数 */
+/* 网格 / 列表 */
 .artist-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:20px 16px}
-.artist-card{border-radius:12px;padding:14px 10px;text-align:center;cursor:pointer;transition:.16s var(--ease);position:relative}
-.artist-card:hover{background:var(--hover)}
-.artist-card .ava{
-  width:100%;aspect-ratio:1;border-radius:50%;margin-bottom:12px;position:relative;
-  box-shadow:0 10px 26px rgba(0,0,0,.22);display:grid;place-items:center;
-  color:rgba(255,255,255,.9);font-size:34px;font-weight:700;
-}
-.artist-card .ava .play-badge{
-  position:absolute;right:6px;bottom:6px;width:36px;height:36px;border-radius:50%;
-  background:var(--accent);color:#fff;display:grid;place-items:center;
-  opacity:0;transform:translateY(6px);transition:.18s var(--ease);
-  box-shadow:0 6px 16px rgba(124,92,255,.45);
-}
-.artist-card:hover .play-badge{opacity:1;transform:none}
-.artist-card .ava .play-badge .ic{width:16px;height:16px}
-.artist-card .nm{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.artist-card .ct{font-size:11px;color:var(--t3);margin-top:4px}
-
-/* 专辑卡片：方形封面 + 名称 + 歌手 */
 .album-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:20px 16px}
-.album-card{border-radius:12px;padding:8px;cursor:pointer;transition:.16s var(--ease);position:relative}
-.album-card:hover{background:var(--hover)}
-.album-card .art{width:100%;aspect-ratio:1;border-radius:10px;position:relative;overflow:hidden;box-shadow:0 10px 24px rgba(0,0,0,.2)}
-.album-card .art .play-badge{
-  position:absolute;right:10px;bottom:10px;width:38px;height:38px;border-radius:50%;
-  background:var(--accent);color:#fff;display:grid;place-items:center;
-  opacity:0;transform:translateY(8px);transition:.18s var(--ease);
-  box-shadow:0 6px 18px rgba(124,92,255,.45);
-}
-.album-card:hover .play-badge{opacity:1;transform:none}
-.album-card .art .play-badge .ic{width:17px;height:17px}
-.album-card .nm{font-size:12px;font-weight:600;margin-top:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.album-card .sb{font-size:11px;color:var(--t3);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-
-/* 紧凑列表视图（网格 / 列表切换的列表态） */
+.artist-grid.off,.album-grid.off{display:none}
 .artist-list,.album-list{display:none;flex-direction:column}
 .artist-list.on,.album-list.on{display:flex}
-.artist-grid.off,.album-grid.off{display:none}
+.artist-card{border-radius:12px;padding:14px 10px;text-align:center;cursor:pointer;transition:.16s var(--ease);position:relative}
+.artist-card:hover,.album-card:hover{background:var(--hover)}
+.artist-card .ava{
+  width:100%;aspect-ratio:1;border-radius:50%;margin-bottom:12px;position:relative;
+  display:grid;place-items:center;color:rgba(255,255,255,.92);font-size:34px;font-weight:700;
+}
+.artist-card .nm{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.artist-card .ct{font-size:11px;color:var(--t3);margin-top:4px}
+.album-card{border-radius:12px;padding:8px;cursor:pointer;transition:.16s var(--ease);position:relative}
+.album-card .art{width:100%;aspect-ratio:1;border-radius:10px;position:relative;overflow:hidden}
+.album-card .nm{font-size:12px;font-weight:600;margin-top:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.album-card .sb{font-size:11px;color:var(--t3);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.play-badge{
+  position:absolute;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;
+  opacity:0;transition:.16s var(--ease);pointer-events:none;
+}
+.play-badge .ic{width:16px;height:16px}
+.artist-card .play-badge{right:16px;bottom:69px;width:36px;height:36px}
+.album-card .play-badge{right:18px;bottom:62px;width:38px;height:38px}
+.artist-card:hover .play-badge,.album-card:hover .play-badge{opacity:1}
 .list-item{
   display:flex;align-items:center;gap:14px;height:62px;padding:0 12px;
   border-radius:8px;cursor:pointer;transition:background .12s;
 }
 .list-item:hover{background:var(--hover)}
-.list-item .thumb{width:44px;height:44px;border-radius:7px;flex:none;position:relative;overflow:hidden}
+.list-item .thumb{width:44px;height:44px;border-radius:7px;flex:none;position:relative;overflow:hidden;display:grid;place-items:center;color:rgba(255,255,255,.92);font-size:18px;font-weight:700}
 .list-item .thumb.round{border-radius:50%}
-.list-item .thumb .play-badge{
-  position:absolute;inset:0;display:grid;place-items:center;
-  background:rgba(0,0,0,.42);color:#fff;opacity:0;transition:.15s;
+.list-item .thumb .ov{
+  position:absolute;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.42);
+  color:#fff;opacity:0;transition:.15s;
 }
-.list-item:hover .thumb .play-badge{opacity:1}
-.list-item .thumb .play-badge .ic{width:18px;height:18px}
+.list-item:hover .thumb .ov{opacity:1}
+.list-item .thumb .ov .ic{width:18px;height:18px}
 .list-item .meta{min-width:0;flex:1}
 .list-item .meta b{font-size:13px;font-weight:600;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .list-item .meta span{font-size:11px;color:var(--t3);display:block;margin-top:3px}
-.list-item .count{font-family:var(--mono);font-size:11px;color:var(--t3)}
+.list-item .count{font-size:11px;color:var(--t3)}
 
-/* ---------- 详情页（歌手 / 专辑） ---------- */
-.detail-page{display:none}
-.detail-page.on{display:block}
+/* 详情页 */
 .detail-hero{
   position:relative;display:flex;align-items:flex-end;gap:26px;
-  min-height:200px;height:clamp(180px,26vh,236px);border-radius:16px;overflow:hidden;padding:clamp(16px,3vw,26px);
-  box-shadow:0 16px 40px rgba(0,0,0,.22);margin-bottom:28px;
+  height:208px;border-radius:16px;overflow:hidden;padding:26px;margin-bottom:28px;
 }
-.detail-hero::after{
-  content:"";position:absolute;inset:0;
-  background:linear-gradient(0deg,rgba(0,0,0,.55),rgba(0,0,0,.05));
-}
-.detail-cover{
-  position:relative;z-index:2;width:clamp(110px,18vw,176px);aspect-ratio:1;border-radius:12px;flex:none;
-  box-shadow:0 16px 40px rgba(0,0,0,.45);
-}
+.detail-hero::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,rgba(0,0,0,.55),rgba(0,0,0,.05))}
+.detail-cover{position:relative;z-index:2;width:176px;height:176px;border-radius:12px;flex:none;display:grid;place-items:center;color:#fff;font-size:48px;font-weight:700}
 .detail-cover.round{border-radius:50%}
 .detail-info{position:relative;z-index:2;color:#fff;min-width:0;flex:1;padding-bottom:6px}
-.detail-info .kind{font-size:10px;font-weight:700;letter-spacing:1.2px;opacity:.85;text-transform:uppercase}
-.detail-info h1{font-size:clamp(22px,3.4vw,34px);font-weight:800;letter-spacing:-1px;margin:8px 0 10px;line-height:1.1;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.detail-info .kind{font-size:10px;font-weight:700;opacity:.85}
+.detail-info h1{font-size:34px;font-weight:700;margin:8px 0 10px;line-height:1.1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .detail-info .stat{font-size:12px;opacity:.85}
 .detail-info .play-row{margin-top:18px;display:flex;gap:10px}
-.detail-info .dbtn{
-  height:38px;padding:0 20px;border-radius:99px;border:0;cursor:pointer;
-  font:inherit;font-size:12px;font-weight:700;display:flex;align-items:center;gap:8px;
-  background:#fff;color:#17121F;
+.dbtn{
+  height:38px;padding:0 20px;border-radius:99px;border:0;cursor:pointer;font:inherit;
+  font-size:12px;font-weight:700;display:inline-flex;align-items:center;gap:8px;background:#fff;color:#17121F;
 }
-.detail-info .dbtn.ghost{background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.35)}
-.detail-info .dbtn .ic{width:16px;height:16px}
+.dbtn.ghost{background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.35)}
+.dbtn .ic{width:16px;height:16px}
 .detail-section-title{font-size:17px;font-weight:700;margin-bottom:12px}
 
-/* ---------- 播放队列页 ---------- */
-.queue-table{display:flex;flex-direction:column}
+/* 队列页 */
 .queue-head,.queue-row{
   display:grid;grid-template-columns:26px 30px 38px minmax(0,2fr) minmax(0,1fr) 50px 26px;
   align-items:center;gap:12px;padding:0 12px;
 }
-.queue-head{height:32px;font-size:10px;color:var(--t3);border-bottom:1px solid var(--line)}
-.queue-head .r{text-align:right}
+.queue-head{height:32px;font-size:10px;font-weight:500;color:var(--t3);border-bottom:1px solid var(--line)}
 .queue-row{height:60px;border-radius:8px;position:relative;cursor:default;transition:background .12s}
 .queue-row:hover{background:var(--hover)}
 .queue-row.cur{background:var(--active)}
-.queue-row.cur::before{
-  content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);
-  width:3px;height:20px;border-radius:2px;background:var(--accent);
-}
+.queue-row.cur::before{content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);width:3px;height:20px;border-radius:2px;background:var(--accent)}
 .queue-row .drag{color:var(--t3);display:grid;place-items:center;cursor:grab}
 .queue-row .drag .ic{width:14px;height:14px}
-.queue-row .num{font-family:var(--mono);font-size:11px;color:var(--t3);text-align:center}
-.queue-row.cur .num{color:var(--accent)}
+.queue-row .num{font-size:11px;color:var(--t3);text-align:center;display:grid;place-items:center}
+.queue-row .num .ic{width:12px;height:12px;color:var(--accent);fill:currentColor;stroke:none}
 .queue-row .thumb{width:38px;height:38px;border-radius:6px;flex:none}
 .queue-row .info{min-width:0}
 .queue-row .info b{font-size:12px;font-weight:600;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .queue-row.cur .info b{color:var(--accent)}
 .queue-row .info span{font-size:11px;color:var(--t3);display:block;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .queue-row .cell{font-size:11px;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.queue-row .time{font-family:var(--mono);font-size:11px;color:var(--t3);text-align:right}
+.queue-row .time{font-size:11px;color:var(--t3);text-align:right}
 .queue-row .rm{opacity:0;color:var(--t3);cursor:pointer;display:grid;place-items:center}
 .queue-row:hover .rm{opacity:1}
 .queue-row .rm:hover{color:var(--t1)}
 .queue-row .rm .ic{width:15px;height:15px}
 
-/* ---------- 右下角播放队列小窗 ---------- */
-.qp-overlay{position:absolute;inset:0;z-index:14;display:none}
-.qp-overlay.show{display:block}
-.qp-panel{
-  position:absolute;right:22px;bottom:calc(116px + 14px);width:340px;max-height:60%;
-  display:flex;flex-direction:column;background:var(--panel);
-  border:1px solid var(--line-2);border-radius:14px;box-shadow:var(--shadow);
-  overflow:hidden;z-index:15;
+/* 歌单 */
+.pl-list-page{display:flex;flex-direction:column;gap:4px}
+.pl-row{
+  display:flex;align-items:center;gap:14px;height:62px;padding:0 12px;border-radius:8px;
+  cursor:pointer;transition:background .12s;
 }
-.qp-head{
-  display:flex;align-items:center;justify-content:space-between;
-  padding:14px 16px;border-bottom:1px solid var(--line);flex:none;
+.pl-row:hover{background:var(--hover)}
+.pl-tone{width:36px;height:36px;border-radius:8px;display:grid;place-items:center;color:#fff;flex:none}
+.pl-tone .ic{width:18px;height:18px}
+.pl-row .meta{min-width:0;flex:1}
+.pl-row .meta b{font-size:13px;font-weight:600;display:block}
+.pl-row .meta span{font-size:11px;color:var(--t3);display:block;margin-top:2px}
+.pl-row .del{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;color:var(--t3);opacity:0;transition:.12s}
+.pl-row:hover .del{opacity:1}
+.pl-row .del:hover{background:var(--hover);color:var(--t1)}
+.pl-row .del .ic{width:15px;height:15px}
+.pl-head{display:flex;align-items:center;gap:12px}
+.pl-bar{width:4px;height:24px;border-radius:2px;flex:none}
+.detail-actions{display:flex;gap:8px;align-items:center}
+.filter-input{
+  width:200px;height:26px;border-radius:8px;border:1px solid var(--line);background:var(--panel);
+  color:var(--t1);font:inherit;font-size:12px;padding:0 10px;outline:none;margin-top:6px;
 }
-.qp-head b{font-size:13px;font-weight:700}
-.qp-head .sub{font-size:11px;color:var(--t3);margin-left:8px;font-weight:400}
-.qp-head .x{width:26px;height:26px;border-radius:7px;border:0;background:transparent;color:var(--t3);cursor:pointer;display:grid;place-items:center}
-.qp-head .x:hover{background:var(--hover);color:var(--t1)}
-.qp-head .x .ic{width:15px;height:15px}
-.qp-list{overflow-y:auto;padding:6px;scrollbar-width:thin}
-.qp-item{display:flex;align-items:center;gap:10px;height:52px;padding:0 10px;border-radius:8px;cursor:default}
-.qp-item:hover{background:var(--hover)}
-.qp-item.cur{background:var(--active)}
-.qp-item .thumb{width:36px;height:36px;border-radius:5px;flex:none}
-.qp-item .meta{min-width:0;flex:1}
-.qp-item .meta b{font-size:12px;font-weight:600;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.qp-item.cur .meta b{color:var(--accent)}
-.qp-item .meta span{font-size:10px;color:var(--t3);display:block;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.qp-item .t{font-family:var(--mono);font-size:10px;color:var(--t3)}
+.filter-input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.filter-input::placeholder{color:var(--t3)}
 
-/* ---------- 播放栏 ---------- */
+/* 播放栏 */
 .playbar{
-  position:relative;display:grid;
+  position:relative;height:104px;flex:none;display:grid;
   grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,1fr);
   align-items:center;gap:clamp(12px,2vw,28px);padding:0 clamp(14px,2.5vw,30px);
   background:var(--panel);border-top:1px solid var(--line);z-index:5;
 }
 .bar-left{display:flex;align-items:center;gap:14px;min-width:0}
-.bar-cover{width:60px;height:60px;border-radius:8px;flex:none;cursor:pointer;background:linear-gradient(145deg,#E2794F,#7A2E1A)}
+.bar-cover{width:60px;height:60px;border-radius:8px;flex:none;cursor:pointer;background:linear-gradient(145deg,#E0794E,#742A18)}
 .bar-info{min-width:0;flex:1}
 .bar-info b{font-size:13px;font-weight:600;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bar-info span{font-size:11px;color:var(--t3);display:block;margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ib{
-  width:30px;height:30px;border:0;border-radius:8px;background:transparent;
-  color:var(--t3);cursor:pointer;display:grid;place-items:center;flex:none;
-}
-.ib:hover{background:var(--hover);color:var(--t1)}
-.ib > .ic{width:16px;height:16px}
-.ib.on{color:var(--accent)}
+.bar-info span{font-size:11px;color:var(--t3);display:block;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ctr{display:flex;flex-direction:column;align-items:center;gap:9px;min-width:0}
 .ctr .buttons{display:flex;align-items:center;gap:24px}
-.ctr .tp{width:32px;height:32px;border:0;background:none;color:var(--t2);cursor:pointer;display:grid;place-items:center}
+.ctr .tp{width:32px;height:32px;border:0;background:none;color:var(--t2);cursor:pointer;display:grid;place-items:center;transition:.12s}
 .ctr .tp:hover{color:var(--t1)}
 .ctr .tp.on{color:var(--accent)}
 .ctr .tp > .ic{width:17px;height:17px}
 .ctr .play{
   width:46px;height:46px;border-radius:50%;border:0;cursor:pointer;
   background:linear-gradient(140deg,var(--accent),#9B6BFF);
-  color:#fff;display:grid;place-items:center;box-shadow:0 6px 18px rgba(124,92,255,.4);
+  color:#fff;display:grid;place-items:center;box-shadow:0 6px 18px rgba(124,92,255,.35);
 }
 .ctr .play > .ic{width:21px;height:21px}
 .pg-line{display:flex;align-items:center;gap:12px;width:100%;max-width:520px}
-.pg-line span{font-family:var(--mono);font-size:10px;color:var(--t3);width:34px}
+.pg-line span{font-size:10px;color:var(--t3);width:34px}
 .pg-line span.r{text-align:right}
 .pg-line .track{flex:1;height:3px;border-radius:2px;background:var(--line-2);position:relative;cursor:pointer}
 .pg-line .track .f{position:absolute;left:0;top:0;bottom:0;width:33%;background:var(--t1);border-radius:2px}
@@ -441,76 +387,93 @@ body{
 .vol .f{position:absolute;left:0;top:0;bottom:0;width:64%;background:var(--t2);border-radius:2px}
 .vol .k{position:absolute;left:64%;top:50%;transform:translate(-50%,-50%);width:9px;height:9px;border-radius:50%;background:var(--t1)}
 
-/* ---------- 沉浸页 ---------- */
-.imm{
-  position:absolute;inset:0;z-index:30;display:none;grid-template-columns:1fr 1fr;overflow:hidden;
-  background:var(--bg);
+/* 队列小窗 */
+.qp-overlay{position:absolute;inset:0;z-index:14;display:none}
+.qp-overlay.show{display:block}
+.qp-panel{
+  position:absolute;right:22px;bottom:calc(104px + 14px);width:340px;max-height:60%;
+  display:flex;flex-direction:column;background:var(--panel);
+  border:1px solid var(--line-2);border-radius:14px;box-shadow:var(--shadow);
+  overflow:hidden;z-index:15;
 }
+.qp-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--line);flex:none;height:54px}
+.qp-head b{font-size:13px;font-weight:700}
+.qp-head .sub{font-size:11px;color:var(--t3);margin-left:8px;font-weight:400}
+.qp-head .x{width:26px;height:26px;border-radius:7px;border:0;background:transparent;color:var(--t3);cursor:pointer;display:grid;place-items:center}
+.qp-head .x:hover{background:var(--hover);color:var(--t1)}
+.qp-head .x .ic{width:15px;height:15px}
+.qp-list{overflow-y:auto;padding:6px;scrollbar-width:thin}
+.qp-item{display:flex;align-items:center;gap:10px;height:52px;padding:0 10px;border-radius:8px;cursor:default;position:relative}
+.qp-item:hover{background:var(--hover)}
+.qp-item.cur{background:var(--active)}
+.qp-item.cur::before{content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);width:3px;height:20px;border-radius:2px;background:var(--accent)}
+.qp-item .thumb{width:36px;height:36px;border-radius:5px;flex:none}
+.qp-item .meta{min-width:0;flex:1}
+.qp-item .meta b{font-size:12px;font-weight:600;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qp-item.cur .meta b{color:var(--accent)}
+.qp-item .meta span{font-size:10px;color:var(--t3);display:block;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qp-item .t{font-size:10px;color:var(--t3)}
+.qp-item .rm{opacity:0;color:var(--t3);display:grid;place-items:center}
+.qp-item:hover .rm{opacity:1}
+.qp-item .rm .ic{width:14px;height:14px}
+
+/* 沉浸页 */
+.imm{position:absolute;inset:0;z-index:30;display:none;grid-template-columns:1fr 1fr;overflow:hidden;background:var(--bg)}
 .imm.show{display:grid}
-.imm-bg{
-  position:absolute;inset:-10%;filter:blur(52px) saturate(1.5) brightness(.62);
-  background:linear-gradient(135deg,#C06A44,#7A3A6A 45%,#36506E);
-}
+.imm-bg{position:absolute;inset:-8%;background:linear-gradient(135deg,#C06A44,#7A3A6A 45%,#36506E);filter:blur(40px) saturate(1.3) brightness(.62)}
 .imm-shade{position:absolute;inset:0;background:rgba(8,8,14,.5)}
-.imm-l{position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:20px;padding:30px}
-.imm-l .art{
-  width:min(240px,54%);aspect-ratio:1;border-radius:14px;
-  background:linear-gradient(145deg,#E2794F,#7A2E1A);
-  box-shadow:0 24px 60px rgba(0,0,0,.5);
-}
-.imm-l h2{font-size:21px;color:#fff}
-.imm-l p{font-size:12px;color:rgba(255,255,255,.65);margin-top:-12px}
-.imm-ctrl{display:flex;align-items:center;gap:28px;margin-top:4px}
-.imm-ctrl button{background:none;border:0;color:#fff;cursor:pointer}
-.imm-ctrl button > .ic{width:21px;height:21px}
-.imm-ctrl .big{width:52px;height:52px;border-radius:50%;background:#fff;color:#15121F;display:grid;place-items:center}
-.imm-ctrl .big i{font-size:23px}
-/* 沉浸页左侧进度条：播放键下方，等宽时间码 + 圆头轨道 */
-.imm-progress{display:flex;align-items:center;gap:10px;width:min(340px,72%);margin-top:2px}
-.imm-progress .t{font-family:var(--mono);font-size:10px;color:rgba(255,255,255,.7);width:30px;flex:none}
-.imm-progress .t.r{text-align:right}
-.imm-progress .track{
-  flex:1;height:3px;border-radius:99px;background:rgba(255,255,255,.28);
-  position:relative;cursor:pointer;
-}
-.imm-progress .track .f{position:absolute;left:0;top:0;bottom:0;width:28%;background:#fff;border-radius:99px}
-.imm-progress .track .k{
-  position:absolute;left:28%;top:50%;transform:translate(-50%,-50%);
-  width:9px;height:9px;border-radius:50%;background:#fff;opacity:0;transition:opacity .12s;
-  box-shadow:0 1px 4px rgba(0,0,0,.3);
-}
-.imm-progress .track:hover{height:5px}
-.imm-progress .track:hover .k{opacity:1}
-.imm-lyric{position:relative;display:flex;flex-direction:column;justify-content:center;gap:20px;padding:40px 12% 40px 4%}
-.imm-lyric div{font-size:14px;color:rgba(255,255,255,.42);transition:.2s}
-.imm-lyric div.nr{font-size:17px;color:rgba(255,255,255,.75)}
-.imm-lyric div.on{font-size:23px;font-weight:700;color:#fff}
+:root[data-theme="light"] .imm-shade{background:rgba(245,246,251,.72)}
 .imm-close{
   position:absolute;left:18px;top:16px;width:34px;height:34px;border-radius:50%;z-index:3;
   border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);
   color:#fff;cursor:pointer;display:grid;place-items:center;
 }
 .imm-close .ic{width:18px;height:18px}
-:root[data-theme="light"] .imm-bg{filter:blur(52px) saturate(1.3) brightness(.78)}
-:root[data-theme="light"] .imm-shade{background:rgba(245,246,251,.72)}
-:root[data-theme="light"] .imm-l h2,:root[data-theme="light"] .imm-lyric div.on{color:var(--t1)}
-:root[data-theme="light"] .imm-lyric div{color:rgba(30,32,44,.45)}
+.imm-mode{
+  position:absolute;right:18px;top:16px;width:70px;height:34px;border-radius:17px;z-index:3;
+  border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);
+  color:#fff;font:inherit;font-size:12px;font-weight:600;cursor:pointer;display:grid;place-items:center;
+}
+:root[data-theme="light"] .imm-close,:root[data-theme="light"] .imm-mode{color:var(--t2);border-color:rgba(20,22,32,.15);background:rgba(20,22,32,.05)}
+.imm-l{position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:20px;padding:30px}
+.imm-l .art{width:min(240px,54%);aspect-ratio:1;border-radius:14px;background:linear-gradient(145deg,#E0794E,#742A18);flex:none}
+.imm-l h2{font-size:21px;color:#fff;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:root[data-theme="light"] .imm-l h2{color:var(--t1)}
+.imm-l p{font-size:12px;color:rgba(255,255,255,.65);margin-top:-12px}
+:root[data-theme="light"] .imm-l p{color:var(--t3)}
+.imm-ctrl{display:flex;align-items:center;gap:28px;margin-top:4px}
+.imm-ctrl button{background:none;border:0;color:#fff;cursor:pointer;display:grid;place-items:center}
+:root[data-theme="light"] .imm-ctrl button:not(.big){color:var(--t1)}
+.imm-ctrl button > .ic{width:21px;height:21px}
+.imm-ctrl .big{width:52px;height:52px;border-radius:50%;background:#fff;color:#15121F}
+.imm-ctrl .big .ic{width:23px;height:23px}
+.imm-progress{display:flex;align-items:center;gap:10px;width:min(340px,72%);margin-top:2px}
+.imm-progress .t{font-size:10px;color:rgba(255,255,255,.7);width:30px;flex:none}
+.imm-progress .t.r{text-align:right}
 :root[data-theme="light"] .imm-progress .t{color:rgba(30,32,44,.7)}
+.imm-progress .track{flex:1;height:3px;border-radius:99px;background:rgba(255,255,255,.28);position:relative;cursor:pointer}
 :root[data-theme="light"] .imm-progress .track{background:rgba(30,32,44,.25)}
+.imm-progress .track .f{position:absolute;left:0;top:0;bottom:0;width:28%;background:#fff;border-radius:99px}
 :root[data-theme="light"] .imm-progress .track .f{background:var(--t1)}
+.imm-progress .track .k{position:absolute;left:28%;top:50%;transform:translate(-50%,-50%);width:9px;height:9px;border-radius:50%;background:#fff;opacity:0;transition:opacity .12s}
 :root[data-theme="light"] .imm-progress .track .k{background:var(--t1)}
+.imm-progress .track:hover{height:5px}
+.imm-progress .track:hover .k{opacity:1}
+.imm-lyric{position:relative;display:flex;flex-direction:column;justify-content:center;gap:18px;padding:40px 12% 40px 4%}
+.imm-lyric .line{font-size:14px;color:rgba(255,255,255,.42);transition:.2s}
+:root[data-theme="light"] .imm-lyric .line{color:rgba(30,32,44,.45)}
+.imm-lyric .line .sub{display:block;font-size:12px;margin-top:3px;color:rgba(255,255,255,.3)}
+:root[data-theme="light"] .imm-lyric .line .sub{color:rgba(30,32,44,.36)}
+.imm-lyric .line.nr{font-size:17px;color:rgba(255,255,255,.75)}
+.imm-lyric .line.on{font-size:23px;font-weight:700;color:#fff}
+:root[data-theme="light"] .imm-lyric .line.on{color:var(--t1)}
+.imm-lyric.hide-sub .line .sub{display:none}
 
-/* ---------- 设置页 ---------- */
-.settings{
-  position:absolute;inset:0;z-index:40;display:none;
-  background:var(--bg);
-}
-.settings.show{display:grid;grid-template-columns:clamp(160px,20%,220px) minmax(0,1fr)}
-.set-side{
-  border-right:1px solid var(--line);padding:26px 14px;display:flex;flex-direction:column;
-  background:var(--side);
-}
-.set-side h2{font-size:18px;font-weight:700;padding:0 12px 22px;letter-spacing:-.3px}
+/* 设置页 */
+.settings{position:absolute;inset:0;z-index:40;display:none;grid-template-columns:clamp(160px,20%,220px) minmax(0,1fr);background:var(--bg)}
+.settings.show{display:grid}
+.set-side{border-right:1px solid var(--line);padding:26px 14px;display:flex;flex-direction:column;background:var(--side)}
+.set-side h2{font-size:18px;font-weight:700;padding:0 12px 22px}
 .set-nav{
   height:38px;display:flex;align-items:center;gap:12px;padding:0 12px;width:100%;
   border:0;border-radius:9px;background:transparent;color:var(--t2);
@@ -520,82 +483,102 @@ body{
 .set-nav.on{background:var(--active);color:var(--t1);font-weight:600}
 .set-nav > .ic{width:17px;height:17px;color:var(--t3)}
 .set-nav.on > .ic{color:var(--accent)}
-.set-main{overflow-y:auto;padding:clamp(20px,3vw,34px) clamp(18px,3.5vw,40px) 48px;scrollbar-width:thin;min-width:0}
-.set-main h3{font-size:20px;font-weight:700;letter-spacing:-.3px}
-.set-main .lead{font-size:12px;color:var(--t3);margin-top:6px;margin-bottom:26px}
-.panel{
-  background:var(--panel);border:1px solid var(--line);border-radius:12px;
-  padding:20px 22px;margin-bottom:18px;max-width:760px;
-}
-.panel h4{font-size:13px;font-weight:600;margin-bottom:4px}
-.panel .pd{font-size:11px;color:var(--t3);margin-bottom:16px}
-.srow{
-  display:flex;align-items:center;justify-content:space-between;gap:24px;
-  padding:13px 0;border-top:1px solid var(--line);
-}
-.srow:first-of-type{border-top:0}
-.srow .k{font-size:12px;font-weight:500}
-.srow .d{font-size:11px;color:var(--t3);margin-top:3px}
-.switch{
-  width:40px;height:22px;border-radius:99px;background:var(--line-2);
-  position:relative;flex:none;cursor:pointer;transition:.18s var(--ease);
-}
-.switch::after{
-  content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;
-  background:#fff;transition:.18s var(--ease);box-shadow:0 1px 3px rgba(0,0,0,.25);
-}
-.switch.on{background:var(--accent)}
-.switch.on::after{transform:translateX(18px)}
-.seg{display:inline-flex;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:3px;gap:2px}
-.seg button{
-  height:26px;padding:0 14px;border:0;border-radius:6px;background:transparent;
-  color:var(--t2);font:inherit;font-size:11px;cursor:pointer;
-}
-.seg button.on{background:var(--accent);color:#fff;font-weight:600;box-shadow:0 2px 8px rgba(124,92,255,.3)}
-.slider{width:160px;accent-color:var(--accent)}
-.folder-row{
-  display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line);
-}
-.folder-row:first-of-type{border-top:0}
-.folder-row > .ic{width:20px;height:20px;color:var(--t3)}
-.folder-row .grow{flex:1;min-width:0}
-.folder-row .p{font-size:12px;display:block}
-.folder-row .n{font-size:11px;color:var(--t3);margin-top:2px;display:block}
-.tag{font-size:10px;padding:4px 9px;border-radius:99px;background:var(--panel-2);color:var(--t2)}
-.add-btn{
-  height:30px;padding:0 14px;border-radius:99px;border:0;cursor:pointer;
-  background:var(--accent);color:#fff;font:inherit;font-size:11px;font-weight:600;
-  display:flex;align-items:center;gap:6px;
-}
-.add-btn > .ic{width:14px;height:14px}
 .set-close{
   position:absolute;right:22px;top:22px;width:32px;height:32px;border-radius:50%;
   border:1px solid var(--line-2);background:var(--panel);color:var(--t2);
   cursor:pointer;display:grid;place-items:center;z-index:2;
 }
-.set-close:hover{color:var(--t1);background:var(--hover)}
+.set-close:hover{background:var(--hover);color:var(--t1)}
 .set-close > .ic{width:16px;height:16px}
-.set-page{display:none}
+.set-main{overflow-y:auto;padding:34px 40px 48px;scrollbar-width:thin;min-width:0}
+.set-page{display:none;max-width:760px}
 .set-page.on{display:block}
+.set-page > h3{font-size:20px;font-weight:700}
+.set-main .lead{font-size:12px;color:var(--t3);margin-top:6px;margin-bottom:26px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin-bottom:18px}
+.panel h4{font-size:13px;font-weight:600;margin-bottom:14px}
+.srow{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:13px 0;border-top:1px solid var(--line)}
+.srow:first-of-type{border-top:0}
+.srow.no-first{border-top:0}
+.srow .k{font-size:12px;font-weight:500}
+.srow .d{font-size:11px;color:var(--t3);margin-top:3px}
+.switch{width:40px;height:22px;border-radius:99px;background:var(--line-2);position:relative;flex:none;cursor:pointer;transition:.18s var(--ease)}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.18s var(--ease);box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.switch.on{background:var(--accent)}
+.switch.on::after{transform:translateX(18px)}
+.seg{display:inline-flex;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:3px;gap:2px}
+.seg button{height:26px;padding:0 14px;border:0;border-radius:6px;background:transparent;color:var(--t2);font:inherit;font-size:11px;cursor:pointer}
+.seg button.on{background:var(--accent);color:#fff;font-weight:600}
 .swatches{display:flex;gap:10px;align-items:center}
-.swatches i{
-  width:22px;height:22px;border-radius:50%;display:block;cursor:pointer;
-  box-shadow:0 0 0 0 transparent;transition:.15s;
-}
+.swatches i{width:22px;height:22px;border-radius:50%;display:block;cursor:pointer}
 .swatches i.on{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--t2)}
-
-/* ---------- 响应式：窗口缩小时布局不乱 ---------- */
-@media (max-width:900px){
-  .artist-grid{grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}
-  .album-grid{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}
-  .hero-cover{width:104px;height:104px}
-  .hero-txt h3{font-size:20px}
+.folder-row{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line)}
+.folder-row:first-of-type{border-top:0}
+.folder-row > .ic{width:20px;height:20px;color:var(--t3)}
+.folder-row .grow{flex:1;min-width:0}
+.folder-row .p{font-size:12px;display:block}
+.folder-row .n{font-size:11px;color:var(--t3);margin-top:2px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folder-row .x{width:26px;height:26px;border-radius:8px;border:0;background:transparent;color:var(--t3);cursor:pointer;display:grid;place-items:center}
+.folder-row .x:hover{background:var(--hover);color:var(--t1)}
+.folder-row .x .ic{width:15px;height:15px}
+.add-btn{
+  height:30px;padding:0 14px;border-radius:99px;border:0;cursor:pointer;
+  background:var(--accent);color:#fff;font:inherit;font-size:11px;font-weight:600;
+  display:inline-flex;align-items:center;gap:6px;
 }
-@media (max-width:700px){
-  .app{grid-template-columns:minmax(0,1fr)}
+.add-btn .ic{width:14px;height:14px}
+.add-btn.sub{background:var(--panel-2);color:var(--t1);font-weight:500}
+.tag{font-size:10px;padding:4px 9px;border-radius:99px;background:var(--panel-2);color:var(--t2);flex:none}
+.tag.acc{background:var(--accent-soft);color:var(--accent)}
+.panel-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.panel-head h4{margin:0}
+.about-brand{display:flex;align-items:center;gap:14px;margin-bottom:16px}
+.about-brand .logo{width:46px;height:46px;border-radius:12px;display:grid;place-items:center;background:linear-gradient(140deg,var(--accent),var(--accent-2));color:#fff}
+.about-brand .logo .ic{width:22px;height:22px}
+.about-brand .t{font-size:16px;font-weight:700}
+.about-brand .s{font-size:11px;color:var(--t3);margin-top:2px}
+.tag-row{display:flex;align-items:center;justify-content:space-between;padding:13px 0;border-top:1px solid var(--line)}
+.tag-row:first-of-type{border-top:0}
+.tag-row .k{font-size:12px;font-weight:500}
+.tag-row .d{font-size:11px;color:var(--t3);margin-top:3px}
+.stat-line{font-size:12px;color:var(--t2)}
+
+/* 右键菜单 / 确认框 / Toast */
+.ctx-menu{
+  position:absolute;z-index:60;min-width:208px;padding:6px;border-radius:10px;
+  background:var(--panel);border:1px solid var(--line-2);box-shadow:var(--shadow);display:none;
+}
+.ctx-menu.show{display:block}
+.ctx-menu button{
+  width:100%;height:34px;border:0;border-radius:8px;background:transparent;color:var(--t2);
+  font:inherit;font-size:11px;text-align:left;padding:0 10px;cursor:pointer;display:block;
+}
+.ctx-menu button:hover{background:var(--hover);color:var(--t1)}
+.modal{position:absolute;inset:0;z-index:70;display:none;background:rgba(0,0,0,.44);place-items:center}
+.modal.show{display:grid}
+.modal-card{width:420px;background:var(--panel);border-radius:14px;padding:20px;box-shadow:var(--shadow)}
+.modal-card h3{font-size:16px;font-weight:700}
+.modal-card p{font-size:11px;color:var(--t3);margin-top:6px;line-height:1.7}
+.modal-check{display:flex;align-items:center;gap:8px;margin-top:18px;font-size:11px;color:var(--t2)}
+.modal-check i{width:18px;height:18px;border:1px solid var(--line-2);border-radius:4px;display:inline-block}
+.modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+.modal-actions button{height:36px;padding:0 18px;border-radius:99px;border:0;font:inherit;font-size:11px;font-weight:600;cursor:pointer}
+.modal-actions .ghost{background:transparent;border:1px solid var(--line-2);color:var(--t2)}
+.modal-actions .pri{background:var(--accent);color:#fff}
+.toast{
+  position:absolute;left:50%;bottom:calc(104px + 18px);transform:translateX(-50%);z-index:80;
+  min-width:80px;height:36px;padding:0 16px;border-radius:12px;background:var(--panel);
+  border:1px solid var(--line-2);box-shadow:var(--shadow);display:none;align-items:center;justify-content:center;
+  font-size:12px;font-weight:500;color:var(--t1);
+}
+.toast.show{display:flex}
+.imm .toast{bottom:calc(104px + 18px)}
+
+/* 响应式 */
+@media (max-width:760px){
   .side{display:none}
+  .app{grid-template-columns:minmax(0,1fr)}
   .topbar{padding:0 16px;gap:8px}
-  .search{min-width:80px}
   .scroller{padding:20px 16px 32px}
   .playbar{grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:0 14px}
   .ctr{flex-direction:row;gap:14px}
@@ -603,33 +586,19 @@ body{
   .bar-right .vol,.bar-right > .ib:first-child{display:none}
   .settings.show{grid-template-columns:minmax(0,1fr)}
   .set-side{display:none}
-  /* 表格在窄屏下折叠“专辑”列 */
-  .thead,.trow{grid-template-columns:30px minmax(0,1fr) minmax(0,0.8fr) 44px;gap:8px}
-  .thead > div:nth-child(4),.trow > div:nth-child(4){display:none}
+  .set-main{padding:24px 18px 40px}
   .imm{grid-template-columns:1fr;overflow-y:auto}
-  .imm-lyric{padding:20px 8% 40px}
-}
-@media (max-width:520px){
-  .hello{font-size:19px}
-  .view-title{font-size:19px}
-  .detail-info h1{font-size:22px}
-  .hero{height:150px;padding:0 18px}
-  .hero-cover{display:none}
-  .bar-info span{display:none}
-  .ctr .buttons{gap:12px}
 }
 </style>
 </head>
 <body>
 
-<!-- 内联 SVG 图标库：不依赖系统图标字体，跨平台可显示 -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <symbol id="i-disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.4"/><path d="M12 3v6M12 15v6"/></symbol>
 <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/></symbol>
 <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 19a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-7.4a2 2 0 0 1-1.7-.9L9.6 4.4A2 2 0 0 0 8 3.5H4a2 2 0 0 0-2 2V17a2 2 0 0 0 2 2Z"/></symbol>
-<symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
-<symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0"/></symbol>
 <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-6h4v6"/></symbol>
+<symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0"/></symbol>
 <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.8v14.4L19.5 12Z"/></symbol>
 <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="4.5" width="3.8" height="15" rx="1"/><rect x="13.7" y="4.5" width="3.8" height="15" rx="1"/></symbol>
 <symbol id="i-prev" viewBox="0 0 24 24"><path d="M18.5 5v14L7.5 12Z"/><path d="M5 5v14"/></symbol>
@@ -647,7 +616,7 @@ body{
 <symbol id="i-drag" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.3"/><circle cx="15" cy="6" r="1.3"/><circle cx="9" cy="12" r="1.3"/><circle cx="15" cy="12" r="1.3"/><circle cx="9" cy="18" r="1.3"/><circle cx="15" cy="18" r="1.3"/></symbol>
 <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M4.5 4.5l1.7 1.7M17.8 17.8l1.7 1.7M2.8 12h2.4M18.8 12h2.4M4.5 19.5l1.7-1.7M17.8 6.2l1.7-1.7"/><circle cx="12" cy="12" r="7.6" stroke-dasharray="3.2 2.4"/></symbol>
 <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
-<symbol id="i-max" viewBox="0 0 24 24"><rect x="4.5" y="4.5" width="15" height="15" rx="1.8" stroke-width="2"/><path d="M9 12h6" stroke-width="2"/></symbol>
+<symbol id="i-max" viewBox="0 0 24 24"><rect x="4.5" y="4.5" width="15" height="15" rx="1.8" stroke-width="2"/></symbol>
 <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
 <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 12h2.5M8 6.5v11M12.5 3.5v17M17 8v8M20.5 12H19"/></symbol>
 <symbol id="i-playlist" viewBox="0 0 24 24"><path d="M4 6h11M4 11h11M4 16h7"/><path d="M18 5.5v10"/><circle cx="16.4" cy="15.8" r="2.2"/></symbol>
@@ -657,17 +626,18 @@ body{
 <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 1 9-9c0 2-1.6 2.6-3 2.6h-1.4a2 2 0 0 0-1.5 3.3A1.8 1.8 0 0 1 12 21Z"/><circle cx="7.5" cy="12" r="1"/><circle cx="9.5" cy="8" r="1"/><circle cx="14" cy="7.5" r="1"/></symbol>
 <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
 <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13M10 11v6M14 11v6"/></symbol>
+<symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
 </defs></svg>
 
 <div class="hint">
   <b>RustPlayer · Modern Concept</b>
-  <span class="pill">主流审美</span>
-  <span class="pill">全部效果 GDI/GDI+ 可自绘</span>
-  <span>渐变 · 玻璃感卡片 · 强调色 · 沉浸歌词</span>
-  <button class="mini pri" id="immBtn">沉浸页</button>
+  <span class="pill">与实际软件同步</span>
+  <span class="pill">GDI / GDI+ 可自绘</span>
+  <span>微软雅黑 · 系统图标字体 · 深/浅主题 · 强调色</span>
 </div>
 
-<div class="app">
+<div class="app" id="app">
 
   <!-- 侧栏 -->
   <aside class="side">
@@ -684,15 +654,9 @@ body{
 
     <button class="navgroup fold-head" data-fold="playlists">
       <svg class="ic"><use href="#i-chevdown"/></svg><span>歌单列表</span>
+      <span class="plus" id="newPlBtn" title="新建歌单"><svg class="ic"><use href="#i-add"/></svg></span>
     </button>
-    <div class="pl-list" data-list="playlists">
-      <div class="pl"><span class="nm">深夜驾驶</span></div>
-      <div class="pl"><span class="nm">专注编码</span></div>
-      <div class="pl"><span class="nm">雨天散步</span></div>
-      <div class="pl"><span class="nm">周末循环</span></div>
-      <div class="pl"><span class="nm">通勤路上</span></div>
-      <div class="pl"><span class="nm">夜读 BGM</span></div>
-    </div>
+    <div class="pl-list" data-list="playlists" id="sidePlaylists"></div>
 
     <button class="navgroup fold-head" data-fold="folders">
       <svg class="ic"><use href="#i-chevdown"/></svg><span>文件夹</span>
@@ -702,7 +666,6 @@ body{
       <div class="pl"><svg class="ic"><use href="#i-folder"/></svg><span class="nm">D:\Music\FLAC</span><span class="n">186</span></div>
       <div class="pl"><svg class="ic"><use href="#i-folder"/></svg><span class="nm">E:\Albums</span><span class="n">98</span></div>
     </div>
-
   </aside>
 
   <!-- 主区 -->
@@ -712,157 +675,219 @@ body{
       <button class="rnd" id="navBack" title="返回"><svg class="ic"><use href="#i-chevleft"/></svg></button>
       <button class="rnd" id="navForward" title="前进"><svg class="ic"><use href="#i-chevright"/></svg></button>
       <label class="search">
-        <svg class="ic"><use href="#i-search"/></svg><input placeholder="搜索歌曲、歌手、专辑或歌单" />
+        <svg class="ic"><use href="#i-search"/></svg>
+        <input id="searchInput" placeholder="搜索歌曲、歌手、专辑或歌单" />
       </label>
       <div class="top-right">
         <button class="ib" id="themeBtn" title="切换浅色 / 深色"><svg class="ic"><use href="#i-moon"/></svg></button>
         <button class="ib" id="setOpen" title="设置"><svg class="ic"><use href="#i-gear"/></svg></button>
         <span class="winsep"></span>
-        <button class="ib" title="最小化"><svg class="ic"><use href="#i-min"/></svg></button>
-        <button class="ib" title="最大化"><svg class="ic"><use href="#i-max"/></svg></button>
-        <button class="ib win-close" title="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+        <button class="ib" id="winMin" title="最小化"><svg class="ic"><use href="#i-min"/></svg></button>
+        <button class="ib" id="winMax" title="最大化"><svg class="ic"><use href="#i-max"/></svg></button>
+        <button class="ib win-close" id="winClose" title="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
       </div>
     </header>
 
-    <div class="scroller">
-    <div class="view-page on" data-view="home">
-      <div class="hello">晚上好，Han <span>为你准备了 324 首歌</span></div>
+    <div class="scroller" id="scroller">
 
-      <div class="hero">
-        <div class="hero-txt">
-          <span class="tag"><svg class="ic fill"><use href="#i-play"/></svg>继续收听</span>
-          <h3>Alone Again(Explicit)</h3>
-          <p>The Weeknd · After Hours (Deluxe)</p>
-          <div class="row">
-            <button class="btn" id="heroPlay"><svg class="ic fill"><use href="#i-pause"/></svg><span>暂停</span></button>
-            <button class="btn ghost"><svg class="ic"><use href="#i-disc"/></svg>查看专辑</button>
+      <!-- 首页 -->
+      <div class="view-page on" data-view="home">
+        <div class="hello">晚上好，Han <span id="helloMeta">为你准备了 12 首歌</span></div>
+        <div class="hero">
+          <div class="hero-txt">
+            <span class="tag"><svg class="ic fill"><use href="#i-play"/></svg>继续收听</span>
+            <h3 id="heroTitle">Alone Again (Explicit)</h3>
+            <p id="heroSub">The Weeknd · After Hours (Deluxe)</p>
+            <div class="row">
+              <button class="btn" id="heroPlay"><svg class="ic fill"><use href="#i-pause"/></svg><span>暂停</span></button>
+              <button class="btn ghost"><svg class="ic"><use href="#i-disc"/></svg>查看专辑</button>
+            </div>
+          </div>
+          <div class="hero-cover" id="heroCover"></div>
+        </div>
+        <div class="sectionhead"><h2>全部歌曲</h2><a id="homeCount">12 首</a></div>
+        <div class="table">
+          <div class="thead"><div class="c">#</div><div>歌曲</div><div>歌手</div><div>专辑</div><div class="r">时长</div></div>
+          <div id="homeRows"></div>
+        </div>
+      </div>
+
+      <!-- 歌手页 -->
+      <div class="view-page" data-view="artists">
+        <div class="view-title">歌手 <span id="artistCountMeta">10 位</span></div>
+        <div class="view-lead">浏览你的音乐库，按歌手发现熟悉的声音。</div>
+        <div class="subhead">
+          <h3>全部歌手</h3>
+          <div class="view-tools">
+            <button class="tool-btn on" data-mode="grid" data-target="artists"><svg class="ic"><use href="#i-grid"/></svg>网格</button>
+            <button class="tool-btn" data-mode="list" data-target="artists"><svg class="ic"><use href="#i-list"/></svg>列表</button>
           </div>
         </div>
-        <div class="hero-cover"></div>
-      </div>
-
-      <div class="sectionhead"><h2>全部歌曲</h2><a>324 首</a></div>
-      <div class="table">
-        <div class="thead"><div class="c">#</div><div>歌曲</div><div>歌手</div><div>专辑</div><div class="r">时长</div></div>
-        <div id="trackRows"></div>
-      </div>
-    </div>
-
-    <!-- 歌手页 -->
-    <div class="view-page" data-view="artists">
-      <div class="view-title">歌手 <span>42 位</span></div>
-      <div class="view-lead">浏览你的音乐库，按歌手发现熟悉的声音。</div>
-      <div class="subhead">
-        <h3>全部歌手</h3>
-        <div class="view-tools">
-          <button class="tool-btn on" data-mode="grid" data-target="artists"><svg class="ic"><use href="#i-grid"/></svg>网格</button>
-          <button class="tool-btn" data-mode="list" data-target="artists"><svg class="ic"><use href="#i-list"/></svg>列表</button>
+        <div class="view-tools" style="margin:8px 0 6px">
+          <button class="tool-btn on">全部</button><button class="tool-btn">无损</button><button class="tool-btn">有封面</button>
+          <span style="width:12px"></span>
+          <button class="tool-btn on">按名称</button><button class="tool-btn">按曲目数</button>
         </div>
+        <div class="artist-grid" id="artistGrid"></div>
+        <div class="artist-list" id="artistList"></div>
       </div>
-      <div class="artist-grid" id="artistGrid"></div>
-      <div class="artist-list" id="artistList"></div>
-    </div>
 
-    <!-- 专辑页 -->
-    <div class="view-page" data-view="albums">
-      <div class="view-title">专辑 <span>188 张</span></div>
-      <div class="view-lead">按专辑整理你的收藏，点封面即可播放。</div>
-      <div class="subhead">
-        <h3>全部专辑</h3>
-        <div class="view-tools">
-          <button class="tool-btn on" data-mode="grid" data-target="albums"><svg class="ic"><use href="#i-grid"/></svg>网格</button>
-          <button class="tool-btn" data-mode="list" data-target="albums"><svg class="ic"><use href="#i-list"/></svg>列表</button>
-        </div>
-      </div>
-      <div class="album-grid" id="albumGrid"></div>
-      <div class="album-list" id="albumList"></div>
-    </div>
-
-    <!-- 播放队列页 -->
-    <div class="view-page" data-view="queue">
-      <div class="view-title">播放队列 <span id="queuePageStat">7 首 · 剩余 29 分钟</span></div>
-      <div class="view-lead">当前待播列表，拖拽即可调整顺序。</div>
-      <div class="subhead">
-        <h3>待播放</h3>
-        <div class="view-tools">
-          <button class="tool-btn" id="queueClear"><svg class="ic"><use href="#i-close"/></svg>清空</button>
-          <button class="tool-btn" id="queueSave"><svg class="ic"><use href="#i-add"/></svg>保存为歌单</button>
-        </div>
-      </div>
-      <div class="queue-table" id="queueRows"></div>
-    </div>
-
-    <!-- 歌手详情页 -->
-    <div class="view-page detail-page" data-view="artistDetail">
-      <div class="detail-hero" id="artistHero">
-        <div class="detail-cover round" id="artistDetailCover"></div>
-        <div class="detail-info">
-          <div class="kind">歌手</div>
-          <h1 id="artistDetailName">—</h1>
-          <div class="stat" id="artistDetailStat">—</div>
-          <div class="play-row">
-            <button class="dbtn"><svg class="ic fill"><use href="#i-play"/></svg>播放全部</button>
-            <button class="dbtn ghost"><svg class="ic"><use href="#i-add"/></svg>加入歌单</button>
+      <!-- 专辑页 -->
+      <div class="view-page" data-view="albums">
+        <div class="view-title">专辑 <span id="albumCountMeta">10 张</span></div>
+        <div class="view-lead">按专辑整理你的收藏，点封面即可播放。</div>
+        <div class="subhead">
+          <h3>全部专辑</h3>
+          <div class="view-tools">
+            <button class="tool-btn on" data-mode="grid" data-target="albums"><svg class="ic"><use href="#i-grid"/></svg>网格</button>
+            <button class="tool-btn" data-mode="list" data-target="albums"><svg class="ic"><use href="#i-list"/></svg>列表</button>
           </div>
         </div>
+        <div class="view-tools" style="margin:8px 0 6px">
+          <button class="tool-btn on">全部</button><button class="tool-btn">无损</button><button class="tool-btn">有封面</button>
+          <span style="width:12px"></span>
+          <button class="tool-btn on">按名称</button><button class="tool-btn">按曲目数</button>
+        </div>
+        <div class="album-grid" id="albumGrid"></div>
+        <div class="album-list" id="albumList"></div>
       </div>
-      <div class="detail-section-title">热门歌曲</div>
-      <div class="table">
-        <div class="thead"><div class="c">#</div><div>歌曲</div><div>歌手</div><div>专辑</div><div class="r">时长</div></div>
-        <div id="artistDetailRows"></div>
-      </div>
-    </div>
 
-    <!-- 专辑详情页 -->
-    <div class="view-page detail-page" data-view="albumDetail">
-      <div class="detail-hero" id="albumHero">
-        <div class="detail-cover" id="albumDetailCover"></div>
-        <div class="detail-info">
-          <div class="kind">专辑</div>
-          <h1 id="albumDetailName">—</h1>
-          <div class="stat" id="albumDetailStat">—</div>
-          <div class="play-row">
-            <button class="dbtn"><svg class="ic fill"><use href="#i-play"/></svg>播放全部</button>
-            <button class="dbtn ghost"><svg class="ic"><use href="#i-add"/></svg>加入歌单</button>
+      <!-- 队列页 -->
+      <div class="view-page" data-view="queue">
+        <div class="view-title">播放队列 <span id="queuePageStat">7 首 · 剩余 29 分 10 秒</span></div>
+        <div class="view-lead">当前待播列表，拖拽即可调整顺序。</div>
+        <div class="subhead">
+          <h3>待播放</h3>
+          <div class="view-tools">
+            <button class="tool-btn" id="queueClear"><svg class="ic"><use href="#i-close"/></svg>清空</button>
+            <button class="tool-btn" id="queueSave"><svg class="ic"><use href="#i-add"/></svg>保存为歌单</button>
           </div>
         </div>
+        <div id="queueRows"></div>
       </div>
-      <div class="detail-section-title">专辑曲目</div>
-      <div class="table">
-        <div class="thead"><div class="c">#</div><div>歌曲</div><div>歌手</div><div>专辑</div><div class="r">时长</div></div>
-        <div id="albumDetailRows"></div>
+
+      <!-- 歌手详情 -->
+      <div class="view-page" data-view="artistDetail">
+        <div class="detail-hero" id="artistHero">
+          <div class="detail-cover round" id="artistDetailCover"></div>
+          <div class="detail-info">
+            <div class="kind">歌手</div>
+            <h1 id="artistDetailName">—</h1>
+            <div class="stat" id="artistDetailStat">—</div>
+            <div class="play-row">
+              <button class="dbtn"><svg class="ic fill"><use href="#i-play"/></svg>播放全部</button>
+              <button class="dbtn ghost"><svg class="ic"><use href="#i-add"/></svg>加入歌单</button>
+            </div>
+          </div>
+        </div>
+        <div class="detail-section-title">热门歌曲</div>
+        <div class="table">
+          <div class="thead"><div class="c">#</div><div>歌曲</div><div>歌手</div><div>专辑</div><div class="r">时长</div></div>
+          <div id="artistDetailRows"></div>
+        </div>
       </div>
-    </div>
+
+      <!-- 专辑详情 -->
+      <div class="view-page" data-view="albumDetail">
+        <div class="detail-hero" id="albumHero">
+          <div class="detail-cover" id="albumDetailCover"></div>
+          <div class="detail-info">
+            <div class="kind">专辑</div>
+            <h1 id="albumDetailName">—</h1>
+            <div class="stat" id="albumDetailStat">—</div>
+            <div class="play-row">
+              <button class="dbtn"><svg class="ic fill"><use href="#i-play"/></svg>播放全部</button>
+              <button class="dbtn ghost"><svg class="ic"><use href="#i-add"/></svg>加入歌单</button>
+            </div>
+          </div>
+        </div>
+        <div class="detail-section-title">专辑曲目</div>
+        <div class="table">
+          <div class="thead"><div class="c">#</div><div>歌曲</div><div>歌手</div><div>专辑</div><div class="r">时长</div></div>
+          <div id="albumDetailRows"></div>
+        </div>
+      </div>
+
+      <!-- 歌单总览 -->
+      <div class="view-page" data-view="playlists">
+        <div class="view-title">歌单 <span id="plMeta">5 个歌单</span></div>
+        <div style="display:flex;justify-content:flex-end;margin-top:-30px;margin-bottom:14px">
+          <button class="add-btn" id="newPlBtn2"><svg class="ic"><use href="#i-add"/></svg>新建歌单</button>
+        </div>
+        <div class="pl-list-page" id="plRows"></div>
+      </div>
+
+      <!-- 歌单详情 -->
+      <div class="view-page" data-view="playlistDetail">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px">
+          <div style="min-width:0">
+            <div class="pl-head">
+              <span class="pl-bar" id="plDetailBar"></span>
+              <div class="view-title" id="plDetailName" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">歌单</div>
+            </div>
+            <div class="view-lead" id="plDetailStat">0 首 · 总时长 0 分 0 秒</div>
+            <input class="filter-input" id="plFilter" placeholder="筛选当前歌单" />
+          </div>
+          <div class="detail-actions" style="padding-top:16px;flex:none">
+            <button class="btn" style="height:30px;padding:0 13px;border-radius:99px;font-size:11px;font-weight:400;color:var(--t2);border:0;background:var(--panel-2)">重命名</button>
+            <button class="btn" style="height:30px;padding:0 13px;border-radius:99px;font-size:11px;font-weight:400;color:var(--t2);border:0;background:var(--panel-2)">添加歌曲</button>
+            <button class="btn" style="height:30px;padding:0 13px;border-radius:99px;font-size:11px;font-weight:400;color:var(--t2);border:0;background:var(--panel-2)">随机播放</button>
+            <button class="btn" style="height:30px;padding:0 13px;border-radius:99px;font-size:11px;font-weight:700;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff;border:0">播放全部</button>
+          </div>
+        </div>
+        <div class="table" style="margin-top:18px">
+          <div class="thead"><div class="c">#</div><div>歌曲</div><div>歌手</div><div>专辑</div><div class="r">时长</div></div>
+          <div id="plDetailRows"></div>
+        </div>
+      </div>
+
+      <!-- 搜索结果 -->
+      <div class="view-page" data-view="search">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px">
+          <div>
+            <div class="view-title" id="searchTitle">“—” 的搜索结果</div>
+            <div class="view-lead" id="searchLead">0 个结果 · 跨全部文件夹</div>
+          </div>
+          <button class="btn" style="height:34px;padding:0 16px;border-radius:99px;font-size:12px;font-weight:700;background:var(--accent);color:#fff;border:0">播放全部</button>
+        </div>
+        <div class="table" style="margin-top:18px">
+          <div class="thead"><div class="c">#</div><div>歌曲</div><div>歌手</div><div>专辑</div><div class="r">时长</div></div>
+          <div id="searchRows"></div>
+        </div>
+      </div>
+
     </div>
 
     <!-- 播放栏 -->
     <footer class="playbar">
       <div class="bar-left">
         <div class="bar-cover" id="barCover"></div>
-        <div class="bar-info"><b>Alone Again(Explicit)</b><span>The Weeknd · After Hours</span></div>
+        <div class="bar-info"><b id="barTitle">Alone Again (Explicit)</b><span id="barSub">The Weeknd · After Hours (Deluxe)</span></div>
       </div>
       <div class="ctr">
         <div class="buttons">
-          <button class="tp on" id="modeBtn" title="列表循环（点击切换）"><svg class="ic"><use href="#i-repeat"/></svg></button>
-          <button class="tp"><svg class="ic fill"><use href="#i-prev"/></svg></button>
-          <button class="play" id="playBtn"><svg class="ic fill"><use href="#i-pause"/></svg></button>
-          <button class="tp"><svg class="ic fill"><use href="#i-next"/></svg></button>
+          <button class="tp on" id="modeBtn" title="切换播放模式"><svg class="ic"><use href="#i-repeat"/></svg></button>
+          <button class="tp" title="上一首"><svg class="ic fill"><use href="#i-prev"/></svg></button>
+          <button class="play" id="playBtn" title="播放 / 暂停"><svg class="ic fill"><use href="#i-pause"/></svg></button>
+          <button class="tp" title="下一首"><svg class="ic fill"><use href="#i-next"/></svg></button>
         </div>
         <div class="pg-line">
-          <span>1:12</span><div class="track"><div class="f"></div><div class="k"></div></div><span class="r">4:10</span>
+          <span id="timeCur">1:12</span>
+          <div class="track" id="mainTrack"><div class="f"></div><div class="k"></div></div>
+          <span class="r" id="timeDur">4:10</span>
         </div>
       </div>
       <div class="bar-right">
-        <button class="ib"><svg class="ic"><use href="#i-volume"/></svg></button>
-        <div class="vol"><div class="f"></div><div class="k"></div></div>
+        <button class="ib" id="volBtn" title="音量"><svg class="ic"><use href="#i-volume"/></svg></button>
+        <div class="vol" id="volTrack"><div class="f" id="volFill"></div><div class="k" id="volKnob"></div></div>
         <button class="ib" id="queueToggle" title="播放队列"><svg class="ic"><use href="#i-playlist"/></svg></button>
-        <button class="ib" id="immExpand" title="沉浸模式"><svg class="ic"><use href="#i-expand"/></svg></button>
+        <button class="ib" id="immExpand" title="进入沉浸播放"><svg class="ic"><use href="#i-expand"/></svg></button>
       </div>
     </footer>
 
-    <!-- 右下角播放队列小窗 -->
+    <!-- 右下角队列小窗 -->
     <div class="qp-overlay" id="qpOverlay">
-      <div class="qp-panel" id="qpPanel">
+      <div class="qp-panel">
         <div class="qp-head">
           <div><b>播放队列</b><span class="sub" id="qpCount">7 首</span></div>
           <button class="x" id="qpClose" title="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
@@ -871,481 +896,545 @@ body{
       </div>
     </div>
 
+    <!-- 右键菜单 -->
+    <div class="ctx-menu" id="ctxMenu">
+      <button>播放</button>
+      <button>下一首播放</button>
+      <button>复制标题</button>
+    </div>
+
   </section>
 
-  <!-- 沉浸页：直接挂在 .app 下，覆盖侧栏 + 顶栏 + 播放栏 -->
-    <section class="imm" id="imm">
-      <div class="imm-bg"></div><div class="imm-shade"></div>
-      <button class="imm-close" id="immClose"><svg class="ic"><use href="#i-chevleft"/></svg></button>
-      <div class="imm-l">
-        <div class="art"></div>
-        <h2>Alone Again(Explicit)</h2>
-        <p>The Weeknd · After Hours (Deluxe)</p>
-        <div class="imm-ctrl">
-          <button><svg class="ic fill"><use href="#i-prev"/></svg></button>
-          <button class="big"><svg class="ic fill"><use href="#i-pause"/></svg></button>
-          <button><svg class="ic fill"><use href="#i-next"/></svg></button>
+  <!-- 沉浸页 -->
+  <section class="imm" id="imm">
+    <div class="imm-bg"></div><div class="imm-shade"></div>
+    <button class="imm-close" id="immClose" title="返回"><svg class="ic"><use href="#i-chevleft"/></svg></button>
+    <button class="imm-mode" id="immMode" title="切换歌词显示（原文 / 双语 / 翻译）">双语</button>
+    <div class="imm-l">
+      <div class="art" id="immArt"></div>
+      <h2 id="immTitle">Alone Again (Explicit)</h2>
+      <p id="immSub">The Weeknd · After Hours (Deluxe)</p>
+      <div class="imm-ctrl">
+        <button title="上一首"><svg class="ic fill"><use href="#i-prev"/></svg></button>
+        <button class="big" id="immPlay"><svg class="ic fill"><use href="#i-pause"/></svg></button>
+        <button title="下一首"><svg class="ic fill"><use href="#i-next"/></svg></button>
+      </div>
+      <div class="imm-progress">
+        <span class="t">1:12</span>
+        <div class="track"><div class="f"></div><div class="k"></div></div>
+        <span class="t r">4:10</span>
+      </div>
+    </div>
+    <div class="imm-lyric" id="immLyric">
+      <div class="line">Is there someone else or I'm not right?<span class="sub">是不是另有其人，还是我错了？</span></div>
+      <div class="line nr">I don't wanna change my mind<span class="sub">我不想改变主意</span></div>
+      <div class="line on">But I just need a sign<span class="sub">我只是需要一个信号</span></div>
+      <div class="line nr">Alone again, oh-oh<span class="sub">再次孤独</span></div>
+      <div class="line">I don't wanna be alone again<span class="sub">我不想再次孤身一人</span></div>
+    </div>
+  </section>
+
+  <!-- 设置页 -->
+  <section class="settings" id="settings">
+    <button class="set-close" id="setClose" title="关闭设置"><svg class="ic"><use href="#i-close"/></svg></button>
+    <aside class="set-side">
+      <h2>设置</h2>
+      <button class="set-nav on" data-page="library"><svg class="ic"><use href="#i-folder"/></svg>媒体库</button>
+      <button class="set-nav" data-page="look"><svg class="ic"><use href="#i-palette"/></svg>外观</button>
+      <button class="set-nav" data-page="playback"><svg class="ic"><use href="#i-headphone"/></svg>播放</button>
+      <button class="set-nav" data-page="audio"><svg class="ic"><use href="#i-wave"/></svg>音频</button>
+      <button class="set-nav" data-page="about"><svg class="ic"><use href="#i-info"/></svg>关于</button>
+    </aside>
+    <div class="set-main">
+
+      <!-- 媒体库 -->
+      <div class="set-page on" data-page="library">
+        <h3>媒体库</h3>
+        <div class="lead">扫描本地文件夹以建立曲库。扫描在后台进行，播放不受影响。</div>
+        <div class="panel">
+          <div class="panel-head">
+            <h4>音乐文件夹</h4>
+            <button class="add-btn"><svg class="ic"><use href="#i-add"/></svg>添加文件夹</button>
+          </div>
+          <div class="folder-row"><svg class="ic"><use href="#i-folder"/></svg><span class="grow"><span class="p">Music</span><span class="n">D:\Music</span></span><button class="x"><svg class="ic"><use href="#i-close"/></svg></button></div>
+          <div class="folder-row"><svg class="ic"><use href="#i-folder"/></svg><span class="grow"><span class="p">FLAC</span><span class="n">D:\Music\FLAC</span></span><button class="x"><svg class="ic"><use href="#i-close"/></svg></button></div>
+          <div class="folder-row"><svg class="ic"><use href="#i-folder"/></svg><span class="grow"><span class="p">Albums</span><span class="n">E:\Albums</span></span><button class="x"><svg class="ic"><use href="#i-close"/></svg></button></div>
         </div>
-        <div class="imm-progress">
-          <span class="t">1:12</span>
-          <div class="track"><div class="f"></div><div class="k"></div></div>
-          <span class="t r">4:10</span>
+        <div class="panel">
+          <h4>扫描</h4>
+          <div class="srow no-first" style="border-top:0"><div><div class="k">后台扫描新增或修改的曲目，界面不会卡顿。</div></div></div>
+          <div class="srow"><div><div class="k">启动时自动扫描</div><div class="d">打开软件时检查新增文件并更新索引</div></div><div class="switch on"></div></div>
+          <div class="srow"><div><div class="k">递归扫描子目录</div><div class="d">包含所选文件夹下所有子目录</div></div><div class="switch on"></div></div>
+          <div class="srow"><div><div class="k">扫描完成通知</div><div class="d">扫描结束后显示结果提示</div></div><div class="switch"></div></div>
+          <div style="padding-top:12px"><button class="add-btn"><svg class="ic"><use href="#i-wave"/></svg>开始扫描</button></div>
+        </div>
+        <div class="panel">
+          <h4>曲库统计</h4>
+          <div class="stat-line" style="margin-top:8px">324 首 &nbsp;·&nbsp; 188 张专辑 &nbsp;·&nbsp; 42 位歌手</div>
+          <div class="stat-line" style="margin-top:6px">总时长 32 小时 18 分 &nbsp;·&nbsp; 播放过 126 首 &nbsp;·&nbsp; 累计 1842 次</div>
+          <div style="display:flex;gap:24px;margin-top:12px">
+            <div style="flex:1"><div style="font-size:12px;font-weight:600;margin-bottom:6px">最常播放</div><div class="stat-line">1. 半岛铁盒 · 6 次</div><div class="stat-line">2. 爱我还是他 · 4 次</div></div>
+            <div style="flex:1"><div style="font-size:12px;font-weight:600;margin-bottom:6px">最近播放</div><div class="stat-line">1. 爱情转移</div><div class="stat-line">2. 爱我别走</div></div>
+          </div>
         </div>
       </div>
-      <div class="imm-lyric">
-        <div>Is there someone else or I'm not right?</div>
-        <div class="nr">I don't wanna change my mind</div>
-        <div class="on">But I just need a sign</div>
-        <div class="nr">Alone again, oh-oh</div>
-        <div>Alone again, oh-oh</div>
-        <div>I don't wanna be alone again</div>
+
+      <!-- 外观 -->
+      <div class="set-page" data-page="look">
+        <h3>外观</h3>
+        <div class="lead">主题、强调色与界面细节，让播放器更符合你的习惯。</div>
+        <div class="panel">
+          <h4>主题</h4>
+          <div class="srow no-first"><div><div class="k">配色模式</div><div class="d">选择浅色或深色主题</div></div><div class="seg" data-seg="theme"><button>浅色</button><button class="on">深色</button></div></div>
+          <div class="srow"><div><div class="k">界面密度</div><div class="d">影响列表行高与间距</div></div><div class="seg" data-seg="density"><button>紧凑</button><button class="on">标准</button><button>宽松</button></div></div>
+        </div>
+        <div class="panel">
+          <h4>强调色</h4>
+          <div class="srow no-first"><div><div class="k">主色</div><div class="d" id="accentName">当前：星云紫</div></div>
+            <div class="swatches" id="swatches"><i class="on" style="background:#7C5CFF" data-name="星云紫"></i><i style="background:#3EC8C4" data-name="春水青"></i><i style="background:#5B8DEF" data-name="晴空蓝"></i><i style="background:#E0794E" data-name="落日橙"></i><i style="background:#E36FA8" data-name="晚霞粉"></i></div>
+          </div>
+        </div>
+        <div class="panel">
+          <h4>界面细节</h4>
+          <div class="srow no-first"><div><div class="k">显示专辑封面</div><div class="d">在播放栏与沉浸页显示封面图</div></div><div class="switch on"></div></div>
+          <div class="srow"><div><div class="k">显示 A-Z 索引栏</div><div class="d">在长列表右侧显示字母快速跳转</div></div><div class="switch on"></div></div>
+          <div class="srow"><div><div class="k">窗口圆角</div><div class="d">Windows 11 下使用系统圆角边框</div></div><div class="switch on"></div></div>
+        </div>
       </div>
-    </section>
 
-    <!-- 设置页：覆盖整个窗口 -->
-    <section class="settings" id="settings">
-      <button class="set-close" id="setClose" title="关闭设置"><svg class="ic"><use href="#i-close"/></svg></button>
-      <aside class="set-side">
-        <h2>设置</h2>
-        <button class="set-nav on" data-page="library"><svg class="ic"><use href="#i-folder"/></svg>媒体库</button>
-        <button class="set-nav" data-page="appearance"><svg class="ic"><use href="#i-palette"/></svg>外观</button>
-        <button class="set-nav" data-page="playback"><svg class="ic"><use href="#i-headphone"/></svg>播放</button>
-        <button class="set-nav" data-page="audio"><svg class="ic"><use href="#i-wave"/></svg>音频</button>
-        <button class="set-nav" data-page="about"><svg class="ic"><use href="#i-info"/></svg>关于</button>
-      </aside>
-      <div class="set-main">
-
-        <!-- 媒体库 -->
-        <div class="set-page on" data-page="library">
-          <h3>媒体库</h3>
-          <div class="lead">扫描本地文件夹以建立曲库。扫描在后台进行，播放不受影响。</div>
-          <div class="panel">
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-              <h4 style="margin:0">音乐文件夹</h4>
-              <button class="add-btn"><svg class="ic"><use href="#i-add"/></svg>添加文件夹</button>
-            </div>
-            <div class="folder-row"><svg class="ic"><use href="#i-folder"/></svg><span class="grow"><span class="p">D:\Music</span><span class="n">324 首 · 8.9 GB</span></span><span class="tag">已索引</span></div>
-            <div class="folder-row"><svg class="ic"><use href="#i-folder"/></svg><span class="grow"><span class="p">D:\Music\FLAC</span><span class="n">186 首 · 6.2 GB</span></span><span class="tag">已索引</span></div>
-            <div class="folder-row"><svg class="ic"><use href="#i-folder"/></svg><span class="grow"><span class="p">E:\Albums</span><span class="n">98 首 · 3.1 GB</span></span><span class="tag">已索引</span></div>
-          </div>
-          <div class="panel">
-            <h4>扫描</h4>
-            <div class="pd">后台扫描新增或修改的曲目，界面不会卡顿。</div>
-            <div class="srow"><div><div class="k">启动时自动扫描</div><div class="d">打开软件时检查新增文件并更新索引</div></div><div class="switch on"></div></div>
-            <div class="srow"><div><div class="k">递归扫描子目录</div><div class="d">包含所选文件夹下所有子目录</div></div><div class="switch on"></div></div>
-            <div class="srow"><div><div class="k">扫描完成通知</div><div class="d">扫描结束后显示结果提示</div></div><div class="switch"></div></div>
-          </div>
-          <div class="panel">
-            <h4>曲库统计</h4>
-            <div class="pd">当前媒体库的规模。</div>
-            <div class="srow"><div><div class="k">曲目总数</div></div><span class="tag">324 首</span></div>
-            <div class="srow"><div><div class="k">专辑数量</div></div><span class="tag">188 张</span></div>
-            <div class="srow"><div><div class="k">歌手数量</div></div><span class="tag">42 位</span></div>
+      <!-- 播放 -->
+      <div class="set-page" data-page="playback">
+        <h3>播放</h3>
+        <div class="lead">控制曲目如何播放、续播与切歌行为。</div>
+        <div class="panel">
+          <h4>播放行为</h4>
+          <div class="srow no-first"><div><div class="k">恢复上次播放位置</div><div class="d">重新打开曲目时从上次的位置继续</div></div><div class="switch on"></div></div>
+          <div class="srow"><div><div class="k">自动播放下一首</div><div class="d">当前曲目结束后自动接续播放</div></div><div class="switch on"></div></div>
+          <div class="srow"><div><div class="k">记住播放模式</div><div class="d">重启后保留上次使用的播放模式</div></div><div class="switch on"></div></div>
+          <div class="srow"><div><div class="k">音量归一化</div><div class="d">依据 ReplayGain 标签统一响度，只衰减不放大</div></div><div class="switch"></div></div>
+        </div>
+        <div class="panel">
+          <h4>切歌效果</h4>
+          <div class="srow no-first" style="border-top:0"><div><div class="k">切歌与暂停时平滑淡入淡出，避免爆音。</div></div>
+            <div class="seg" data-seg="fade"><button>关闭</button><button class="on">150 ms</button><button>300 ms</button></div>
           </div>
         </div>
-
-        <!-- 外观 -->
-        <div class="set-page" data-page="appearance">
-          <h3>外观</h3>
-          <div class="lead">主题、密度与界面细节，让播放器更符合你的习惯。</div>
-          <div class="panel">
-            <h4>主题</h4>
-            <div class="pd">深浅主题分别定义色板，不做简单反相。</div>
-            <div class="srow"><div><div class="k">配色模式</div><div class="d">选择浅色、深色或跟随系统</div></div><div class="seg"><button>浅色</button><button class="on">深色</button><button>跟随系统</button></div></div>
-            <div class="srow"><div><div class="k">界面密度</div><div class="d">影响列表行高与间距</div></div><div class="seg"><button>紧凑</button><button class="on">标准</button><button>宽松</button></div></div>
-          </div>
-          <div class="panel">
-            <h4>强调色</h4>
-            <div class="pd">用于播放指示、按钮与选中态的主色调。</div>
-            <div class="srow"><div><div class="k">主色</div><div class="d">当前：星云紫</div></div>
-              <div class="swatches"><i class="on" style="background:#7C5CFF"></i><i style="background:#3EC8C4"></i><i style="background:#5B8DEF"></i><i style="background:#E0794E"></i><i style="background:#E36FA8"></i></div>
-            </div>
-          </div>
-          <div class="panel">
-            <h4>界面细节</h4>
-            <div class="pd">杂项显示选项。</div>
-            <div class="srow"><div><div class="k">显示专辑封面</div><div class="d">在播放栏与沉浸页显示封面图</div></div><div class="switch on"></div></div>
-            <div class="srow"><div><div class="k">显示 A-Z 索引栏</div><div class="d">在长列表右侧显示字母快速跳转</div></div><div class="switch on"></div></div>
-            <div class="srow"><div><div class="k">窗口圆角</div><div class="d">Windows 11 下使用系统圆角边框</div></div><div class="switch on"></div></div>
+        <div class="panel">
+          <h4>默认播放模式</h4>
+          <div class="srow no-first" style="border-top:0"><div><div class="k">启动播放器时的初始模式。</div></div><div class="seg" data-seg="mode"><button class="on">列表循环</button><button>单曲循环</button><button>随机播放</button></div></div>
+        </div>
+        <div class="panel">
+          <h4>关闭窗口时</h4>
+          <div class="srow no-first" style="border-top:0"><div><div class="k">点窗口关闭键后的行为；最小化到托盘会继续播放。</div></div>
+            <div class="seg" data-seg="close"><button>每次询问</button><button class="on">最小化到托盘</button><button>直接退出</button></div>
           </div>
         </div>
-
-        <!-- 播放 -->
-        <div class="set-page" data-page="playback">
-          <h3>播放</h3>
-          <div class="lead">控制曲目如何播放、续播与切歌行为。</div>
-          <div class="panel">
-            <h4>播放行为</h4>
-            <div class="pd">切歌与续播的偏好。</div>
-            <div class="srow"><div><div class="k">恢复上次播放位置</div><div class="d">重新打开曲目时从上次的位置继续</div></div><div class="switch on"></div></div>
-            <div class="srow"><div><div class="k">自动播放下一首</div><div class="d">当前曲目结束后自动接续播放</div></div><div class="switch on"></div></div>
-            <div class="srow"><div><div class="k">记住播放模式</div><div class="d">重启后保留上次使用的播放模式</div></div><div class="switch on"></div></div>
-          </div>
-          <div class="panel">
-            <h4>切歌效果</h4>
-            <div class="pd">让曲目之间的过渡更自然。</div>
-            <div class="srow"><div><div class="k">淡入淡出</div><div class="d">切歌时交叉淡化</div></div><div class="switch on"></div></div>
-            <div class="srow"><div><div class="k">淡化时长</div><div class="d">切歌交叉淡化的时长</div></div><input type="range" class="slider" value="38" /></div>
-          </div>
-          <div class="panel">
-            <h4>默认播放模式</h4>
-            <div class="pd">启动播放器时的初始模式。</div>
-            <div class="srow"><div><div class="k">模式</div><div class="d">列表循环 / 单曲循环 / 随机播放</div></div><div class="seg"><button class="on">列表循环</button><button>单曲循环</button><button>随机播放</button></div></div>
-          </div>
+        <div class="panel">
+          <h4>全局快捷键</h4>
+          <div class="srow no-first"><div><div class="k">播放 / 暂停</div></div><span class="tag">Ctrl+Alt+Space</span></div>
+          <div class="srow"><div><div class="k">上一首</div></div><span class="tag">Ctrl+Alt+Left</span></div>
+          <div class="srow"><div><div class="k">下一首</div></div><span class="tag">Ctrl+Alt+Right</span></div>
+          <div class="srow"><div><div class="k">快退 / 快进 / 音量</div></div><button class="tool-btn">点击右侧按键录制</button></div>
+          <div style="padding-top:12px"><button class="tool-btn">清空全部</button></div>
         </div>
-
-        <!-- 音频 -->
-        <div class="set-page" data-page="audio">
-          <h3>音频</h3>
-          <div class="lead">输出设备与声音质量相关的设置。</div>
-          <div class="panel">
-            <h4>输出</h4>
-            <div class="pd">音频输出设备与采样。</div>
-            <div class="srow"><div><div class="k">输出设备</div><div class="d">当前：系统默认（立体声）</div></div><button class="add-btn" style="background:var(--panel-2);color:var(--t1)">系统默认</button></div>
-            <div class="srow"><div><div class="k">采样率</div><div class="d">按声卡自适应，高采样率会增加 CPU 占用</div></div><div class="seg"><button>44.1 kHz</button><button class="on">48 kHz</button><button>96 kHz</button></div></div>
-            <div class="srow"><div><div class="k">缓冲大小</div><div class="d">当前 512 采样点，越大越不易卡顿</div></div><input type="range" class="slider" value="45" /></div>
-          </div>
-          <div class="panel">
-            <h4>音量与增益</h4>
-            <div class="pd">响度相关的处理。</div>
-            <div class="srow"><div><div class="k">音量归一化</div><div class="d">依据 ReplayGain 标签统一响度，只衰减不放大</div></div><div class="switch on"></div></div>
-            <div class="srow"><div><div class="k">记住音量</div><div class="d">重启后保留上次的音量大小</div></div><div class="switch on"></div></div>
-          </div>
-        </div>
-
-        <!-- 关于 -->
-        <div class="set-page" data-page="about">
-          <h3>关于</h3>
-          <div class="lead">版本信息与支持的能力。</div>
-          <div class="panel">
-            <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px">
-              <div class="logo" style="width:44px;height:44px;background:linear-gradient(140deg,var(--accent),var(--accent-2));color:#fff;border-radius:12px"><svg class="ic"><use href="#i-disc"/></svg></div>
-              <div><div style="font-size:16px;font-weight:700">RustPlayer</div><div style="font-size:11px;color:var(--t3);margin-top:2px">纯净的本地音乐播放器</div></div>
-            </div>
-            <div class="srow"><div><div class="k">版本</div></div><span class="tag">0.1.0</span></div>
-            <div class="srow"><div><div class="k">界面</div></div><span class="tag">Windows 原生自绘</span></div>
-            <div class="srow"><div><div class="k">运行时依赖</div></div><span class="tag">无</span></div>
-          </div>
-          <div class="panel">
-            <h4>支持的格式</h4>
-            <div class="pd">由内置解码器提供，无需额外组件。</div>
-            <div class="srow"><div><div class="k">音频格式</div><div class="d">FLAC · MP3 · M4A · AAC · WAV · OGG Vorbis</div></div><span class="tag">已支持</span></div>
-            <div class="srow"><div><div class="k">歌词</div><div class="d">LRC 逐行滚动歌词</div></div><span class="tag">已支持</span></div>
-          </div>
-        </div>
-
       </div>
-    </section>
+
+      <!-- 音频 -->
+      <div class="set-page" data-page="audio">
+        <h3>音频</h3>
+        <div class="lead">输出设备与声音质量相关的设置。</div>
+        <div class="panel">
+          <h4>输出</h4>
+          <div class="srow no-first"><div><div class="k">输出设备</div><div class="d">系统默认 · 48.0 kHz · 2 声道</div></div><button class="btn" style="height:30px;padding:0 14px;border-radius:99px;background:var(--panel-2);color:var(--t1);font-size:11px;font-weight:500;border:0">系统默认</button></div>
+          <div class="srow"><div><div class="k">采样率</div><div class="d">按声卡自适应，高采样率会增加 CPU 占用</div></div><div class="seg" data-seg="rate"><button>44.1 kHz</button><button class="on">48 kHz</button><button>96 kHz</button></div></div>
+          <div class="srow"><div><div class="k">缓冲大小</div><div class="d">越大越不易卡顿，延迟也略高。</div></div><div class="seg" data-seg="buffer"><button class="on">默认</button><button>256</button><button>512</button><button>1024</button></div></div>
+        </div>
+        <div class="panel">
+          <h4>音量与增益</h4>
+          <div class="srow no-first"><div><div class="k">音量归一化</div><div class="d">依据 ReplayGain 标签统一响度，只衰减不放大</div></div><div class="switch"></div></div>
+          <div class="srow"><div><div class="k">记住音量</div><div class="d">重启后保留上次的音量大小</div></div><div class="switch on"></div></div>
+        </div>
+      </div>
+
+      <!-- 关于 -->
+      <div class="set-page" data-page="about">
+        <h3>关于</h3>
+        <div class="lead">版本信息与支持的能力。</div>
+        <div class="panel">
+          <div class="about-brand">
+            <div class="logo"><svg class="ic"><use href="#i-disc"/></svg></div>
+            <div><div class="t">RustPlayer</div><div class="s">纯净的本地音乐播放器</div></div>
+          </div>
+          <div class="tag-row" style="border-top:1px solid var(--line)"><span class="k">版本</span><span class="tag">0.1.0</span></div>
+          <div class="tag-row"><span class="k">界面</span><span class="tag">Windows 原生自绘</span></div>
+          <div class="tag-row"><span class="k">运行时依赖</span><span class="tag">pinyin · Win32 系统库</span></div>
+        </div>
+        <div class="panel">
+          <h4>支持的格式</h4>
+          <div class="tag-row no-first" style="border-top:0"><div><span class="k">音频格式</span><div class="d">FLAC · MP3 · M4A · AAC · WAV · OGG Vorbis</div></div><span class="tag">已支持</span></div>
+          <div class="tag-row"><div><span class="k">歌词</span><div class="d">LRC 逐行滚动歌词（原文 / 双语 / 翻译）</div></div><span class="tag acc">已支持</span></div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- 退出确认 -->
+  <div class="modal" id="confirm">
+    <div class="modal-card">
+      <h3>退出 RustPlayer？</h3>
+      <p>关闭窗口后音乐将停止播放。<br>也可以改为最小化到托盘，继续在后台听。</p>
+      <div class="modal-check"><i></i>记住我的选择</div>
+      <div class="modal-actions">
+        <button class="ghost" id="confirmTray">最小化到托盘</button>
+        <button class="pri" id="confirmQuit">退出</button>
+      </div>
+      <p style="margin-top:12px">Esc 取消</p>
+    </div>
+  </div>
+
+  <!-- Toast / OSD -->
+  <div class="toast" id="toast">音量 80%</div>
+
 </div>
 
 <script>
-// 渐变封面占位（GDI+ 用 LinearGradientBrush 等效实现）
 const GRADS=[
   'linear-gradient(145deg,#E0794E,#742A18)','linear-gradient(145deg,#5C7FA8,#1C2C3E)',
   'linear-gradient(145deg,#7B5FC4,#2A1E4A)','linear-gradient(145deg,#4FAE9C,#173D3A)',
   'linear-gradient(145deg,#C0A267,#463B22)','linear-gradient(145deg,#B45E85,#3F1D33)',
   'linear-gradient(145deg,#6A8FD6,#1E2B4C)','linear-gradient(145deg,#8C8FA8,#2C2F3D)'
 ];
+const TONES=['#A8CBD7','#AFC490','#DFB391','#C2AECD','#D9C986'];
 const songs=[
-  ['A-Trak&&Quavo&Lil Yachty-Believe(Explicit)','','','3:33'],
-  ['Adele-Someone Like You','','','4:47'],
-  ['Alarm01','','','0:05'],
-  ['Alone Again(Explicit)','The Weeknd','After Hours (Deluxe)','4:10'],
-  ['Alone(Explicit)','Yo Trane','Alone','2:49'],
-  ['aSce--Keith Ape - It G Ma','','','5:21'],
-  ['Avril Lavigne-Complicated','Avril Lavigne','Greatest Hits','4:05'],
-  ['Billie Eilish-bad guy','Billie Eilish','When We All Fall Asleep','3:14'],
-  ['Bruno Mars-Uptown Funk','Bruno Mars','Uptown Funk','4:30'],
-  ['Coldplay-Clocks','Coldplay','X&Y','5:17'],
-  ['Daft Punk-Get Lucky','Daft Punk','Random Access Memories','6:09'],
-  ['Eminem-Lose Yourself','Eminem','8 Mile','5:26']
+  ['Believe (Explicit)','A-Trak','',213],
+  ['Someone Like You','Adele','25',287],
+  ['Alarm01','','',5],
+  ['Alone Again (Explicit)','The Weeknd','After Hours (Deluxe)',250],
+  ['Alone (Explicit)','Yo Trane','Alone',169],
+  ['It G Ma','Keith Ape','',321],
+  ['Complicated','Avril Lavigne','Greatest Hits',245],
+  ['bad guy','Billie Eilish','When We All Fall Asleep',194],
+  ['Uptown Funk','Bruno Mars','Uptown Funk',270],
+  ['Clocks','Coldplay','X&Y',317],
+  ['Get Lucky','Daft Punk','Random Access Memories',369],
+  ['Lose Yourself','Eminem','8 Mile',326]
 ];
-let cur=3;
-function renderSongs(){
-  document.getElementById('trackRows').innerHTML=songs.map((s,i)=>{
-    const c=i===cur;
-    return '<div class="trow'+(c?' cur':'')+'">'+
-      '<div class="num">'+(c?'<span class="eq"><i></i><i></i><i></i></span>':String(i+1).padStart(2,'0'))+'</div>'+
-      '<div class="name"><span class="mini-cover" style="background:'+GRADS[i%GRADS.length]+'"></span><b>'+s[0]+'</b></div>'+
-      '<div class="cell">'+(s[1]||'—')+'</div><div class="cell">'+(s[2]||'—')+'</div>'+
-      '<div class="time">'+s[3]+'</div></div>';
-  }).join('');
-  document.querySelectorAll('.trow').forEach((r,i)=>r.addEventListener('click',()=>{cur=i;renderSongs()}));
-}
-renderSongs();
-
-// 播放队列：曲目下标数组（第一首为当前播放）
-const queue=[3,4,6,9,8,10,1];
-function fmtDur(d){const [m,s]=d.split(':').map(Number);return m*60+s}
-function totalText(){
-  const sec=queue.reduce((n,i)=>n+fmtDur(songs[i][3]),0);
-  const left=queue.slice(1).reduce((n,i)=>n+fmtDur(songs[i][3]),0);
-  const mm=Math.floor(left/60), ss=String(left%60).padStart(2,'0');
-  return queue.length+' 首 · 剩余 '+mm+' 分 '+ss+' 秒';
-}
-// 渲染队列整页
-function renderQueuePage(){
-  document.getElementById('queuePageStat').textContent=totalText();
-  document.getElementById('navQueueCount').textContent=queue.length;
-  document.getElementById('queueRows').innerHTML=
-    '<div class="queue-head"><div></div><div>#</div><div></div><div>歌曲</div><div>专辑</div><div class="r">时长</div><div></div></div>'+
-    queue.map((ti,i)=>{
-      const s=songs[ti], c=i===0;
-      return '<div class="queue-row'+(c?' cur':'')+'">'+
-        '<div class="drag"><svg class="ic fill"><use href="#i-drag"/></svg></div>'+
-        '<div class="num">'+(c?'<svg class="ic fill" style="width:12px;height:12px"><use href="#i-wave"/></svg>':String(i+1).padStart(2,'0'))+'</div>'+
-        '<div class="thumb" style="background:'+GRADS[ti%GRADS.length]+'"></div>'+
-        '<div class="info"><b>'+s[0]+'</b><span>'+(s[1]||'未知歌手')+'</span></div>'+
-        '<div class="cell">'+(s[2]||'—')+'</div>'+
-        '<div class="time">'+s[3]+'</div>'+
-        '<div class="rm"><svg class="ic"><use href="#i-close"/></svg></div></div>';
-    }).join('');
-}
-// 渲染右下角小窗
-function renderQueuePanel(){
-  document.getElementById('qpCount').textContent=queue.length+' 首';
-  document.getElementById('qpList').innerHTML=queue.map((ti,i)=>{
-    const s=songs[ti], c=i===0;
-    return '<div class="qp-item'+(c?' cur':'')+'">'+
-      '<div class="thumb" style="background:'+GRADS[ti%GRADS.length]+'"></div>'+
-      '<div class="meta"><b>'+s[0]+'</b><span>'+(s[1]||'未知歌手')+'</span></div>'+
-      '<span class="t">'+s[3]+'</span></div>';
-  }).join('');
-}
-renderQueuePage();
-renderQueuePanel();
-
-// 歌手数据：首字母作头像，渐变作背景
 const artists=[
-  ['Avril Lavigne','14 首 · 58 分钟'],['Billie Eilish','9 首 · 34 分钟'],
-  ['Bruno Mars','11 首 · 46 分钟'],['Coldplay','12 首 · 51 分钟'],
-  ['Daft Punk','8 首 · 39 分钟'],['The Weeknd','16 首 · 1 小时 07 分'],
-  ['Yo Trane','6 首 · 22 分钟'],['Adele','10 首 · 44 分钟'],
-  ['Eminem','13 首 · 1 小时 02 分'],['Fujii Kaze','7 首 · 31 分钟']
+  ['Avril Lavigne',14,3480],['Billie Eilish',9,2040],['Bruno Mars',11,2760],
+  ['Coldplay',12,3060],['Daft Punk',8,2340],['The Weeknd',16,4020],
+  ['Yo Trane',6,1320],['Adele',10,2640],['Eminem',13,3720],['Fujii Kaze',7,1860]
 ];
-document.getElementById('artistGrid').innerHTML=artists.map((a,i)=>{
-  const letter=a[0][0];
-  return '<div class="artist-card" data-artist="'+i+'"><div class="ava" style="background:'+GRADS[i%GRADS.length]+'">'+
-    '<span>'+letter+'</span><span class="play-badge"><svg class="ic fill"><use href="#i-play"/></svg></span></div>'+
-    '<div class="nm">'+a[0]+'</div><div class="ct">'+a[1]+'</div></div>';
-}).join('');
-document.getElementById('artistList').innerHTML=artists.map((a,i)=>
-  '<div class="list-item" data-artist="'+i+'"><div class="thumb round" style="background:'+GRADS[i%GRADS.length]+'">'+
-  '<span class="play-badge"><svg class="ic fill"><use href="#i-play"/></svg></span></div>'+
-  '<div class="meta"><b>'+a[0]+'</b><span>'+a[1]+'</span></div><span class="count">'+
-  String(i+1).padStart(2,'0')+'</span></div>'
-).join('');
-
-// 专辑数据
 const albums=[
   ['After Hours','The Weeknd'],['Alone','Yo Trane'],['When We All Fall Asleep','Billie Eilish'],
   ['Uptown Funk','Bruno Mars'],['X&Y','Coldplay'],['Random Access Memories','Daft Punk'],
   ['25','Adele'],['Greatest Hits','Avril Lavigne'],['8 Mile','Eminem'],['LOVE ALL SERVE ALL','Fujii Kaze']
 ];
-document.getElementById('albumGrid').innerHTML=albums.map((a,i)=>
-  '<div class="album-card" data-album="'+i+'"><div class="art" style="background:'+GRADS[(i+2)%GRADS.length]+'">'+
-  '<span class="play-badge"><svg class="ic fill"><use href="#i-play"/></svg></span></div>'+
-  '<div class="nm">'+a[0]+'</div><div class="sb">'+a[1]+'</div></div>'
-).join('');
-document.getElementById('albumList').innerHTML=albums.map((a,i)=>
-  '<div class="list-item" data-album="'+i+'"><div class="thumb" style="background:'+GRADS[(i+2)%GRADS.length]+'">'+
-  '<span class="play-badge"><svg class="ic fill"><use href="#i-play"/></svg></span></div>'+
-  '<div class="meta"><b>'+a[0]+'</b><span>'+a[1]+'</span></div><span class="count">'+
-  String(i+1).padStart(2,'0')+'</span></div>'
-).join('');
+const playlists=[
+  {name:'深夜驾驶',tone:0,tracks:[3,4,6,9,8,10,1]},
+  {name:'专注编码',tone:1,tracks:[6,9,10]},
+  {name:'雨天散步',tone:2,tracks:[1,7,5]},
+  {name:'周末循环',tone:3,tracks:[3,4,6]},
+  {name:'通勤路上',tone:4,tracks:[8,0,2]}
+];
+let cur=3, playing=true, activePlaylist=0, filterText='';
+const queueSet=new Set(playlists[0].tracks);
 
-// 视图导航历史（供顶栏返回 / 前进使用）
-const viewHistory=[]; const viewForward=[];
-let currentView={name:'home', nav:'home'};
-
-// 通用：显示某个 view-page；navKey 非空时同步侧栏高亮
-// record=false 用于返回/前进，不重复写历史
-function showView(viewName, navKey, record=true){
-  if(record){
-    viewHistory.push(currentView);
-    viewForward.length=0;
-  }
-  currentView={name:viewName, nav:navKey};
-  document.querySelectorAll('.view-page').forEach(p=>p.classList.remove('on'));
-  const page=document.querySelector('.view-page[data-view="'+viewName+'"]');
-  if(page) page.classList.add('on');
-  if(navKey){
-    document.querySelectorAll('.nav[data-nav]').forEach(n=>n.classList.toggle('on', n.dataset.nav===navKey));
-  }
-  document.querySelector('.scroller').scrollTop=0;
+const fmt=s=>`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
+const span=s=>{const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?`${h} 小时 ${String(m).padStart(2,'0')} 分`:`${m} 分钟`};
+function trackRows(list,{remove=false}={}){
+  return list.map((ti,i)=>{
+    const s=songs[ti], c=i===cur;
+    return `<div class="trow${c?' cur':''}" data-song="${ti}">
+      <div class="num">${c?'<span class="eq"><i></i><i></i><i></i></span>':String(i+1).padStart(2,'0')}</div>
+      <div class="name"><span class="mini-cover" style="background:${GRADS[ti%8]}"></span><b>${s[0]}</b></div>
+      <div class="cell">${s[1]||'—'}</div><div class="cell">${s[2]||'—'}</div>
+      <div class="time">${fmt(s[3])}</div>
+      ${remove?'<div class="rm"><svg class="ic"><use href="#i-close"/></svg></div>':''}
+    </div>`;
+  }).join('');
 }
-// 主导航：首页 / 歌手 / 专辑
-document.querySelectorAll('.nav[data-nav]').forEach(b=>{
-  b.onclick=()=>showView(b.dataset.nav, b.dataset.nav);
-});
-
-// 详情页曲目表（复用歌曲行样式）
-function renderDetailRows(containerId, list){
-  document.getElementById(containerId).innerHTML=list.map((s,i)=>
-    '<div class="trow">'+
-      '<div class="num">'+String(i+1).padStart(2,'0')+'</div>'+
-      '<div class="name"><span class="mini-cover" style="background:'+GRADS[i%GRADS.length]+'"></span><b>'+s[0]+'</b></div>'+
-      '<div class="cell">'+(s[1]||'—')+'</div><div class="cell">'+(s[2]||'—')+'</div>'+
-      '<div class="time">'+s[3]+'</div></div>'
-  ).join('');
+function renderHome(){
+  document.getElementById('homeCount').textContent=songs.length+' 首';
+  document.getElementById('helloMeta').textContent=`为你准备了 ${songs.length} 首歌`;
+  document.getElementById('homeRows').innerHTML=trackRows(songs.map((_,i)=>i));
+  const s=songs[cur]; document.getElementById('heroTitle').textContent=s[0];
+  document.getElementById('heroSub').textContent=(s[1]||'未知歌手')+(s[2]?' · '+s[2]:'');
+  document.getElementById('heroCover').style.background=GRADS[cur%8];
 }
-
-// 打开歌手详情页
+function renderArtists(){
+  document.getElementById('artistCountMeta').textContent=artists.length+' 位';
+  document.getElementById('artistGrid').innerHTML=artists.map((a,i)=>`<div class="artist-card" data-artist="${i}">
+    <div class="ava" style="background:${GRADS[i%8]}"><span>${a[0][0]}</span><span class="play-badge"><svg class="ic fill"><use href="#i-play"/></svg></span></div>
+    <div class="nm">${a[0]}</div><div class="ct">${a[1]} 首 · ${span(a[2])}</div></div>`).join('');
+  document.getElementById('artistList').innerHTML=artists.map((a,i)=>`<div class="list-item" data-artist="${i}">
+    <div class="thumb round" style="background:${GRADS[i%8]}">${a[0][0]}<span class="ov"><svg class="ic fill"><use href="#i-play"/></svg></span></div>
+    <div class="meta"><b>${a[0]}</b><span>${a[1]} 首 · ${span(a[2])}</span></div><span class="count">${String(i+1).padStart(2,'0')}</span></div>`).join('');
+}
+function renderAlbums(){
+  document.getElementById('albumCountMeta').textContent=albums.length+' 张';
+  document.getElementById('albumGrid').innerHTML=albums.map((a,i)=>`<div class="album-card" data-album="${i}">
+    <div class="art" style="background:${GRADS[(i+2)%8]}"><span class="play-badge"><svg class="ic fill"><use href="#i-play"/></svg></span></div>
+    <div class="nm">${a[0]}</div><div class="sb">${a[1]}</div></div>`).join('');
+  document.getElementById('albumList').innerHTML=albums.map((a,i)=>`<div class="list-item" data-album="${i}">
+    <div class="thumb" style="background:${GRADS[(i+2)%8]}"><span class="ov"><svg class="ic fill"><use href="#i-play"/></svg></span></div>
+    <div class="meta"><b>${a[0]}</b><span>${a[1]}</span></div><span class="count">${String(i+1).padStart(2,'0')}</span></div>`).join('');
+}
+function renderSidePlaylists(){
+  document.getElementById('sidePlaylists').innerHTML=playlists.map((p,i)=>`<div class="pl" data-pl="${i}"><span class="dot" style="background:${TONES[p.tone]}"></span><span class="nm">${p.name}</span><span class="n">${p.tracks.length}</span></div>`).join('');
+}
+function renderPlaylists(){
+  document.getElementById('plMeta').textContent=playlists.length+' 个歌单';
+  document.getElementById('plRows').innerHTML=playlists.map((p,i)=>`<div class="pl-row" data-pl="${i}">
+    <div class="pl-tone" style="background:${TONES[p.tone]}"><svg class="ic"><use href="#i-playlist"/></svg></div>
+    <div class="meta"><b>${p.name}</b><span>${p.tracks.length} 首</span></div>
+    <span class="del" data-del="${i}"><svg class="ic"><use href="#i-trash"/></svg></span></div>`).join('');
+}
+function renderPlaylistDetail(){
+  const p=playlists[activePlaylist]; if(!p) return;
+  const list=p.tracks.filter(ti=>!filterText||(songs[ti][0]+' '+songs[ti][1]+' '+songs[ti][2]).toLowerCase().includes(filterText.toLowerCase()));
+  const total=list.reduce((n,ti)=>n+songs[ti][3],0);
+  document.getElementById('plDetailBar').style.background=TONES[p.tone];
+  document.getElementById('plDetailName').textContent=p.name;
+  document.getElementById('plDetailStat').textContent=(filterText?`筛选 ${list.length} / ${p.tracks.length} 首`:list.length+' 首')+` · 总时长 ${Math.floor(total/60)} 分 ${String(total%60).padStart(2,'0')} 秒`;
+  document.getElementById('plDetailRows').innerHTML=trackRows(list,{remove:true});
+}
+function renderQueue(){
+  const list=[...queueSet];
+  document.getElementById('navQueueCount').textContent=list.length;
+  const rest=list.slice(1).reduce((n,ti)=>n+songs[ti][3],0);
+  document.getElementById('queuePageStat').textContent=`${list.length} 首 · 剩余 ${Math.floor(rest/60)} 分 ${String(rest%60).padStart(2,'0')} 秒`;
+  document.getElementById('queueRows').innerHTML=`
+    <div class="queue-head"><div></div><div class="c">#</div><div></div><div>歌曲</div><div>专辑</div><div class="r">时长</div><div></div></div>`+
+    list.map((ti,i)=>{const s=songs[ti],c=i===cur;return `<div class="queue-row${c?' cur':''}">
+      <div class="drag"><svg class="ic fill"><use href="#i-drag"/></svg></div>
+      <div class="num">${c?'<svg class="ic"><use href="#i-wave"/></svg>':String(i+1).padStart(2,'0')}</div>
+      <div class="thumb" style="background:${GRADS[ti%8]}"></div>
+      <div class="info"><b>${s[0]}</b><span>${s[1]||'未知歌手'}</span></div>
+      <div class="cell">${s[2]||'—'}</div><div class="time">${fmt(s[3])}</div>
+      <div class="rm"><svg class="ic"><use href="#i-close"/></svg></div></div>`}).join('');
+  document.getElementById('qpCount').textContent=list.length+' 首';
+  document.getElementById('qpList').innerHTML=list.map((ti,i)=>{const s=songs[ti],c=i===cur;return `<div class="qp-item${c?' cur':''}">
+    <div class="thumb" style="background:${GRADS[ti%8]}"></div>
+    <div class="meta"><b>${s[0]}</b><span>${s[1]||'未知歌手'}</span></div>
+    <span class="t">${fmt(s[3])}</span>
+    <span class="rm"><svg class="ic"><use href="#i-close"/></svg></span></div>`}).join('');
+}
+function renderPlaybar(){
+  const s=songs[cur];
+  document.getElementById('barTitle').textContent=s[0];
+  document.getElementById('barSub').textContent=(s[1]||'未知歌手')+(s[2]?' · '+s[2]:'');
+  document.getElementById('barCover').style.background=GRADS[cur%8];
+  document.getElementById('immTitle').textContent=s[0];
+  document.getElementById('immSub').textContent=(s[1]||'未知歌手')+(s[2]?' · '+s[2]:'');
+  document.getElementById('immArt').style.background=GRADS[cur%8];
+  document.getElementById('timeDur').textContent=fmt(s[3]);
+  document.getElementById('heroPlay').innerHTML=`<svg class="ic fill"><use href="${playing?'#i-pause':'#i-play'}"/></svg><span>${playing?'暂停':'播放'}</span>`;
+  document.getElementById('playBtn').innerHTML=`<svg class="ic fill"><use href="${playing?'#i-pause':'#i-play'}"/></svg>`;
+  document.getElementById('immPlay').innerHTML=`<svg class="ic fill"><use href="${playing?'#i-pause':'#i-play'}"/></svg>`;
+}
+function setView(name, navKey){
+  document.querySelectorAll('.view-page').forEach(p=>p.classList.toggle('on',p.dataset.view===name));
+  if(navKey) document.querySelectorAll('.nav[data-nav]').forEach(n=>n.classList.toggle('on',n.dataset.nav===navKey));
+  document.getElementById('scroller').scrollTop=0;
+}
 function openArtist(i){
-  const a=artists[i], grad=GRADS[i%GRADS.length];
-  document.getElementById('artistDetailCover').style.background=grad;
+  const a=artists[i];
+  document.getElementById('artistDetailCover').style.background=GRADS[i%8];
+  document.getElementById('artistDetailCover').textContent=a[0][0];
   document.getElementById('artistDetailName').textContent=a[0];
-  document.getElementById('artistDetailStat').textContent=a[1]+' · 本地音乐';
-  document.getElementById('artistHero').style.background=grad;
-  // 用该歌手相关的曲目填充（示例：交错取几首）
-  renderDetailRows('artistDetailRows', [songs[3],songs[6],songs[7],songs[i%songs.length],songs[5]]);
-  showView('artistDetail','artists');
+  document.getElementById('artistDetailStat').textContent=`${a[1]} 首 · ${span(a[2])} · 本地音乐`;
+  document.getElementById('artistHero').style.background=GRADS[i%8];
+  document.getElementById('artistDetailRows').innerHTML=trackRows([3,6,7,i%songs.length,5]);
+  setView('artistDetail','artists');
 }
-document.querySelectorAll('[data-artist]').forEach(el=>{
-  el.addEventListener('click',()=>openArtist(+el.dataset.artist));
-});
-
-// 打开专辑详情页
 function openAlbum(i){
-  const a=albums[i], grad=GRADS[(i+2)%GRADS.length];
-  document.getElementById('albumDetailCover').style.background=grad;
+  const a=albums[i];
+  document.getElementById('albumDetailCover').style.background=GRADS[(i+2)%8];
   document.getElementById('albumDetailName').textContent=a[0];
-  document.getElementById('albumDetailStat').textContent=a[1]+' · 本地音乐';
-  document.getElementById('albumHero').style.background=grad;
-  renderDetailRows('albumDetailRows', [songs[3],songs[4],songs[8],songs[(i+3)%songs.length]]);
-  showView('albumDetail','albums');
+  document.getElementById('albumDetailStat').textContent=`${a[1]} · 本地音乐`;
+  document.getElementById('albumHero').style.background=GRADS[(i+2)%8];
+  document.getElementById('albumDetailRows').innerHTML=trackRows([3,4,8,(i+3)%songs.length]);
+  setView('albumDetail','albums');
 }
-document.querySelectorAll('[data-album]').forEach(el=>{
-  el.addEventListener('click',()=>openAlbum(+el.dataset.album));
-});
+function toast(text){
+  const t=document.getElementById('toast'); t.textContent=text; t.classList.add('show');
+  clearTimeout(t._t); t._t=setTimeout(()=>t.classList.remove('show'),1600);
+}
 
-// 顶栏返回 / 前进（替代详情页内的返回按钮）
-document.getElementById('navBack').onclick=()=>{
-  if(!viewHistory.length) return;
-  viewForward.push(currentView);
-  const prev=viewHistory.pop();
-  showView(prev.name, prev.nav, false);
+// 导航 / 侧栏
+document.querySelectorAll('.nav[data-nav]').forEach(b=>b.onclick=()=>{
+  const target=b.dataset.nav;
+  if(target==='queue'){ renderQueue(); }
+  setView(target,target);
+});
+document.querySelectorAll('.fold-head').forEach(h=>h.onclick=e=>{
+  if(e.target.closest('.plus')) return;
+  const list=document.querySelector(`.pl-list[data-list="${h.dataset.fold}"]`);
+  h.classList.toggle('closed'); list.classList.toggle('collapsed');
+});
+document.getElementById('sidePlaylists').onclick=e=>{
+  const row=e.target.closest('[data-pl]'); if(!row) return;
+  activePlaylist=+row.dataset.pl; filterText=''; document.getElementById('plFilter').value='';
+  renderPlaylistDetail(); setView('playlistDetail','playlists');
 };
-document.getElementById('navForward').onclick=()=>{
-  if(!viewForward.length) return;
-  viewHistory.push(currentView);
-  const next=viewForward.pop();
-  showView(next.name, next.nav, false);
+document.getElementById('newPlBtn').onclick=()=>{
+  playlists.push({name:'我的歌单 '+(playlists.length+1),tone:playlists.length%5,tracks:[]});
+  renderSidePlaylists(); renderPlaylists(); renderPlaylistDetail(); setView('playlistDetail','playlists');
 };
+document.getElementById('newPlBtn2').onclick=()=>document.getElementById('newPlBtn').click();
 
-// 侧栏分组折叠（文件夹 / 歌单列表）
-document.querySelectorAll('.fold-head').forEach(head=>{
-  head.onclick=()=>{
-    const key=head.dataset.fold;
-    const list=document.querySelector('.pl-list[data-list="'+key+'"]');
-    head.classList.toggle('closed');
-    if(list) list.classList.toggle('collapsed');
-  };
+// 首页 / 表格事件
+function bindRows(container,onClick){
+  container.addEventListener('click',e=>{
+    const row=e.target.closest('.trow'); if(!row) return;
+    const ti=+row.dataset.song; if(onClick) return onClick(ti,row);
+    cur=ti; renderHome(); renderPlaybar(); renderQueue(); renderPlaylistDetail();
+  });
+  container.addEventListener('contextmenu',e=>{
+    const row=e.target.closest('.trow'); if(!row) return;
+    e.preventDefault(); const app=document.getElementById('app').getBoundingClientRect();
+    const menu=document.getElementById('ctxMenu');
+    menu.style.left=(e.clientX-app.left)+'px'; menu.style.top=(e.clientY-app.top)+'px';
+    menu.classList.add('show');
+  });
+}
+['homeRows','artistDetailRows','albumDetailRows','queueRows','searchRows','plDetailRows'].forEach(id=>bindRows(document.getElementById(id)));
+document.addEventListener('click',e=>{ if(!e.target.closest('.ctx-menu')) document.getElementById('ctxMenu').classList.remove('show'); });
+
+// 网格 / 列表切换
+document.querySelectorAll('.view-tools .tool-btn').forEach(b=>b.onclick=()=>{
+  const group=b.parentElement; group.querySelectorAll('.tool-btn').forEach(x=>x.classList.remove('on')); b.classList.add('on');
+  const t=b.dataset.target;
+  document.getElementById(t==='artists'?'artistGrid':'albumGrid').classList.toggle('off',b.dataset.mode==='list');
+  document.getElementById(t==='artists'?'artistList':'albumList').classList.toggle('on',b.dataset.mode==='list');
 });
+document.getElementById('artistGrid').onclick=document.getElementById('artistList').onclick=e=>{
+  const el=e.target.closest('[data-artist]'); if(el) openArtist(+el.dataset.artist);
+};
+document.getElementById('albumGrid').onclick=document.getElementById('albumList').onclick=e=>{
+  const el=e.target.closest('[data-album]'); if(el) openAlbum(+el.dataset.album);
+};
+document.getElementById('plRows').onclick=e=>{
+  const del=e.target.closest('[data-del]');
+  if(del){ e.stopPropagation(); playlists.splice(+del.dataset.del,1); renderSidePlaylists(); renderPlaylists(); toast('歌单已删除（曲库歌曲不受影响）'); return; }
+  const row=e.target.closest('[data-pl]');
+  if(row){ activePlaylist=+row.dataset.pl; filterText=''; document.getElementById('plFilter').value=''; renderPlaylistDetail(); setView('playlistDetail','playlists'); }
+};
+document.getElementById('plFilter').oninput=e=>{ filterText=e.target.value; renderPlaylistDetail(); };
 
-// 网格 / 列表 视图切换（歌手页与专辑页）
-document.querySelectorAll('.view-tools .tool-btn').forEach(b=>{
-  b.onclick=()=>{
-    const target=b.dataset.target, mode=b.dataset.mode;
-    // 同一组按钮互斥高亮
-    b.parentElement.querySelectorAll('.tool-btn').forEach(x=>x.classList.remove('on'));
-    b.classList.add('on');
-    // 切换对应容器的网格 / 列表
-    const grid=document.getElementById(target==='artists'?'artistGrid':'albumGrid');
-    const list=document.getElementById(target==='artists'?'artistList':'albumList');
-    grid.classList.toggle('off', mode==='list');
-    list.classList.toggle('on', mode==='list');
-  };
-});
-
-// 主题：默认暗色（月亮）；暗色显示月亮，亮色显示太阳
+// 顶栏
 const root=document.documentElement;
-function theme(){
+document.getElementById('themeBtn').onclick=()=>{
   const dark=root.dataset.theme==='dark';
   root.dataset.theme=dark?'light':'dark';
-  document.querySelector('#themeBtn use').setAttribute('href', dark?'#i-sun':'#i-moon');
-  document.getElementById('themeBtn').title=dark?'切换深色':'切换浅色';
-}
-document.getElementById('themeBtn').onclick=theme;
+  document.querySelector('#themeBtn use').setAttribute('href',dark?'#i-sun':'#i-moon');
+  document.querySelectorAll('[data-seg="theme"] button').forEach(b=>b.classList.remove('on'));
+};
+document.getElementById('winClose').onclick=()=>document.getElementById('confirm').classList.add('show');
+document.getElementById('confirmTray').onclick=document.getElementById('confirmQuit').onclick=()=>document.getElementById('confirm').classList.remove('show');
+document.getElementById('confirm').onclick=e=>{ if(e.target.id==='confirm') e.currentTarget.classList.remove('show'); };
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ document.getElementById('confirm').classList.remove('show'); document.getElementById('settings').classList.remove('show'); document.getElementById('imm').classList.remove('show'); document.getElementById('qpOverlay').classList.remove('show'); }});
+document.getElementById('searchInput').addEventListener('keydown',e=>{
+  if(e.key!=='Enter') return;
+  const q=e.target.value.trim(); if(!q) return;
+  const hits=songs.map((s,i)=>i).filter(i=>(songs[i][0]+' '+songs[i][1]+' '+songs[i][2]).toLowerCase().includes(q.toLowerCase()));
+  document.getElementById('searchTitle').textContent=`“${q}” 的搜索结果`;
+  document.getElementById('searchLead').textContent=hits.length?`${hits.length} 个结果 · 跨全部文件夹`:'没有匹配的歌曲 · 换个关键词试试';
+  document.getElementById('searchRows').innerHTML=trackRows(hits.length?hits:[]);
+  setView('search',null);
+});
 
-// 播放
-let playing=true;
-function togglePlay(){
-  playing=!playing;
-  const ico=playing?'#i-pause':'#i-play';
-  document.getElementById('playBtn').querySelector('use').setAttribute('href',ico);
-  document.querySelector('#heroPlay use').setAttribute('href',ico);
-  document.querySelector('#heroPlay span').textContent=playing?'暂停':'播放';
-}
+// 播放栏
+function togglePlay(){ playing=!playing; renderPlaybar(); }
 document.getElementById('playBtn').onclick=togglePlay;
 document.getElementById('heroPlay').onclick=togglePlay;
-
-// 播放模式：一个按钮循环 列表循环 → 随机播放 → 单曲循环
-const MODES=[['#i-repeat','列表循环'],['#i-shuffle','随机播放'],['#i-repeatone','单曲循环']];
+document.getElementById('immPlay').onclick=togglePlay;
+const modeIcons=['#i-repeat','#i-shuffle','#i-repeatone'];
 let modeIdx=0;
-const modeBtn=document.getElementById('modeBtn');
-modeBtn.onclick=()=>{
-  modeIdx=(modeIdx+1)%MODES.length;
-  modeBtn.querySelector('use').setAttribute('href',MODES[modeIdx][0]);
-  modeBtn.title=MODES[modeIdx][1]+'（点击切换）';
-  modeBtn.classList.toggle('on',modeIdx!==0);
+document.getElementById('modeBtn').onclick=()=>{
+  modeIdx=(modeIdx+1)%modeIcons.length;
+  document.querySelector('#modeBtn use').setAttribute('href',modeIcons[modeIdx]);
+  document.getElementById('modeBtn').classList.toggle('on',modeIdx!==0);
+};
+// 音量滚轮 / 拖动（音量区）
+let vol=0.64;
+function paintVol(){
+  const pct=(vol*100).toFixed(0)+'%';
+  document.getElementById('volFill').style.width=pct;
+  document.getElementById('volKnob').style.left=pct;
+}
+function setVol(v){ vol=Math.min(1,Math.max(0,v)); paintVol(); toast('音量 '+Math.round(vol*100)+'%'); }
+document.getElementById('app').addEventListener('wheel',e=>{
+  const r=document.getElementById('volTrack').getBoundingClientRect();
+  if(e.clientX>=r.left-24&&e.clientX<=r.right+24&&e.clientY>=r.top-20&&e.clientY<=r.bottom+20){
+    e.preventDefault(); setVol(vol+(e.deltaY<0?0.05:-0.05));
+  }
+},{passive:false});
+document.getElementById('volTrack').onclick=e=>{
+  const r=e.currentTarget.getBoundingClientRect(); setVol((e.clientX-r.left)/r.width);
 };
 
-// 沉浸页
-const imm=document.getElementById('imm');
-document.getElementById('barCover').onclick=()=>imm.classList.add('show');
-document.getElementById('immBtn').onclick=()=>imm.classList.toggle('show');
-document.getElementById('immExpand').onclick=()=>imm.classList.add('show');
-document.getElementById('immClose').onclick=()=>imm.classList.remove('show');
-
-// 右下角播放队列小窗
-const qpOverlay=document.getElementById('qpOverlay');
-document.getElementById('queueToggle').onclick=()=>{
-  renderQueuePanel();
-  qpOverlay.classList.toggle('show');
-};
-document.getElementById('qpClose').onclick=()=>qpOverlay.classList.remove('show');
-qpOverlay.onclick=e=>{ if(e.target===qpOverlay) qpOverlay.classList.remove('show'); };
-
-// 队列页：清空 / 保存为歌单（演示）
-document.getElementById('queueClear').onclick=()=>{
-  queue.length=0; renderQueuePage(); renderQueuePanel();
-};
+// 队列小窗 / 沉浸页
+const qp=document.getElementById('qpOverlay');
+document.getElementById('queueToggle').onclick=()=>{ renderQueue(); qp.classList.toggle('show'); };
+document.getElementById('qpClose').onclick=()=>qp.classList.remove('show');
+qp.onclick=e=>{ if(e.target===qp) qp.classList.remove('show'); };
+document.getElementById('queueClear').onclick=()=>{ queueSet.clear(); renderQueue(); toast('播放队列已清空'); };
 document.getElementById('queueSave').onclick=()=>{
-  const b=document.getElementById('queueSave');
-  b.textContent='已保存'; setTimeout(()=>{b.innerHTML='<svg class="ic"><use href="#i-add"/></svg>保存为歌单';},1200);
+  playlists.push({name:'我的歌单 '+(playlists.length+1),tone:playlists.length%5,tracks:[...queueSet]});
+  renderSidePlaylists(); renderPlaylists(); toast('队列已保存为歌单');
+};
+const imm=document.getElementById('imm');
+const openImm=()=>imm.classList.add('show');
+document.getElementById('barCover').onclick=openImm;
+document.getElementById('immExpand').onclick=openImm;
+document.getElementById('immClose').onclick=()=>imm.classList.remove('show');
+const modeLabels=['原文','双语','翻译']; let lyricMode=1;
+document.getElementById('immMode').onclick=()=>{
+  lyricMode=(lyricMode+1)%3;
+  document.getElementById('immMode').textContent=modeLabels[lyricMode];
+  const box=document.getElementById('immLyric');
+  box.classList.toggle('hide-sub',lyricMode!==1);
+  if(lyricMode===2){
+    box.querySelectorAll('.line').forEach(l=>{
+      const sub=l.querySelector('.sub'); const main=l.firstChild;
+      l.dataset.main=l.dataset.main||main.textContent;
+      main.textContent=sub?sub.textContent:l.dataset.main;
+    });
+  } else {
+    box.querySelectorAll('.line').forEach(l=>{ if(l.dataset.main) l.firstChild.textContent=l.dataset.main; });
+  }
+  toast('歌词：'+modeLabels[lyricMode]);
 };
 
 // 设置页
 const settings=document.getElementById('settings');
 document.getElementById('setOpen').onclick=()=>settings.classList.add('show');
 document.getElementById('setClose').onclick=()=>settings.classList.remove('show');
-
-// 设置页分页切换
-document.querySelectorAll('.set-nav').forEach(b=>{
-  b.onclick=()=>{
-    document.querySelectorAll('.set-nav').forEach(n=>n.classList.remove('on'));
-    b.classList.add('on');
-    document.querySelectorAll('.set-page').forEach(p=>p.classList.remove('on'));
-    const page=document.querySelector('.set-page[data-page="'+b.dataset.page+'"]');
-    if(page) page.classList.add('on');
-  };
+document.querySelectorAll('.set-nav').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.set-nav').forEach(n=>n.classList.remove('on')); b.classList.add('on');
+  document.querySelectorAll('.set-page').forEach(p=>p.classList.toggle('on',p.dataset.page===b.dataset.page));
 });
-// 强调色色板切换
-document.querySelectorAll('.swatches').forEach(sw=>{
-  sw.querySelectorAll('i').forEach(i=>i.onclick=()=>{
-    sw.querySelectorAll('i').forEach(x=>x.classList.remove('on'));
-    i.classList.add('on');
-  });
+document.querySelectorAll('.swatches i').forEach(sw=>sw.onclick=()=>{
+  const p=sw.parentElement; p.querySelectorAll('i').forEach(x=>x.classList.remove('on')); sw.classList.add('on');
+  document.getElementById('accentName').textContent='当前：'+(sw.dataset.name||'自定义');
+  root.style.setProperty('--accent',sw.style.background);
 });
-// 开关与分段控件
 document.querySelectorAll('.switch').forEach(s=>s.onclick=()=>s.classList.toggle('on'));
 document.querySelectorAll('.seg').forEach(seg=>{
   seg.querySelectorAll('button').forEach(b=>b.onclick=()=>{
-    seg.querySelectorAll('button').forEach(x=>x.classList.remove('on'));
-    b.classList.add('on');
+    seg.querySelectorAll('button').forEach(x=>x.classList.remove('on')); b.classList.add('on');
+    if(seg.dataset.seg==='theme'){ const wantDark=b.textContent==='深色'; if((root.dataset.theme==='dark')!==wantDark) document.getElementById('themeBtn').click(); }
+    if(seg.dataset.seg==='mode'){
+      const map={'列表循环':'#i-repeat','随机播放':'#i-shuffle','单曲循环':'#i-repeatone'};
+      document.querySelector('#modeBtn use').setAttribute('href',map[b.textContent]);
+      document.getElementById('modeBtn').classList.toggle('on',b.textContent!=='列表循环');
+    }
   });
 });
+
+renderHome(); renderArtists(); renderAlbums(); renderSidePlaylists(); renderPlaylists(); renderPlaylistDetail(); renderQueue(); renderPlaybar(); paintVol();
 </script>
 </body>
 </html>

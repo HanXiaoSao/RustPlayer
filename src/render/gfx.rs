@@ -279,8 +279,8 @@ unsafe fn icon_font(px: i32) -> usize {
         *m.entry(px).or_insert_with(|| {
             let Some(face) = icon_face() else { return 0 };
             let w: Vec<u16> = face.encode_utf16().chain(std::iter::once(0)).collect();
-            // CLEARTYPE_QUALITY(5)：小字号下比 ANTIALIASED 更锐
-            CreateFontW(-px, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, w.as_ptr()) as usize
+            // 图标字形用灰度抗锯齿（AA）：透明背景 + ClearType 在小字号下边缘会出现彩边/锯齿
+            CreateFontW(-px, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, w.as_ptr()) as usize
         })
     })
 }
@@ -340,11 +340,8 @@ pub(crate) unsafe fn font_for(size: i32, weight: i32) -> usize {
     FONTS.with(|m| {
         let mut m = m.borrow_mut();
         *m.entry((size, weight)).or_insert_with(|| {
-            // "Microsoft YaHei UI" has real CJK glyphs; Segoe UI does not, so
-            // every Chinese string fell back to a font-linked face at
-            // ANTIALIASED quality - which reads as blurry on the light theme.
-            // CLEARTYPE_QUALITY (5) keeps stems sharp at 11-13 px.
-            let face: Vec<u16> = "Microsoft YaHei UI\0".encode_utf16().collect();
+            // 默认 UI 字体：微软雅黑（Microsoft YaHei），CLEARTYPE_QUALITY (5) 在小字号下更锐。
+            let face: Vec<u16> = "Microsoft YaHei\0".encode_utf16().collect();
             CreateFontW(-size, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr()) as usize
         })
     })
@@ -526,7 +523,7 @@ pub(crate) unsafe fn ellipsize(hdc: HDC, s: &str, size: i32, weight: i32, max_w:
 // Cover cache: decoded on a worker thread, rounded + masked there, disposed the
 // moment a card leaves the viewport.
 // ---------------------------------------------------------------------------
-pub(crate) const COVER_PX: i32 = 160;
+pub(crate) const COVER_PX: i32 = 192;
 
 
 // ---------------------------------------------------------------------------
@@ -555,8 +552,8 @@ unsafe fn blit_cover(g: *mut c_void, img: *mut c_void, src: i32,
     GdipSetSmoothingMode(g, 4);       // AntiAlias：FillPath 的圆角靠它变平滑
     GdipSetPixelOffsetMode(g, 4);     // Half：让 160→40 这种缩放不偏半像素
     let mut brush: *mut c_void = ptr::null_mut();
-    // WrapModeTile(0) + 目标矩形 = 把 src×src 的图正好映射到 x,y,size,size 一次
-    if GdipCreateTexture2(img, 0, x, y, size, size, &mut brush) == 0 && !brush.is_null() {
+    // WrapModeClamp(4)：抗锯齿边缘采样不越界，避免把对边像素卷到圆角上产生脏边/锯齿
+    if GdipCreateTexture2(img, 4, x, y, size, size, &mut brush) == 0 && !brush.is_null() {
         GdipFillPath(g, brush, p);
         GdipDeleteBrush(brush);
     } else {
@@ -580,11 +577,39 @@ unsafe fn blit_cover(g: *mut c_void, img: *mut c_void, src: i32,
         }
         GdipDeletePath(ring);
     }
+    // 恢复帧级像素偏移模式，避免影响后续圆角/1px 线条的清晰度
+    GdipSetPixelOffsetMode(g, 2);
 }
 
-pub(crate) unsafe fn draw_cover(g: *mut c_void, img: *mut c_void, px: i32,
-                                x: f32, y: f32, size: f32, radius: f32) {
+/// 容器遮罩环：沿封面轮廓向内/外各压一点点（约 1.3px），用所在表面的实色
+/// 把缩放后的锯齿毛边盖住，让封面边缘看起来与圆角容器完全一致。
+pub(crate) unsafe fn mask_cover_ring(g: *mut c_void, x: f32, y: f32, size: f32,
+                                     radius: f32, color: u32) {
+    if size <= 2.0 { return; }
+    GdipSetSmoothingMode(g, 4);
+    GdipSetPixelOffsetMode(g, 4);
+    let mut pen: *mut c_void = ptr::null_mut();
+    if GdipCreatePen1(color, 1.6, 2, &mut pen) == 0 && !pen.is_null() {
+        let inset = 0.5;
+        let p = rounded_path(x + inset, y + inset, size - inset * 2.0,
+                             size - inset * 2.0, (radius - inset).max(0.0));
+        if !p.is_null() {
+            GdipDrawPath(g, pen, p);
+            GdipDeletePath(p);
+        }
+        GdipDeletePen(pen);
+    }
+    GdipSetPixelOffsetMode(g, 2);
+}
+
+/// 画封面并在边缘盖一圈遮罩环（`ring` = 所在表面的实色；0 = 不盖）。
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn draw_cover_on(g: *mut c_void, img: *mut c_void, px: i32,
+                                   x: f32, y: f32, size: f32, radius: f32, ring: u32) {
     blit_cover(g, img, px, x, y, size, radius);
+    if ring != 0 {
+        mask_cover_ring(g, x.round(), y.round(), size, radius, ring);
+    }
 }
 
 /// 绕自身中心旋转绘制封面。设计稿首页 Hero 封面 `transform:rotate(4deg)`。
@@ -596,11 +621,11 @@ pub(crate) unsafe fn draw_cover(g: *mut c_void, img: *mut c_void, px: i32,
 pub(crate) unsafe fn draw_cover_rotated(
     g: *mut c_void, img: Option<*mut c_void>, px: i32,
     x: f32, y: f32, size: f32, radius: f32, deg: f32,
-    fallback: (u32, u32),
+    fallback: (u32, u32), ring: u32,
 ) {
     if deg.abs() < 0.01 {
         match img {
-            Some(i) => blit_cover(g, i, px, x, y, size, radius),
+            Some(i) => draw_cover_on(g, i, px, x, y, size, radius, ring),
             None => fill_round_grad(g, x, y, size, size, radius, fallback.0, fallback.1),
         }
         return;
@@ -614,7 +639,7 @@ pub(crate) unsafe fn draw_cover_rotated(
     GdipRotateWorldTransform(g, deg, 0);
     GdipTranslateWorldTransform(g, -cx, -cy, 0);
     match img {
-        Some(i) => blit_cover(g, i, px, x, y, size, radius),
+        Some(i) => draw_cover_on(g, i, px, x, y, size, radius, ring),
         None => fill_round_grad(g, x, y, size, size, radius, fallback.0, fallback.1),
     }
     if saved {

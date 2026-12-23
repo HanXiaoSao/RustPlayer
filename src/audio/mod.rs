@@ -59,6 +59,8 @@ pub(crate) struct Shared {
     pub(crate) err: AtomicU32,
     /// 输出流已死（拔耳机 / 驱动重置）。UI 线程看到就调 `Output::rebuild`。
     pub(crate) stream_dead: AtomicBool,
+    /// 切歌淡入淡出时长（毫秒），0 = 关闭
+    pub(crate) fade_ms: AtomicU32,
 }
 
 impl Shared {
@@ -100,6 +102,8 @@ impl Shared {
         self.rg.store(linear.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }
     pub(crate) fn get_rg(&self) -> f32 { f32::from_bits(self.rg.load(Ordering::Relaxed)) }
+
+    pub(crate) fn set_fade_ms(&self, ms: u32) { self.fade_ms.store(ms.min(2000), Ordering::Relaxed); }
 
     pub(crate) fn elapsed_ms(&self) -> u64 {
         let n = self.elapsed.load(Ordering::Relaxed) as u64;
@@ -182,11 +186,25 @@ impl Output {
     ///
     /// 返回 true 表示新流已经起来；没有可用设备时保持 false，由调用方下次重试。
     pub(crate) fn rebuild(&self) -> bool {
+        self.rebuild_with(None, 0)
+    }
+
+    /// 按指定设备名与缓冲大小重建输出流。`device = None` 用系统默认；
+    /// `buffer = 0` 用设备默认缓冲。
+    pub(crate) fn rebuild_with(&self, device: Option<&str>, buffer: u32) -> bool {
         let mut g = self.inner.borrow_mut();
         // 先把旧流 drop 掉：同一个设备上并存两条流会被 WASAPI 拒绝
         g.stream = None;
         let host = cpal::default_host();
-        let Some(dev) = host.default_output_device() else { return false; };
+        let found = if let Some(name) = device {
+            host.output_devices().ok().and_then(|mut ds| {
+                ds.find(|d| d.description().map(|desc| desc.name() == name).unwrap_or(false))
+            })
+        } else {
+            None
+        };
+        let dev = found.or_else(|| host.default_output_device());
+        let Some(dev) = dev else { return false; };
         let (rate, ch) = dev.default_output_config().ok()
             .map(|c| (c.sample_rate(), c.channels()))
             .filter(|&(r, c)| r >= 8_000 && c > 0)
@@ -196,16 +214,24 @@ impl Output {
         g.shared.out_rate.store(rate, Ordering::Relaxed);
         g.shared.out_ch.store(ch as u32, Ordering::Relaxed);
         g.format = Some((rate, ch));
-        g.stream = output::build_output(&dev, &g.shared, rate, ch);
+        g.stream = output::build_output(&dev, &g.shared, rate, ch, buffer);
         let ok = g.stream.is_some();
         if ok { g.shared.stream_dead.store(false, Ordering::Relaxed); }
         ok
     }
 }
 
+/// 枚举当前系统的输出设备名（空字符串 = 不可用/无设备）。
+pub(crate) fn list_output_devices() -> Vec<String> {
+    cpal::default_host().output_devices().ok()
+        .map(|ds| ds.filter_map(|d| d.description().ok().map(|desc| desc.name().to_string()))
+            .filter(|n| !n.is_empty()).collect())
+        .unwrap_or_default()
+}
+
 /// `on_decoder_thread` 在解码线程启动时执行一次，用来把它提到
 /// `THREAD_PRIORITY_ABOVE_NORMAL` —— 具体平台调用由 `main` 提供，本模块保持零 Win32。
-pub(crate) fn start_audio(on_decoder_thread: impl Fn() + Send + 'static) -> (Audio, Output) {
+pub(crate) fn start_audio(on_decoder_thread: impl Fn() + Send + 'static, buffer_size: u32) -> (Audio, Output) {
     let host = cpal::default_host();
     let device = host.default_output_device();
     // 输出格式跟设备（WASAPI 共享模式的混音格式）走：硬编码 44.1k 在 48k 设备上
@@ -233,10 +259,11 @@ pub(crate) fn start_audio(on_decoder_thread: impl Fn() + Send + 'static) -> (Aud
         ended: AtomicBool::new(false),
         err: AtomicU32::new(ERR_NONE),
         stream_dead: AtomicBool::new(false),
+        fade_ms: AtomicU32::new(150),
     });
 
     let stream = match device.as_ref() {
-        Some(d) => output::build_output(d, &shared, out_rate, out_ch),
+        Some(d) => output::build_output(d, &shared, out_rate, out_ch, buffer_size),
         None => {
             shared.err.store(ERR_NO_DEVICE, Ordering::Relaxed);
             None

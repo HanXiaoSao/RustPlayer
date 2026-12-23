@@ -133,10 +133,17 @@ if s.ctx.is_some() {
                     .filter_map(|&i| s.tracks.get(i))
                     .map(|t| t.path.clone()).collect();
                 let pl = &mut s.cfg.playlists[pi];
-                for p in add {
-                    if !pl.tracks.contains(&p) { pl.tracks.push(p); }
+                let mut added = 0usize;
+                for p in &add {
+                    if !pl.tracks.contains(p) { pl.tracks.push(p.clone()); added += 1; }
                 }
-                s.cfg.save();
+                let name = pl.name.clone();
+                if added > 0 {
+                    s.cfg.save();
+                    s.notify(format!("已加入《{name}》（{added} 首）"));
+                } else {
+                    s.notify(format!("这些歌曲都已在《{name}》中"));
+                }
             }
         }
         s.ctx = None;
@@ -189,19 +196,44 @@ if h.btn == ids::SEARCH_FIELD {
     unsafe { InvalidateRect(ch, ptr::null(), 0); }
     return;
 }
+if h.btn == ids::PL_FILTER {
+    unsafe {
+        let e = crate::search_edit::PL_EDIT_HWND as HWND;
+        if !e.is_null() {
+            SetFocus(e);
+        }
+    }
+    drop(s);
+    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+    return;
+}
 // any click elsewhere takes the keyboard back from the field
 unsafe {
-    if EDIT_HWND != 0 && GetFocus() == EDIT_HWND as HWND {
+    let f = GetFocus();
+    let on_edit = (EDIT_HWND != 0 && f == EDIT_HWND as HWND)
+        || (crate::search_edit::PL_EDIT_HWND != 0 && f == crate::search_edit::PL_EDIT_HWND as HWND);
+    if on_edit {
         SetFocus(wh);
         InvalidateRect(ch, ptr::null(), 0);
     }
+}
+
+// 沉浸页：歌词显示模式切换（原文 → 双语 → 翻译 → 原文）
+if s.immersive && h.btn == ids::LYRIC_MODE {
+    s.cfg.lyrics_display = (s.cfg.lyrics_display + 1) % 3;
+    s.cfg.save();
+    let label = match s.cfg.lyrics_display { 0 => "原文", 2 => "翻译", _ => "双语" };
+    s.osd(format!("歌词：{label}"));
+    drop(s);
+    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+    return;
 }
 
 // 沉浸页：点进度条按比例跳，点歌词行跳到该句
 if s.immersive && (h.btn == ids::IMM_PROGRESS || h.btn == ids::IMM_LYRIC) {
     let total = s.current.and_then(|i| s.tracks.get(i)).map(|t| t.duration).unwrap_or(0);
     let ms = if h.btn == ids::IMM_LYRIC {
-        h.row.and_then(|i| s.lrc.get(i)).map(|(t, _)| *t)
+        h.row.and_then(|i| s.lrc.get(i)).map(|l| l.t)
     } else {
         h.prog.filter(|_| total > 0)
             .map(|p| (p * total as f32) as u64 * 1000)
@@ -273,6 +305,18 @@ if (ids::CLOSE_ASK..=ids::CLOSE_QUIT).contains(&h.btn) {
     unsafe { InvalidateRect(ch, ptr::null(), 0); }
     return;
 }
+if h.btn == ids::CONFIRM_PL_DELETE || h.btn == ids::CONFIRM_PL_CANCEL {
+    let pi = s.pl_delete_ask.take();
+    if h.btn == ids::CONFIRM_PL_DELETE {
+        if let Some(pi) = pi {
+            s.delete_playlist(pi);
+            s.notify("歌单已删除（曲库歌曲不受影响）");
+        }
+    }
+    drop(s);
+    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+    return;
+}
 if (ids::CONFIRM_TRAY..=ids::CONFIRM_OUTSIDE).contains(&h.btn) {
     // 关闭确认框：最小化到托盘 / 退出 / 勾选"记住" / 点外部取消
     match h.btn {
@@ -294,6 +338,7 @@ if (ids::CONFIRM_TRAY..=ids::CONFIRM_OUTSIDE).contains(&h.btn) {
         ids::CONFIRM_OUTSIDE => {
             // 点卡片外 = 取消：弹窗必须永远能关掉
             s.close_ask = false;
+            s.pl_delete_ask = None;
             drop(s);
             unsafe { InvalidateRect(ch, ptr::null(), 0); }
         }
@@ -337,6 +382,22 @@ if h.btn == ids::NAV_FORWARD {
 }
 if (ids::SET_PAGE_BASE..=ids::SET_PAGE_BASE + 4).contains(&h.btn) {
     s.settings_page = h.btn - ids::SET_PAGE_BASE;
+    s.scroll_list = 0.0;
+    s.scroll_list_t = 0.0;
+    drop(s);
+    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+    return;
+}
+if (ids::GRID_FILTER_BASE..ids::GRID_FILTER_BASE + 3).contains(&h.btn) {
+    s.grid_filter = h.btn - ids::GRID_FILTER_BASE;
+    s.scroll_list = 0.0;
+    s.scroll_list_t = 0.0;
+    drop(s);
+    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+    return;
+}
+if (ids::GRID_SORT_BASE..ids::GRID_SORT_BASE + 2).contains(&h.btn) {
+    s.grid_sort = h.btn - ids::GRID_SORT_BASE;
     s.scroll_list = 0.0;
     s.scroll_list_t = 0.0;
     drop(s);
@@ -430,22 +491,34 @@ if h.btn == ids::IMM_BACK {
     unsafe { InvalidateRect(ch, ptr::null(), 0); }
     return;
 }
-// 设置 - 外观：主题 / 强调色
-if h.btn == ids::SET_THEME_LIGHT || h.btn == ids::SET_THEME_DARK {
-    let dark = h.btn == ids::SET_THEME_DARK;
-    if s.cfg.dark != dark {
-        crate::theme::set_dark(dark);
-        s.cfg.dark = dark;
-        s.cfg.save();
-        drop(s);
-        unsafe {
-            set_dwm_border(wh);
-            let e = EDIT_HWND as HWND;
-            if !e.is_null() { InvalidateRect(e, ptr::null(), 1); }
-            InvalidateRect(ch, ptr::null(), 0);
-        }
-        return;
+// 设置 - 外观：主题 / 强调色 / 密度
+if h.btn == ids::SET_THEME_LIGHT || h.btn == ids::SET_THEME_DARK || h.btn == ids::SET_THEME_SYSTEM {
+    let (dark, follow) = match h.btn {
+        ids::SET_THEME_LIGHT => (false, false),
+        ids::SET_THEME_DARK => (true, false),
+        _ => (crate::platform::system_prefers_dark().unwrap_or(crate::theme::is_dark()), true),
+    };
+    s.cfg.theme_follow = follow;
+    s.cfg.dark = dark;
+    crate::theme::set_dark(dark);
+    s.cfg.save();
+    drop(s);
+    unsafe {
+        set_dwm_border(wh);
+        let e = EDIT_HWND as HWND;
+        if !e.is_null() { InvalidateRect(e, ptr::null(), 1); }
+        InvalidateRect(ch, ptr::null(), 0);
     }
+    return;
+}
+if (ids::SET_DENSITY_BASE..=ids::SET_DENSITY_BASE + 2).contains(&h.btn) {
+    let d = h.btn - ids::SET_DENSITY_BASE;
+    s.cfg.density = d;
+    s.cfg.save();
+    crate::layout::set_density(d);
+    s.rebuild_rows();
+    s.scroll_list = 0.0;
+    s.scroll_list_t = 0.0;
     drop(s);
     unsafe { InvalidateRect(ch, ptr::null(), 0); }
     return;
@@ -460,6 +533,62 @@ if (ids::SET_ACCENT_BASE..=ids::SET_ACCENT_BASE + 4).contains(&h.btn) {
     unsafe { InvalidateRect(ch, ptr::null(), 0); }
     return;
 }
+if (ids::SET_OPT_BASE..=ids::SET_OPT_BASE + 2).contains(&h.btn)
+    || matches!(h.btn, ids::SET_SHOW_COVERS | ids::SET_SHOW_AZ | ids::SET_ROUNDED
+        | ids::SET_RESUME_POS | ids::SET_AUTO_NEXT | ids::SET_REMEMBER_MODE
+        | ids::SET_REMEMBER_VOL) {
+    let mut border = false;
+    match h.btn {
+        ids::SET_OPT_BASE => s.cfg.auto_scan = !s.cfg.auto_scan,
+        x if x == ids::SET_OPT_BASE + 1 => s.cfg.scan_recursive = !s.cfg.scan_recursive,
+        x if x == ids::SET_OPT_BASE + 2 => s.cfg.scan_notify = !s.cfg.scan_notify,
+        ids::SET_SHOW_COVERS => s.cfg.show_covers = !s.cfg.show_covers,
+        ids::SET_SHOW_AZ => s.cfg.show_az = !s.cfg.show_az,
+        ids::SET_ROUNDED => {
+            s.cfg.window_rounded = !s.cfg.window_rounded;
+            crate::platform::set_round_enabled(s.cfg.window_rounded);
+            border = true;
+        }
+        ids::SET_RESUME_POS => s.cfg.resume_position = !s.cfg.resume_position,
+        ids::SET_AUTO_NEXT => s.cfg.auto_next = !s.cfg.auto_next,
+        ids::SET_REMEMBER_MODE => s.cfg.remember_mode = !s.cfg.remember_mode,
+        ids::SET_REMEMBER_VOL => s.cfg.remember_volume = !s.cfg.remember_volume,
+        _ => {}
+    }
+    s.cfg.save();
+    drop(s);
+    unsafe {
+        if border { set_dwm_border(wh); }
+        InvalidateRect(ch, ptr::null(), 0);
+    }
+    return;
+}
+if (ids::SET_FADE_BASE..=ids::SET_FADE_BASE + 2).contains(&h.btn) {
+    let fade = [0u32, 150, 300][(h.btn - ids::SET_FADE_BASE) as usize];
+    s.cfg.fade_ms = fade;
+    s.cfg.save();
+    drop(s);
+    audio.shared.set_fade_ms(fade);
+    unsafe { InvalidateRect(ch, ptr::null(), 0); }
+    return;
+}
+if (ids::HOTKEY_BASE..ids::HOTKEY_BASE + crate::hotkeys::ACTION_COUNT as u8).contains(&h.btn) {
+    s.hotkey_record = Some(h.btn - ids::HOTKEY_BASE);
+    drop(s);
+    unsafe { SetFocus(ch); InvalidateRect(ch, ptr::null(), 0); }
+    return;
+}
+if h.btn == ids::HOTKEY_CLEAR {
+    s.cfg.hotkeys.clear();
+    s.cfg.save();
+    drop(s);
+    unsafe {
+        crate::hotkeys::register_all(wh, &state.borrow().cfg);
+        InvalidateRect(ch, ptr::null(), 0);
+    }
+    state.borrow_mut().notify("已清空全部全局快捷键");
+    return;
+}
 if (ids::SET_MODE_BASE..=ids::SET_MODE_BASE + 2).contains(&h.btn) {
     let mode = match h.btn - ids::SET_MODE_BASE {
         0 => crate::state::PlayMode::Loop,
@@ -471,6 +600,30 @@ if (ids::SET_MODE_BASE..=ids::SET_MODE_BASE + 2).contains(&h.btn) {
     s.cfg.save();
     drop(s);
     unsafe { InvalidateRect(ch, ptr::null(), 0); }
+    return;
+}
+if h.btn == ids::SET_AUDIO_DEVICE {
+    let devices = crate::audio::list_output_devices();
+    let next = {
+        let cur = s.cfg.output_device.as_str();
+        let idx = devices.iter().position(|d| d == cur).map(|i| i + 1).unwrap_or(0);
+        if idx >= devices.len() { String::new() } else { devices[idx].clone() }
+    };
+    s.cfg.output_device = next.clone();
+    s.cfg.save();
+    drop(s);
+    unsafe { crate::OUTPUT_REBUILD.store(true, Ordering::Relaxed); InvalidateRect(ch, ptr::null(), 0); }
+    state.borrow_mut().notify(if next.is_empty() { "输出设备：系统默认".to_string() } else { format!("输出设备：{next}") });
+    return;
+}
+if (ids::SET_BUFFER_BASE..=ids::SET_BUFFER_BASE + 3).contains(&h.btn) {
+    let sizes = [0u32, 256, 512, 1024];
+    let sz = sizes[(h.btn - ids::SET_BUFFER_BASE) as usize];
+    s.cfg.buffer_size = sz;
+    s.cfg.save();
+    drop(s);
+    unsafe { crate::OUTPUT_REBUILD.store(true, Ordering::Relaxed); InvalidateRect(ch, ptr::null(), 0); }
+    state.borrow_mut().notify(if sz == 0 { "缓冲大小：默认".to_string() } else { format!("缓冲大小：{sz} 采样点") });
     return;
 }
 if h.btn == ids::SET_REPLAY {
@@ -527,10 +680,13 @@ if h.btn == ids::DETAIL_ADD_PL {
             .filter_map(|&i| s.tracks.get(i))
             .map(|t| t.path.clone()).collect();
         let pl = &mut s.cfg.playlists[pi];
+        let mut added = 0usize;
         for p in add {
-            if !pl.tracks.contains(&p) { pl.tracks.push(p); }
+            if !pl.tracks.contains(&p) { pl.tracks.push(p); added += 1; }
         }
+        let name = pl.name.clone();
         s.cfg.save();
+        s.notify(format!("已新建《{name}》并加入 {added} 首"));
     } else {
         // 复用右键弹层：位置贴在按钮左下角，条目是歌单名
         let r = l.detail_btn(1);
@@ -676,6 +832,20 @@ else if h.nav == 3 {
     s.clear_search(); s.set_view(View::Albums);
     redraw_main = true; redraw_side = true;
 }
+else if h.btn == ids::PL_SHUFFLE {
+    if let View::Playlist(pi) = s.view {
+        let first = s.shuffle_playlist(pi);
+        drop(s);
+        if let Some(ti) = first {
+            play_at(state, audio, ti);
+        } else {
+            s = state.borrow_mut();
+            s.notify("这个歌单还没有歌曲");
+        }
+        unsafe { InvalidateRect(ch, ptr::null(), 0); }
+        return;
+    }
+}
 else if (ids::PL_NEW..=ids::PL_BACK).contains(&h.btn) {
     // 歌单：40 新建 / 41 播放全部 / 42 添加歌曲 / 43 重命名
     //       44 删除歌单 / 45 完成添加 / 46 返回总览
@@ -687,10 +857,17 @@ else if (ids::PL_NEW..=ids::PL_BACK).contains(&h.btn) {
             s.scroll_list_t = 0.0;
         }
         ids::PL_PLAY_ALL => {
-            let first = s.play_all();
+            let first = if let View::Playlist(pi) = s.view {
+                s.play_playlist(pi)
+            } else {
+                s.play_all()
+            };
             drop(s);
             if let Some(ti) = first {
                 play_at(state, audio, ti);
+            } else {
+                s = state.borrow_mut();
+                s.notify("这个歌单还没有歌曲");
             }
             unsafe { InvalidateRect(ch, ptr::null(), 0); }
             return;
@@ -729,8 +906,12 @@ else if (ids::PL_NEW..=ids::PL_BACK).contains(&h.btn) {
         }
         ids::PL_DELETE => {
             if let Some(pi) = s.hover_pl {
-                s.delete_playlist(pi);
+                s.pl_delete_ask = Some(pi);
+                s.hover_btn = 0;
             }
+            drop(s);
+            unsafe { InvalidateRect(ch, ptr::null(), 0); }
+            return;
         }
         ids::PL_DONE => {
             if let View::PlaylistAdd(pi) = s.view {

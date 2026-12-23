@@ -11,8 +11,8 @@ use crate::render::gfx::{
 use crate::state::{PlayMode, State};
 use crate::theme::scale::*;
 use crate::theme::{
-    c_mute, c_text, g_accent, g_accent2, g_hover_bg, g_line, g_mute,
-    g_on_accent, g_text, g_text2, ga, th,
+    c_mute, c_text, g_accent, g_hover_bg, g_line, g_line2, g_mute,
+    g_on_accent, g_text, g_text2,
 };
 use crate::ui::icons::Icon;
 use crate::ui::ids;
@@ -21,11 +21,15 @@ use crate::ui::Hit;
 /// 左区：封面 + 曲名 + 歌手。
 unsafe fn draw_bar_art(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     let (cx, cy, cs) = l.bar_cover();
-    if let Some(alb) = s.album_of_current() {
-        if let Some(c) = s.album_key_of_idx(alb).and_then(|key| s.cache.covers.get(&key)) {
-            c.paint(g, cx, cy, cs, 8.0);
+    if let Some(cur) = s.current {
+        if let Some(c) = s.track_cover(cur) {
+            c.paint_on(g, cx, cy, cs, 8.0, crate::theme::g_panel());
         } else {
-            let (g1, g2) = crate::theme::cover_grad(alb);
+            let grad = s.current
+                .and_then(|i| s.tracks.get(i))
+                .map(|t| if t.album.is_empty() { cur % 8 } else { t.album_idx })
+                .unwrap_or(0);
+            let (g1, g2) = crate::theme::cover_grad(grad);
             fill_round_grad(g, cx, cy, cs, cs, 8.0, g1, g2);
         }
     } else {
@@ -67,9 +71,8 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
     {
         let id = ids::PLAY_MODE;
         let hot = s.hover_btn == id || s.pressed_btn == id;
-        if hot { fill_round(g, mxc - 16.0, myc - 16.0, 32.0, 32.0, R_MD, g_hover_bg()); }
         let on = s.play_mode != PlayMode::Loop;
-        // 设计稿 `.ctr .tp{color:var(--t2)}`、`.tp.on{color:var(--accent)}`
+        // 设计稿 `.ctr .tp{color:var(--t2)}`、`.tp.on{color:var(--accent)}`，悬停只变色
         let col = if on { g_accent() } else if hot { g_text() } else { g_text2() };
         let ic = match s.play_mode {
             PlayMode::Shuffle => Icon::Shuffle,
@@ -82,22 +85,15 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
     // 上一首 / 下一首
     for (x, id, ic) in [(vcx, ids::PREV, Icon::Prev), (ncx, ids::NEXT, Icon::Next)] {
         let hot = s.hover_btn == id;
-        if hot { fill_round(g, x - 16.0, pcy - 16.0, 32.0, 32.0, R_MD, g_hover_bg()); }
-        // 设计稿 `.ctr .tp{color:var(--t2)}`：上一首/下一首静息用 t2，不是 t3
+        // 设计稿 `.ctr .tp{color:var(--t2)}`：上一首/下一首静息用 t2，悬停 t1、无底色
         draw_icon(g, hdc, ic, x, pcy, 17.0, if hot { g_text() } else { g_text2() });
     }
 
-    // 播放键：46px 渐变实心圆
-    let hot = s.hover_btn == ids::PLAY;
-    if hot {
-        fill_round(g, pcx - 27.0, pcy - 27.0, 54.0, 54.0, 27.0, ga(30, th().accent));
-    }
-    // 设计稿 `.play{background:linear-gradient(140deg,var(--accent),#9B6BFF)}`：
-    // 第二端是固定的紫，不是主题的 accent2（否则青色调下按钮会变青）
+    // 播放键：46px 渐变实心圆，图标 21
     fill_round_grad(g, pcx - 23.0, pcy - 23.0, 46.0, 46.0, 23.0,
                     g_accent(), crate::theme::ga(255, (0x9B, 0x6B, 0xFF)));
     draw_icon(g, hdc, if playing { Icon::Pause } else { Icon::Play },
-              pcx + if playing { 0.0 } else { 1.0 }, pcy, 20.0, g_on_accent());
+              pcx + if playing { 0.0 } else { 1.0 }, pcy, 21.0, g_on_accent());
 
     // 进度条（播放钮下方）
     let total = s.current.and_then(|i| s.tracks.get(i)).map(|t| t.duration).unwrap_or(0);
@@ -112,16 +108,18 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
     };
     let pct = if total > 0 { (elapsed as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
     let (px, py, pw, ph) = l.progress();
-    let trk = if s.hover_prog || s.prog_drag { 5.0 } else { ph };
+    let trk = ph;
     let ty = py + (ph - trk) * 0.5;
-    fill_round(g, px, ty, pw, trk, trk * 0.5, ga(38, th().t1));
+    // 设计稿 `.pg-line .track{height:3px;background:var(--line-2)}`，悬停不改变主进度条高度
+    fill_round(g, px, ty, pw, trk, trk * 0.5, g_line2());
     if pct > 0.0 {
         let fw = (pw * pct).max(trk);
-        fill_round_grad(g, px, ty, fw, trk, trk * 0.5, g_accent(), g_accent2());
+        // 设计稿 `.pg-line .track .f{background:var(--t1)}`：主进度条用 t1
+        fill_round(g, px, ty, fw, trk, trk * 0.5, g_text());
         if s.hover_prog || s.prog_drag {
             let cx = px + pw * pct;
-            let r = if s.prog_drag { 6.5 } else { 5.5 };
-            fill_round(g, cx - r, ty + trk * 0.5 - r, r * 2.0, r * 2.0, r, g_on_accent());
+            let r = 4.5;
+            fill_round(g, cx - r, ty + trk * 0.5 - r, r * 2.0, r * 2.0, r, g_text());
         }
     }
     // 时间码（进度条两端，各占 34 宽：左侧右对齐、右侧左对齐，设计稿 `.pg-line span`）
@@ -141,14 +139,15 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
         { let (x, y) = l.expand_btn_c(); (x, y, ids::IMM_EXPAND, false) },
     ] {
         let hot = s.hover_btn == id || s.pressed_btn == id;
-        if hot || on { fill_round(g, cx2 - 16.0, cy2 - 16.0, 32.0, 32.0, R_MD, g_hover_bg()); }
+        // 设计稿 `.ib:hover{background:var(--hover);color:var(--t1)}`，`.ib.on` 只变强调色
+        if hot { fill_round(g, cx2 - 15.0, cy2 - 15.0, 30.0, 30.0, R_MD, g_hover_bg()); }
         let col = if on { g_accent() } else if hot { g_text() } else if muted { g_text2() } else { g_mute() };
         let ic = match id {
             ids::VOL_BTN => if muted { Icon::Mute } else { Icon::Volume },
             ids::QUEUE_POPUP => Icon::Playlist,
             _ => Icon::Expand,
         };
-        draw_icon(g, hdc, ic, cx2, cy2, 18.0, col);
+        draw_icon(g, hdc, ic, cx2, cy2, 16.0, col);
     }
 }
 
@@ -157,16 +156,16 @@ fn fmt_time(secs: u32) -> String {
 }
 
 /// 音量横向轨。
-pub(crate) unsafe fn draw_vol_live(g: *mut c_void, s: &State, a: &Audio, l: &Layout) {
+pub(crate) unsafe fn draw_vol_live(g: *mut c_void, _s: &State, a: &Audio, l: &Layout) {
     let (tx, ty, tw, tht) = l.volume(true);
     if tw <= 1.0 { return; }
     let vol = a.shared.get_volume().clamp(0.0, 1.0);
     let filled = tw * vol;
     let r = tht * 0.5;
-    fill_round(g, tx, ty, tw, tht, r, ga(38, th().t1));
+    // 设计稿 `.vol{background:var(--line-2)}`，填充 `var(--t2)`，圆点 `var(--t1)`
+    fill_round(g, tx, ty, tw, tht, r, g_line2());
     if filled > 0.0 {
-        fill_round(g, tx, ty, filled, tht, r,
-                   if s.vol_drag { g_accent() } else { ga(220, th().t1) });
+        fill_round(g, tx, ty, filled, tht, r, g_text2());
     }
     let kx = tx + filled;
     fill_round(g, kx - 4.5, ty + r - 4.5, 9.0, 9.0, 4.5, g_text());

@@ -2,7 +2,7 @@
 use winapi::ctypes::c_void;
 use winapi::shared::windef::HDC;
 
-use crate::layout::{rect, rect_hit, Layout, ROW_H};
+use crate::layout::{rect, rect_hit, Layout, list_row_h, queue_row_h, card_row_h};
 use crate::render::gfx::{draw_icon, fill_round, text_center_y};
 use crate::state::{State, View};
 use crate::theme::scale::*;
@@ -55,9 +55,8 @@ unsafe fn draw_playlist_detail(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) 
 /// 全部歌曲页：标题 + 播放全部 + 歌曲表。
 unsafe fn draw_all_songs(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     let x = l.content_left();
-    let top = l.view_top();
 
-    widgets::title_with_meta(hdc, x, top + 34.0, "全部歌曲",
+    widgets::title_with_meta(hdc, x, l.view_top() + crate::layout::PAD_TOP + 17.0, "全部歌曲",
                              &format!("{} 首歌", s.alive_count()), l.content_w());
 
     // 播放全部
@@ -68,7 +67,7 @@ unsafe fn draw_all_songs(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
 
     let table_top = l.table_top(View::AllSongs);
     let view_h = l.list_view_h(View::AllSongs);
-    library::draw_song_table(g, hdc, s, l, table_top, view_h, ROW_H,
+    library::draw_song_table(g, hdc, s, l, table_top, view_h, list_row_h(),
         &s.order, false, "还没有音乐，点左下角「设置」添加文件夹");
     draw_az_rail(g, hdc, s, l, View::AllSongs);
     draw_locate(g, hdc, s, l);
@@ -103,6 +102,7 @@ pub(crate) const AZ_LETTERS: [&str; 27] = [
 pub(crate) fn az_available(s: &State) -> [bool; 27] { s.az }
 
 pub(crate) unsafe fn draw_az_rail(g: *mut c_void, hdc: HDC, s: &State, l: &Layout, view: View) {
+    if !s.cfg.show_az { return; }
     if matches!(view, View::Queue | View::Settings | View::Playlists
                     | View::Playlist(_) | View::PlaylistAdd(_) | View::Artists
                     | View::Albums | View::Artist(_) | View::Album(_)) {
@@ -194,8 +194,10 @@ pub(crate) fn hit_toolbar(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) ->
     }
     if matches!(s.view, View::Playlist(_)) {
         for (r, id) in [(l.pl_play_all_btn(), ids::PL_PLAY_ALL),
+                        (l.pl_shuffle_btn(), ids::PL_SHUFFLE),
                         (l.pl_add_btn(), ids::PL_ADD),
-                        (l.pl_rename_btn(), ids::PL_RENAME)] {
+                        (l.pl_rename_btn(), ids::PL_RENAME),
+                        (l.pl_filter_box(), ids::PL_FILTER)] {
             if rect_hit(&r, x, y) { h.btn = id; return true; }
         }
     }
@@ -255,6 +257,7 @@ pub(crate) fn hit_search(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> 
 }
 
 pub(crate) fn hit_az(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bool {
+    if !s.cfg.show_az { return false; }
     if matches!(s.view, View::Queue | View::Playlists | View::Playlist(_)
                     | View::PlaylistAdd(_) | View::Artists | View::Albums
                     | View::Artist(_) | View::Album(_) | View::Library) {
@@ -290,18 +293,18 @@ pub(crate) fn scroll_max(s: &State, l: &Layout) -> f32 {
         View::Artists | View::Albums => {
             let artists = s.view == View::Artists;
             let grid = if artists { s.artist_grid } else { s.album_grid };
-            let n = if artists { s.artist_groups.len() } else { s.album_order.len() };
+            let n = if artists { s.visible_artist_order().len() } else { s.visible_album_order().len() };
             let content = l.grid_content_h(n, artists, grid);
             (content - l.grid_view_h()).max(0.0)
         }
         View::Library => l.home_max_scroll(s.order.len()),
         View::Artist(_) | View::Album(_) => {
-            let content = s.order.len() as f32 * ROW_H;
+            let content = s.order.len() as f32 * list_row_h();
             (content - l.detail_list_h()).max(0.0)
         }
         View::Queue => {
             let n = s.queue_display().len();
-            (n as f32 * crate::layout::QUEUE_ROW_H - l.list_view_h(View::Queue)).max(0.0)
+            (n as f32 * queue_row_h() - l.list_view_h(View::Queue)).max(0.0)
         }
         _ => (s.rows_h - l.list_view_h(s.view)).max(0.0),
     }
@@ -320,7 +323,8 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
     if matches!(s.view, View::Artists | View::Albums) {
         let artists = s.view == View::Artists;
         let grid = if artists { s.artist_grid } else { s.album_grid };
-        let n = if artists { s.artist_groups.len() } else { s.album_order.len() };
+        let order = if artists { s.visible_artist_order() } else { s.visible_album_order() };
+        let n = order.len();
         let area_top = l.grid_area_top();
         let min_w = if artists { 130.0 } else { 150.0 };
         let cols = l.grid_cols(min_w);
@@ -328,23 +332,23 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
         if y < area_top || y > l.main_y + l.main_h { return; }
         if grid {
             let cell_h = l.grid_cell_h(cols, artists);
-            for i in 0..n {
+            for (i, &target) in order.iter().enumerate().take(n) {
                 let cell = l.grid_cell(i, cols, scroll, artists);
                 // 角标优先：点角标 = 直接播放，点卡片其余部分 = 进详情。
                 // 两者若不做区分，进详情和播放就永远分不开。
                 if rect_hit(&l.grid_badge(cell, artists), x, y) {
-                    h.card_play = Some(i);
+                    h.card_play = Some(target);
                     return;
                 }
                 let rect_i = rect(cell.left as f32, cell.top as f32,
                                   (cell.right - cell.left) as f32, cell_h);
-                if rect_hit(&rect_i, x, y) { h.card_idx = Some(i); return; }
+                if rect_hit(&rect_i, x, y) { h.card_idx = Some(target); return; }
             }
         } else {
-            let rh = crate::layout::CARD_ROW_H;
+            let rh = card_row_h();
             let idx = ((y - area_top + scroll) / rh).floor();
             if idx >= 0.0 && (idx as usize) < n {
-                h.card_idx = Some(idx as usize);
+                h.card_idx = Some(order[idx as usize]);
                 return;
             }
         }
@@ -356,7 +360,7 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
         if rect_hit(&l.queue_save_btn(), x, y) { h.btn = ids::QUEUE_SAVE; return; }
         let top = l.list_top(View::Queue);
         let n = s.queue_display().len();
-        let row_h = crate::layout::QUEUE_ROW_H;
+        let row_h = queue_row_h();
         let max = (n as f32 * row_h - l.list_view_h(View::Queue)).max(0.0);
         let scroll = s.scroll_list.clamp(0.0, max).round();
         let qc = l.queue_cols();
@@ -394,11 +398,13 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
         return;
     }
 
-    // 首页：整页滚动，行起点走 home_list_top
+    // 首页：整页滚动（标题/Hero/表头/行一起上移）。滚到下方时行会出现在
+    // 原始 `home_list_top()` 之上，所以判断必须从视口顶 `main_y` 起算，
+    // 不能用未滚动的 list_top 当上限——否则上方可见行全部点不到。
     if s.view == View::Library {
         let scroll = s.scroll_list.clamp(0.0, l.home_max_scroll(s.rows.len())).round();
         let list_top = l.home_list_top();
-        if y >= list_top && y < l.main_y + l.main_h
+        if y >= l.main_y && y < l.main_y + l.main_h
             && x >= l.main_x && x < l.main_x + l.main_w {
             let rel = y - list_top + scroll;
             if rel >= 0.0 && rel < s.rows_h {
@@ -414,7 +420,7 @@ pub(crate) fn hit_rows(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) {
         View::Artist(_) | View::Album(_) => l.detail_table_top(),
         _ => l.table_top(s.view),
     };
-    let list_top = table_top + 34.0;
+    let list_top = table_top + crate::layout::THEAD_H;
     let view_h = match s.view {
         View::Artist(_) | View::Album(_) => l.detail_list_h(),
         _ => (l.main_y + l.main_h - 12.0 - list_top).max(0.0),

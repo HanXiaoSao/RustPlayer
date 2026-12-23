@@ -6,10 +6,10 @@ use winapi::shared::windef::HDC;
 use crate::flac::Track;
 use crate::layout::{COL_DUR, COL_GAP, COL_IDX, COL_PAD};
 use crate::render::gfx::{
-    draw_icon, fill_round_grad, label, label_right, text_center_y, text_w,
+    draw_icon, fill_round, fill_round_grad, label, label_right, text_center_y, text_w,
 };
 use crate::theme::scale::*;
-use crate::theme::{c_mute, c_text, g_text};
+use crate::theme::{c_mute, c_text, c_text2, g_text};
 use crate::ui::icons::Icon;
 use crate::ui::widgets;
 
@@ -36,6 +36,8 @@ pub(crate) struct TrackRow<'a> {
     pub(crate) icon: RowIcon,
     /// 行首序号（1 起）。0 = 不画。
     pub(crate) index: u32,
+    /// 专辑封面（图 + 源边长）；None 用渐变占位
+    pub(crate) cover: Option<(*mut c_void, i32)>,
 }
 
 pub(crate) unsafe fn track_row(g: *mut c_void, hdc: HDC, r: &TrackRow) {
@@ -50,23 +52,41 @@ pub(crate) unsafe fn track_row(g: *mut c_void, hdc: HDC, r: &TrackRow) {
 
     // 当前曲：左侧 3px 强调竖条 + 标题强调色
     if r.cur {
-        widgets::playing_bar(g, r.x0 + 2.0, cy);
+        widgets::playing_bar(g, r.x0, cy);
     }
 
-    // 序号（与表头 `#` 共用同一个列中心）
+    // 序号（与表头 `#` 共用同一个列中心）；当前曲显示三根均衡器竖条
     if r.index > 0 {
-        let n = r.index.to_string();
-        let nw = text_w(hdc, &n, F_XS, W_REG) as f32;
-        text_center_y(hdc, &n, r.x0 + COL_PAD + COL_IDX * 0.5 - nw * 0.5, cy,
-                      if r.cur { crate::theme::c_accent() } else { c_mute() },
-                      F_XS, if r.cur { W_BOLD } else { W_REG });
+        let num_cx = r.x0 + COL_PAD + COL_IDX * 0.5;
+        if r.cur {
+            // 设计稿 `.eq`：三根 2px 竖条、间距 2、底部对齐，静态近似（不逐帧空转）
+            let base = cy + 6.0;
+            for (dx, h) in [(-4.0f32, 6.0f32), (0.0, 12.0), (4.0, 8.0)] {
+                fill_round(g, num_cx + dx - 1.0, base - h, 2.0, h, 1.0,
+                           crate::theme::g_accent());
+            }
+        } else {
+            let n = format!("{:02}", r.index);
+            let nw = text_w(hdc, &n, F_XS, W_REG) as f32;
+            text_center_y(hdc, &n, num_cx - nw * 0.5, cy, c_mute(), F_XS, W_REG);
+        }
     }
 
-    // 34px 封面（渐变占位）
+    // 34px 封面：有专辑封面图就画实图，否则用渐变占位
     let cs = 34.0;
     let cx0 = tx;
-    let (cg1, cg2) = crate::theme::cover_grad(r.index as usize);
-    fill_round_grad(g, cx0, cy - cs * 0.5, cs, cs, 5.0, cg1, cg2);
+    let drew_cover = match r.cover {
+        Some((img, px)) if !img.is_null() => {
+            let ring = crate::theme::g_row_surface(r.hover, r.picked || r.cur, r.held);
+            crate::render::gfx::draw_cover_on(g, img, px, cx0, cy - cs * 0.5, cs, 5.0, ring);
+            true
+        }
+        _ => false,
+    };
+    if !drew_cover {
+        let (cg1, cg2) = crate::theme::cover_grad(r.index.saturating_sub(1) as usize);
+        fill_round_grad(g, cx0, cy - cs * 0.5, cs, cs, 5.0, cg1, cg2);
+    }
 
     let t = r.track;
     // 设计稿 `.trow .name{gap:10px}`：封面 34 + 10 = 歌名起点
@@ -76,11 +96,11 @@ pub(crate) unsafe fn track_row(g: *mut c_void, hdc: HDC, r: &TrackRow) {
           if r.cur { crate::theme::c_accent() } else { c_text() },
           F_SM, W_SEMI);
     label(hdc, if t.artist.is_empty() { "—" } else { &t.artist }, ax, cy,
-          (alx - ax - COL_GAP).max(20.0), c_mute(), F_XS, W_REG);
+          (alx - ax - COL_GAP).max(20.0), c_text2(), F_XS, W_REG);
     // 专辑列右缘 = 时长列左缘 - gap
     let album_right = right - COL_DUR - COL_GAP;
     label(hdc, if t.album.is_empty() { "—" } else { &t.album }, alx, cy,
-          (album_right - alx).max(20.0), c_mute(), F_XS, W_REG);
+          (album_right - alx).max(20.0), c_text2(), F_XS, W_REG);
     // 行尾有移除图标时，时长整体左让一列，避免图标压在时间上
     let has_icon = matches!(r.icon, RowIcon::Remove);
     let dur_right = if has_icon { right - 24.0 } else { right };

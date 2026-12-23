@@ -13,7 +13,7 @@ use crate::render::gfx::{
 };
 use crate::theme::scale::*;
 use crate::theme::{
-    c_mute, c_text, control_fill, g_accent, g_accent2, g_line2,
+    c_mute, c_text, control_fill, g_accent, g_accent2, g_line, g_line2,
     g_on_accent, g_panel, g_panel2, g_text, g_text2, ga, th,
 };
 use crate::ui::icons::Icon;
@@ -120,6 +120,11 @@ pub(crate) unsafe fn section_head(
     }
 }
 
+/// 页内小标题：设计稿 `.subhead h3{font-size:16px;font-weight:700}`。
+pub(crate) unsafe fn subhead(hdc: HDC, x: f32, cy: f32, title: &str, width: f32) {
+    label(hdc, title, x, cy, width * 0.6, c_text(), F_XL, W_BOLD);
+}
+
 /// 页标题 + 紧随其后的计数（设计稿 `.hello` / `.view-title` 的 `span`：
 /// 14/400、`margin-left:10px`）。
 ///
@@ -140,7 +145,8 @@ pub(crate) unsafe fn card(
     g: *mut c_void, x: f32, y: f32, w: f32, h: f32, radius: f32,
 ) {
     fill_round(g, x, y, w, h, radius, g_panel());
-    stroke_round(g, x, y, w, h, radius, g_line2());
+    // 设计稿 `.panel{border:1px solid var(--line)}`
+    stroke_round(g, x, y, w, h, radius, g_line());
 }
 
 /// 圆角描边（1px）。
@@ -160,32 +166,41 @@ pub(crate) unsafe fn stroke_round(
 pub(crate) unsafe fn switch(g: *mut c_void, x: f32, y: f32, on: bool) {
     let w = 40.0;
     let h = 22.0;
-    fill_round(g, x, y, w, h, h * 0.5, if on { g_accent() } else { g_panel2() });
+    // 设计稿 `.switch{background:var(--line-2)}`，开启时 `background:var(--accent)`
+    fill_round(g, x, y, w, h, h * 0.5, if on { g_accent() } else { g_line2() });
     let cx = if on { x + w - 11.0 } else { x + 11.0 };
     fill_round(g, cx - 8.0, y + 3.0, 16.0, 16.0, 8.0, ga(255, (255, 255, 255)));
 }
 
-/// 分段控件：一组互斥选项，`active` 为选中项下标。
-#[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn segmented(
-    g: *mut c_void, hdc: HDC, x: f32, y: f32, h: f32,
+/// 分段控件：按给定的按钮矩形绘制互斥选项，保证绘制与命中完全同源。
+pub(crate) unsafe fn segmented_group(
+    g: *mut c_void, hdc: HDC, rects: &[winapi::shared::windef::RECT],
     items: &[&str], active: usize,
 ) {
-    let widths: Vec<f32> = items.iter()
-        .map(|t| text_w(hdc, t, F_XS, W_MED) as f32 + 26.0)
-        .collect();
-    let total: f32 = widths.iter().sum::<f32>() + 6.0;
-    fill_round(g, x, y, total, h, R_MD, g_panel2());
-    let mut cx = x + 3.0;
+    if rects.is_empty() || rects.len() != items.len() {
+        return;
+    }
+    let first = rects[0];
+    let last = rects[rects.len() - 1];
+    let (x, y) = (first.left as f32 - 4.0, first.top as f32 - 4.0);
+    let w = (last.right - first.left) as f32 + 8.0;
+    let h = (first.bottom - first.top) as f32 + 8.0;
+    fill_round(g, x, y, w, h, R_MD, g_panel2());
+    stroke_round(g, x, y, w, h, R_MD, g_line());
     for (i, item) in items.iter().enumerate() {
-        let w = widths[i];
+        let r = rects[i];
+        let (rx, ry) = (r.left as f32, r.top as f32);
+        let (rw, rh) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
         if i == active {
-            fill_round(g, cx, y + 3.0, w, h - 6.0, R_SM, g_accent());
+            fill_round(g, rx, ry, rw, rh, R_SM, g_accent());
         }
-        let col = if i == active { crate::theme::c_on_accent() } else { crate::theme::c_text2() };
-        let tw = text_w(hdc, item, F_XS, W_MED) as f32;
-        text_center_y(hdc, item, cx + (w - tw) * 0.5, y + h * 0.5, col, F_XS, W_MED);
-        cx += w + 2.0;
+        let (col, wt) = if i == active {
+            (crate::theme::c_on_accent(), W_SEMI)
+        } else {
+            (crate::theme::c_text2(), W_REG)
+        };
+        let tw = text_w(hdc, item, F_XS, wt) as f32;
+        text_center_y(hdc, item, rx + (rw - tw) * 0.5, ry + rh * 0.5, col, F_XS, wt);
     }
 }
 
@@ -211,14 +226,9 @@ pub(crate) unsafe fn row_bg(
     fill_round(g, x, y, w, h, R_MD, fill);
 }
 
-/// 当前播放指示：左侧 3px 竖条（设计稿的播放态标记）。
+/// 当前播放指示：左侧 3px 竖条（设计稿 `width:3px;height:20px;border-radius:2px`）。
 pub(crate) unsafe fn playing_bar(g: *mut c_void, x: f32, cy: f32) {
-    fill_round(g, x, cy - 10.0, 3.0, 20.0, 1.5, g_accent());
-}
-
-/// 时长格式化：秒 → `m:ss`。
-pub(crate) fn fmt_duration(secs: u32) -> String {
-    format!("{}:{:02}", secs / 60, secs % 60)
+    fill_round(g, x, cy - 10.0, 3.0, 20.0, 2.0, g_accent());
 }
 
 /// 页内工具按钮（网格 / 列表切换、队列页操作）：胶囊 + 图标 + 文字。
@@ -240,18 +250,21 @@ pub(crate) unsafe fn tool_button(
     };
     if bg != 0 {
         fill_round(g, x, y, w, h, h * 0.5, bg);
-    } else {
+    }
+    // 设计稿 `.tool-btn{border:1px solid var(--line-2)}`：选中态背景 accent-soft 且无描边
+    if !on {
         stroke_round(g, x, y, w, h, h * 0.5, g_line2());
     }
     let fg_text = if on { crate::theme::c_accent() }
                   else if hot { c_text() } else { crate::theme::c_text2() };
     let fg_icon = if on { g_accent() } else if hot { g_text() } else { g_text2() };
     let fs = F_XS;
-    let tw = text_w(hdc, text, fs, W_MED) as f32;
+    let tw = text_w(hdc, text, fs, if on { W_SEMI } else { W_REG }) as f32;
     let iw = if icon.is_some() { 14.0 + 6.0 } else { 0.0 };
     let start = x + (w - tw - iw) * 0.5;
     if let Some(ic) = icon {
         draw_icon(g, hdc, ic, start + 7.0, y + h * 0.5, 14.0, fg_icon);
     }
-    text_center_y(hdc, text, start + iw, y + h * 0.5, fg_text, fs, W_MED);
+    text_center_y(hdc, text, start + iw, y + h * 0.5, fg_text, fs,
+                  if on { W_SEMI } else { W_REG });
 }

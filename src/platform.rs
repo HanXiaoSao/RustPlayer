@@ -3,6 +3,7 @@
 //! 这里只做"和操作系统打交道"的事，不碰业务、不碰绘制。`main.rs` 只负责
 //! 窗口创建与消息循环，把这些一次性系统调用留在这里，入口文件才不会越堆越厚。
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use winapi::ctypes::c_void;
 use winapi::shared::windef::HWND;
@@ -23,13 +24,17 @@ extern "system" {
     fn SetProcessInformation(h: *mut c_void, class: u32, info: *mut c_void, size: u32) -> i32;
 }
 
-/// DWM 外框：只声明 Win11 的系统圆角，边框与窗口阴影全部使用系统默认。
-///
-/// - Win11：`DWMWA_WINDOW_CORNER_PREFERENCE`（33 = DWMWCP_ROUND）使用系统圆角；
-/// - Win10：不认这个属性，调用失败即忽略，自然保持系统直角；
-/// - 不再设置 `DWMWA_BORDER_COLOR`：自定义边框色会盖掉系统默认边框，也会让
-///   DWM 的窗口阴影看起来不是默认效果。让系统按当前主题自己画边框与阴影。
+/// Win11 系统圆角是否生效（决定客户区外框描边的圆角半径）。
+static FRAME_ROUNDED: AtomicBool = AtomicBool::new(false);
+/// 设置项：是否启用窗口圆角（false 时强制直角）
+static ROUND_ENABLED: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn set_round_enabled(enabled: bool) {
+    ROUND_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
 pub(crate) unsafe fn set_dwm_border(hwnd: HWND) {
+    FRAME_ROUNDED.store(false, Ordering::Relaxed);
     let dwm = LoadLibraryW(wide("dwmapi.dll").as_ptr());
     if dwm.is_null() {
         return;
@@ -42,9 +47,40 @@ pub(crate) unsafe fn set_dwm_border(hwnd: HWND) {
         std::mem::transmute(p);
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
     const DWMWCP_ROUND: u32 = 2;
-    let corner = DWMWCP_ROUND;
-    set_attr(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
-             &corner as *const u32 as *const c_void, 4);
+    const DWMWCP_DONOTROUND: u32 = 1;
+    let corner = if ROUND_ENABLED.load(Ordering::Relaxed) { DWMWCP_ROUND } else { DWMWCP_DONOTROUND };
+    let ok = set_attr(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
+                      &corner as *const u32 as *const c_void, 4) == 0;
+    FRAME_ROUNDED.store(ok && ROUND_ENABLED.load(Ordering::Relaxed), Ordering::Relaxed);
+}
+
+/// 当前窗口外轮廓的圆角半径（Win11 系统圆角 8px；Win10 直角 0）。
+pub(crate) fn frame_corner_radius() -> f32 {
+    if FRAME_ROUNDED.load(Ordering::Relaxed) { 8.0 } else { 0.0 }
+}
+
+/// 读取 Windows 系统浅色/深色偏好：`Some(true)` = 系统深色。
+/// 读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`。
+pub(crate) fn system_prefers_dark() -> Option<bool> {
+    type RegGetValueWFn = unsafe extern "system" fn(
+        isize, *const u16, *const u16, u32, *mut u32, *mut c_void, *mut u32,
+    ) -> i32;
+    unsafe {
+        let adv = LoadLibraryW(wide("advapi32.dll").as_ptr());
+        if adv.is_null() { return None; }
+        let p = GetProcAddress(adv, c"RegGetValueW".as_ptr());
+        if p.is_null() { return None; }
+        let get: RegGetValueWFn = std::mem::transmute(p);
+        let key = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+        let value = wide("AppsUseLightTheme");
+        let mut data: u32 = 1;
+        let mut size = 4u32;
+        let hkcu: isize = 0x8000_0001u32 as i32 as isize;
+        // RRF_RT_REG_DWORD = 0x00000010
+        let rc = get(hkcu, key.as_ptr(), value.as_ptr(), 0x10, ptr::null_mut(),
+                     &mut data as *mut u32 as *mut c_void, &mut size);
+        if rc == 0 { Some(data == 0) } else { None }
+    }
 }
 
 /// 关闭 Windows 11 的后台节能节流（EcoQoS）。

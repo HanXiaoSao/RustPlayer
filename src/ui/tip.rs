@@ -52,6 +52,9 @@ fn button_label(btn: u8) -> Option<&'static str> {
         ids::QUEUE_SAVE => Some("队列保存为歌单"),
         ids::QUEUE_CLOSE | ids::QUEUE_DISMISS => Some("关闭队列"),
         ids::IMM_BACK => Some("返回"),
+        ids::LYRIC_MODE => Some("切换歌词显示（原文 / 双语 / 翻译）"),
+        ids::PL_SHUFFLE => Some("随机播放歌单"),
+        ids::PL_FILTER => Some("筛选歌单"),
         ids::IMM_EXPAND => Some("进入沉浸播放"),
         ids::HERO_PLAY => Some("播放 / 暂停"),
         ids::HERO_ALBUM => Some("查看当前专辑"),
@@ -135,4 +138,27 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
     elevate(g, x, y, w, h, R_MD, Level::Card);
     fill_round(g, x, y, w, h, R_MD, ga(255, th().panel));
     text_center_y(hdc, &txt, x + PAD_X, y + h * 0.5, c_text2(), F_XS, W_REG);
+}
+
+/// 轻提示 / OSD：居中贴在底栏上方，自动过期由 `State::step_anim` 清理。
+pub(crate) unsafe fn draw_toast(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
+    let Some(txt) = s.toast.as_deref() else { return; };
+    let text_w_px = text_w(hdc, txt, crate::theme::scale::F_SM, crate::theme::scale::W_MED) as f32;
+    let w = (text_w_px + 32.0).max(80.0).min((l.w - 40.0).max(80.0));
+    let h = 36.0;
+    let r = l.toast_card(w, h);
+    let (x, y) = (r.left as f32, r.top as f32);
+    elevate(g, x, y, w, h, crate::theme::scale::R_LG, Level::Card);
+    fill_round(g, x, y, w, h, crate::theme::scale::R_LG, ga(255, th().panel));
+    crate::ui::widgets::stroke_round(g, x, y, w, h, crate::theme::scale::R_LG,
+                                     crate::theme::g_line2());
+    let tw = text_w(hdc, txt, crate::theme::scale::F_SM, crate::theme::scale::W_MED) as f32;
+    let shown = crate::render::gfx::ellipsize(hdc, txt, crate::theme::scale::F_SM,
+                                              crate::theme::scale::W_MED,
+                                              (w - 24.0).max(20.0) as i32);
+    let tw2 = if shown == txt { tw } else { text_w(hdc, &shown, crate::theme::scale::F_SM,
+                                                   crate::theme::scale::W_MED) as f32 };
+    text_center_y(hdc, &shown, x + (w - tw2) * 0.5, y + h * 0.5,
+                  crate::theme::c_text(), crate::theme::scale::F_SM,
+                  crate::theme::scale::W_MED);
 }

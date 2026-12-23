@@ -31,6 +31,8 @@ winresource = "0.1"
 # 所以 .opus 不在支持列表里 —— 宁可扫描时跳过，也不要"能选但没声"。
 symphonia = { version = "0.5", default-features = false, features = ["flac", "alac", "mp3", "aac", "isomp4", "wav", "pcm", "ogg", "vorbis"] }
 cpal = "0.18"
+# 全拼 / 连写 / 首字母搜索串（扫描期一次生成，查询期纯字符串包含）
+pinyin = "0.10"
 
 # NWG 1.x no longer ships a built-in Direct2D `canvas` control.
 # `extern-canvas` is its supported canvas control for external renderers.

@@ -13,7 +13,7 @@ use crate::config;
 use crate::render::cover::{Cover, CoverDone, CoverJob};
 use crate::scan::{Outcome, Progress};
 use crate::flac::Track;
-use crate::layout::{Layout, ROW_H};
+use crate::layout::Layout;
 use crate::search_edit::edit_set_text;
 
 // ---------------------------------------------------------------------------
@@ -291,9 +291,21 @@ pub(crate) struct State {
     /// damped lyric offset inside the immersive page
     pub(crate) lrc_y: f32,
     pub(crate) anim: bool,
-    /// (timestamp in ms, line) of the current track; only the active line is used
-    pub(crate) lrc: Vec<(u64, String)>,
+    /// (timestamp in ms, line, optional translation) of the current track
+    pub(crate) lrc: Vec<crate::lyrics::LyricLine>,
     pub(crate) lrc_idx: i32,
+    /// 歌单详情页的筛选词（只过滤当前歌单的显示，不改歌单内容）
+    pub(crate) pl_filter: String,
+    /// 正在等待删除确认的歌单下标
+    pub(crate) pl_delete_ask: Option<usize>,
+    /// 设置页正在录制全局快捷键的动作下标
+    pub(crate) hotkey_record: Option<u8>,
+    /// 歌手 / 专辑页筛选：0 全部 / 1 无损 / 2 有封面
+    pub(crate) grid_filter: u8,
+    /// 歌手 / 专辑页排序：0 按名称 / 1 按曲目数
+    pub(crate) grid_sort: u8,
+    /// 轻提示 / OSD 文本，到期由 TOAST_TIMER 清理
+    pub(crate) toast: Option<String>,
     /// 右下角播放队列弹窗
     pub(crate) queue_open: bool,
     pub(crate) queue_scroll: f32,
@@ -485,6 +497,52 @@ impl State {
     /// 队列为空时退化成"从这一首开始"（等价于单曲队列）。
     pub(crate) fn shown_elapsed_ms(&self, live: u64) -> u64 {
         if live > 0 { live } else { self.resume_ms }
+    }
+
+    /// Toast / OSD 轻提示：同一时刻只显示一条，过期由 `step_anim` 清理。
+    pub(crate) fn toast_msg(&mut self, msg: impl Into<String>, ms: u64) {
+        self.toast = Some(msg.into());
+        let hwnd = crate::l_hwnd();
+        if !hwnd.is_null() {
+            unsafe { winapi::um::winuser::SetTimer(hwnd, crate::TOAST_TIMER, ms as u32, None); }
+        }
+    }
+
+    /// 普通提示：停留 2.6 秒。
+    pub(crate) fn notify(&mut self, msg: impl Into<String>) {
+        self.toast_msg(msg, 2600);
+    }
+
+    /// 数值 OSD（音量 / 进度等）：停留 1.2 秒。
+    pub(crate) fn osd(&mut self, msg: impl Into<String>) {
+        self.toast_msg(msg, 1200);
+    }
+
+    /// 按曲目断点续播：只记住有意义的中间位置；接近片尾的记录直接清掉。
+    pub(crate) fn remember_position(&mut self, path: &str, ms: u64, duration: u32) {
+        if path.is_empty() { return; }
+        const MAX_POS: usize = 200;
+        let end = duration as u64 * 1000;
+        let keep = ms >= 3000 && (end == 0 || ms + 2000 < end);
+        if !keep {
+            self.cfg.positions.retain(|p| p.path != path);
+            return;
+        }
+        if let Some(e) = self.cfg.positions.iter_mut().find(|p| p.path == path) {
+            e.ms = ms;
+        } else {
+            if self.cfg.positions.len() >= MAX_POS {
+                self.cfg.positions.remove(0);
+            }
+            self.cfg.positions.push(crate::config::TrackPos { path: path.to_string(), ms });
+        }
+    }
+
+    /// 取某首歌已保存的续播位置；无效或太靠近开头/结尾时返回 0。
+    pub(crate) fn saved_position(&self, path: &str, duration: u32) -> u64 {
+        let Some(p) = self.cfg.positions.iter().find(|p| p.path == path) else { return 0 };
+        let end = duration as u64 * 1000;
+        if p.ms < 3000 || (end > 0 && p.ms + 2000 >= end) { 0 } else { p.ms }
     }
 
     /// 记一次播放：只改内存，落盘交给退出时已有的 `cfg.save()`。

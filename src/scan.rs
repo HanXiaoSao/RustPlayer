@@ -105,13 +105,20 @@ pub(crate) struct Outcome {
 }
 
 /// 起一个一次性扫描线程。调用方把 `Receiver` 存进 `State`，每帧 `try_recv`。
+#[cfg(test)]
 pub(crate) fn spawn(paths: Vec<String>, known: Vec<String>) -> (Arc<Progress>, Receiver<Outcome>) {
+    spawn_opts(paths, known, true)
+}
+
+/// 起一个一次性扫描线程，`recursive = false` 时只扫每个根目录的第一层文件。
+pub(crate) fn spawn_opts(paths: Vec<String>, known: Vec<String>, recursive: bool)
+    -> (Arc<Progress>, Receiver<Outcome>) {
     let progress = Arc::new(Progress::default());
     let (tx, rx) = channel();
     let p = progress.clone();
     ACTIVE.store(true, Ordering::Relaxed);
     thread::spawn(move || {
-        let out = run(&paths, &known, &p);
+        let out = run_opts(&paths, &known, &p, recursive);
         let _ = tx.send(out);
         // 不在这里清 ACTIVE：结果还没被应用时先撤进度条会闪一下
     });
@@ -120,8 +127,15 @@ pub(crate) fn spawn(paths: Vec<String>, known: Vec<String>) -> (Arc<Progress>, R
 
 /// 深度优先收集音频文件。`DirEntry::file_type` 不跟随 reparse point，
 /// 所以指回上层的 junction 不会造成死循环；深度上限是第二道保险。
+#[cfg(test)]
 pub(crate) fn collect_audio(dir: &Path, out: &mut Vec<String>, depth: u32,
                             progress: &Progress) -> ScanReport {
+    collect_audio_opts(dir, out, depth, progress, true)
+}
+
+/// `recursive = false` 时只收集当前目录下的音频文件，子目录直接跳过（不算错误）。
+pub(crate) fn collect_audio_opts(dir: &Path, out: &mut Vec<String>, depth: u32,
+                                 progress: &Progress, recursive: bool) -> ScanReport {
     let before = out.len();
     let mut issues = ScanIssues::default();
     if depth > 16 {
@@ -155,8 +169,10 @@ pub(crate) fn collect_audio(dir: &Path, out: &mut Vec<String>, depth: u32,
             Err(_) => { issues.file_type += 1; continue; }
         };
         if ft.is_dir() {
-            let sub = collect_audio(&e.path(), out, depth + 1, progress);
-            issues.merge(sub.issues);
+            if recursive {
+                let sub = collect_audio_opts(&e.path(), out, depth + 1, progress, true);
+                issues.merge(sub.issues);
+            }
             continue;
         }
         let p_str = e.path().to_string_lossy().to_string();
@@ -185,7 +201,13 @@ pub(crate) fn planned_removals(known: &[String], found: &HashSet<String>, roots:
 }
 
 /// 同步执行一次扫描（命令行启动用；正常启动走 `spawn`）。
+#[cfg(test)]
 pub(crate) fn run(paths: &[String], known: &[String], progress: &Progress) -> Outcome {
+    run_opts(paths, known, progress, true)
+}
+
+pub(crate) fn run_opts(paths: &[String], known: &[String], progress: &Progress,
+                       recursive: bool) -> Outcome {
     let mut out = Outcome {
         added: Vec::new(),
         updated: Vec::new(),
@@ -201,7 +223,7 @@ pub(crate) fn run(paths: &[String], known: &[String], progress: &Progress) -> Ou
     for p in paths {
         let path = Path::new(p);
         if path.is_dir() {
-            let report = collect_audio(path, &mut files, 0, progress);
+            let report = collect_audio_opts(path, &mut files, 0, progress, recursive);
             out.issues.merge(report.issues);
         } else if path.is_file() && is_supported(p) {
             // 单文件根目录是合法输入

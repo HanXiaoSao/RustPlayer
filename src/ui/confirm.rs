@@ -31,7 +31,44 @@ pub(crate) const BTN_REMEMBER: u8 = crate::ui::ids::CONFIRM_CHECK;
 pub(crate) const BTN_CANCEL: u8 = crate::ui::ids::CONFIRM_OUTSIDE;
 
 pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
-    if !s.close_ask { return; }
+    if s.close_ask {
+        draw_close_dialog(g, hdc, s, l);
+        return;
+    }
+    if let Some(pi) = s.pl_delete_ask {
+        let name = s.cfg.playlists.get(pi).map(|p| p.name.as_str()).unwrap_or("");
+        let c = l.confirm_card();
+        let (cx, cy) = (c.left as f32, c.top as f32);
+        let (cw, ch) = ((c.right - c.left) as f32, (c.bottom - c.top) as f32);
+        elevate(g, cx, cy, cw, ch, 14.0, Level::Raised);
+        fill_round(g, cx, cy, cw, ch, 14.0, g_panel());
+        text(hdc, "删除歌单？", (cx + 20.0) as i32, (cy + 30.0) as i32, c_text(), 16, 700);
+        text(hdc, &format!("确定删除歌单《{name}》吗？曲库里的歌曲不会受影响。"),
+             (cx + 20.0) as i32, (cy + 70.0) as i32, c_mute(), 11, 400);
+        for (i, label) in ["取消", "删除歌单"].iter().enumerate() {
+            let r = l.confirm_btn(i);
+            let (rx, ry) = (r.left as f32, r.top as f32);
+            let (rw, rh) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
+            let hot = s.hover_btn == if i == 0 { crate::ui::ids::CONFIRM_PL_CANCEL }
+                                     else { crate::ui::ids::CONFIRM_PL_DELETE };
+            if i == 0 {
+                fill_round(g, rx, ry, rw, rh, rh * 0.5, control_fill(hot, false));
+                crate::ui::widgets::stroke_round(g, rx, ry, rw, rh, rh * 0.5, hov(60));
+                let tw = text_w(hdc, label, 11, 600) as f32;
+                text_center_y(hdc, label, rx + (rw - tw) * 0.5, ry + rh * 0.5,
+                              if hot { c_text() } else { c_text2() }, 11, 600);
+            } else {
+                fill_round(g, rx, ry, rw, rh, rh * 0.5, if hot { ga(255, th().close_hover) } else { g_accent() });
+                let tw = text_w(hdc, label, 11, 600) as f32;
+                text_center_y(hdc, label, rx + (rw - tw) * 0.5, ry + rh * 0.5,
+                              c_on_accent(), 11, 600);
+            }
+        }
+        text(hdc, "Esc 取消", (cx + 20.0) as i32, (cy + ch - 28.0) as i32, c_mute(), 10, 400);
+    }
+}
+
+unsafe fn draw_close_dialog(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
 
     // 遮罩：压暗整窗，但不要纯黑（保留一点背景轮廓，和系统模态一致）
     fill_round(g, 0.0, 0.0, l.w, l.h, 0.0, argb(112, 0, 0, 0));
@@ -114,6 +151,16 @@ pub(crate) unsafe fn draw(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
 
 /// 对话框开着时吞掉所有点击：只认卡片里的三个区域。
 pub(crate) fn hit(s: &State, l: &Layout, x: f32, y: f32, h: &mut Hit) -> bool {
+    if s.pl_delete_ask.is_some() {
+        if rect_hit(&l.confirm_btn(0), x, y) {
+            h.btn = crate::ui::ids::CONFIRM_PL_CANCEL;
+        } else if rect_hit(&l.confirm_btn(1), x, y) {
+            h.btn = crate::ui::ids::CONFIRM_PL_DELETE;
+        } else {
+            h.btn = BTN_CANCEL;
+        }
+        return true;
+    }
     if !s.close_ask { return false; }
     // 复选框命中区放宽到「框 + 文字」，点文字也能勾上
     let cb = l.confirm_check();

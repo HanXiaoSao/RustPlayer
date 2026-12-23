@@ -85,6 +85,32 @@ pub(crate) const PL_RENAME: u8 = 43;
 pub(crate) const PL_DELETE: u8 = 44;
 pub(crate) const PL_DONE: u8 = 45;
 pub(crate) const PL_BACK: u8 = 46;
+/// 歌单详情页：随机播放 / 页内筛选输入框
+pub(crate) const PL_SHUFFLE: u8 = 109;
+pub(crate) const PL_FILTER: u8 = 110;
+
+// ---- 设置页新增开关 / 快捷键 ----
+pub(crate) const SET_THEME_SYSTEM: u8 = 111;
+pub(crate) const SET_DENSITY_BASE: u8 = 112;
+pub(crate) const SET_OPT_BASE: u8 = 116;
+pub(crate) const SET_SHOW_COVERS: u8 = 120;
+pub(crate) const SET_SHOW_AZ: u8 = 121;
+pub(crate) const SET_ROUNDED: u8 = 122;
+pub(crate) const SET_RESUME_POS: u8 = 123;
+pub(crate) const SET_AUTO_NEXT: u8 = 124;
+pub(crate) const SET_REMEMBER_MODE: u8 = 125;
+pub(crate) const SET_REMEMBER_VOL: u8 = 126;
+pub(crate) const SET_FADE_BASE: u8 = 127;
+pub(crate) const HOTKEY_BASE: u8 = 130;
+pub(crate) const HOTKEY_CLEAR: u8 = 137;
+pub(crate) const SET_AUDIO_DEVICE: u8 = 138;
+pub(crate) const SET_BUFFER_BASE: u8 = 139;
+/// 歌单删除确认框按钮（复用 confirm 卡片）
+pub(crate) const CONFIRM_PL_DELETE: u8 = 144;
+pub(crate) const CONFIRM_PL_CANCEL: u8 = 145;
+/// 歌手 / 专辑网格页筛选与排序
+pub(crate) const GRID_FILTER_BASE: u8 = 150;
+pub(crate) const GRID_SORT_BASE: u8 = 153;
 
 // ---- 沉浸页 -------------------------------------------------------------
 pub(crate) const IMM_BACK: u8 = 47;
@@ -93,6 +119,8 @@ pub(crate) const IMM_EXPAND: u8 = 87;
 pub(crate) const IMM_PROGRESS: u8 = 38;
 /// 歌词行：命中后跳到该句
 pub(crate) const IMM_LYRIC: u8 = 39;
+/// 沉浸页歌词显示模式切换（原文 / 双语 / 翻译）
+pub(crate) const LYRIC_MODE: u8 = 108;
 
 // ---- 队列 ---------------------------------------------------------------
 pub(crate) const QUEUE_CLOSE: u8 = 33;

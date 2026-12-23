@@ -22,6 +22,20 @@ use crate::ui::player_bar::{draw_bar_chrome, draw_vol_live};
 use crate::ui::sidebar::draw_sidebar;
 use crate::ui::top_bar::draw_titlebar;
 
+/// 窗口外框描边：设计稿 `.app{border:1px solid var(--line-2)}` 的内描边。
+///
+/// 圆角跟随窗口真实轮廓：Win11 用 DWM 系统圆角（8px），Win10 直角。
+/// 画在最顶层，压住内容边缘 1px；最大化时系统去掉圆角与阴影，这里也不画。
+unsafe fn draw_window_border(g: *mut c_void, l: &Layout) {
+    let hwnd = crate::l_hwnd();
+    if !hwnd.is_null() && winapi::um::winuser::IsZoomed(hwnd) != 0 {
+        return;
+    }
+    let outer = crate::platform::frame_corner_radius();
+    let radius = (outer - 0.5).max(0.0);
+    crate::ui::widgets::stroke_round(g, 0.0, 0.0, l.w, l.h, radius, crate::theme::g_line2());
+}
+
 /// 背景填充的统一出口：有取色渐变就铺渐变，没有就退回纯色。
 ///
 /// 增量重绘（`paint_panels`）**必须**走这里 —— 直接用纯色会在渐变背景上
@@ -95,6 +109,8 @@ pub(crate) unsafe fn paint_all(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut State,
     if s.immersive {
         draw_immersive(g, hdc, bb, s, a, l, imm);
         crate::ui::confirm::draw(g, hdc, s, l);
+        crate::ui::tip::draw_toast(g, hdc, s, l);
+        draw_window_border(g, l);
         return;
     }
     if s.view == crate::state::View::Settings {
@@ -135,6 +151,8 @@ pub(crate) unsafe fn paint_all(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut State,
     crate::ui::confirm::draw(g, hdc, s, l);
     // 悬浮提示是最顶层：图标键说明 / 进度拖拽时间都由它统一出
     crate::ui::tip::draw(g, hdc, s, l);
+    crate::ui::tip::draw_toast(g, hdc, s, l);
+    draw_window_border(g, l);
 }
 
 /// 面板级重绘裁剪：GDI 侧管 `fill_rect_gdi`，GDI+ 侧管 `elevate` / 圆角。
@@ -180,6 +198,8 @@ pub(crate) unsafe fn paint_panels(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut Sta
         // the immersive page owns the whole window; repaint it as one piece
         bg_fill(bb, 0, 0, l.w as i32, l.h as i32);
         draw_immersive(g, hdc, bb, s, a, l, imm);
+        crate::ui::tip::draw_toast(g, hdc, s, l);
+        draw_window_border(g, l);
         acc.left = 0; acc.top = 0; acc.right = l.w as i32; acc.bottom = l.h as i32;
         return acc;
     }
@@ -187,6 +207,8 @@ pub(crate) unsafe fn paint_panels(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut Sta
         // 设置页整窗覆盖：任何脏区都整窗重画
         bg_fill(bb, 0, 0, l.w as i32, l.h as i32);
         draw_main(g, hdc, s, l);
+        crate::ui::tip::draw_toast(g, hdc, s, l);
+        draw_window_border(g, l);
         acc.left = 0; acc.top = 0; acc.right = l.w as i32; acc.bottom = l.h as i32;
         return acc;
     }
@@ -234,6 +256,8 @@ pub(crate) unsafe fn paint_panels(g: *mut c_void, hdc: HDC, bb: HDC, s: &mut Sta
     }
     // 悬浮提示跨面板（图标键在底栏、卡片在其上方），放在所有面板之后画
     crate::ui::tip::draw(g, hdc, s, l);
+    crate::ui::tip::draw_toast(g, hdc, s, l);
+    draw_window_border(g, l);
     acc
 }
 

@@ -20,7 +20,7 @@ use crate::EDIT_HWND;
 
 pub(crate) fn on_key(state: &Rc<RefCell<State>>, audio: &Arc<Audio>, ch: HWND, key: u32) {
 // 确认框是模态：除 Esc 外的按键都不该漏到播放/搜索
-if state.borrow().close_ask && key != 0x1B { return; }
+if (state.borrow().close_ask || state.borrow().pl_delete_ask.is_some()) && key != 0x1B { return; }
 match key {
     0x20 => {
         // 空格：恢复态下第一次按会从上次位置起播
@@ -41,6 +41,12 @@ match key {
     }
     0x1B => {
         let mut s = state.borrow_mut();
+        if s.pl_delete_ask.is_some() {
+            s.pl_delete_ask = None;
+            drop(s);
+            unsafe { InvalidateRect(ch, ptr::null(), 0); }
+            return;
+        }
         if s.close_ask {
             // Esc = 取消，什么都不发生
             s.close_ask = false;
@@ -120,11 +126,10 @@ match key {
             .clamp(0.0, 1.0);
         s.cfg.volume = v;
         s.cfg.save();
+        s.osd(format!("音量 {}%", (v * 100.0).round() as u32));
         audio.shared.set_volume(v);
         drop(s);
-        let (cw, chh) = client_size(ch);
-        let l = Layout::new(cw as f32, chh as f32);
-        unsafe { InvalidateRect(ch, &l.bar_panel(), 0); }
+        unsafe { InvalidateRect(ch, ptr::null(), 0); }
     }
     0x06
         // Ctrl+F：on_key 返回的是控制字符 0x06，再确认 Ctrl 确实按下

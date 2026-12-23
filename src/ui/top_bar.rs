@@ -12,7 +12,7 @@ use crate::state::State;
 use crate::theme::scale::*;
 use crate::theme::{
     close_fill, control_fill, g_accent, g_line, g_line2, g_mute, g_panel,
-    g_text, ga, search_bg, th,
+    g_text, g_text2, ga, search_bg, th,
 };
 use crate::ui::icons::Icon;
 use crate::ui::ids;
@@ -44,7 +44,6 @@ pub(crate) unsafe fn draw_titlebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
     let (sx, sy) = (sb.left as f32, sb.top as f32);
     let (sw, sh) = ((sb.right - sb.left) as f32, (sb.bottom - sb.top) as f32);
     let editing = crate::EDIT_HWND != 0 && GetFocus() == crate::EDIT_HWND as HWND;
-    let shot = s.hover_btn == ids::SEARCH_FIELD || crate::EDIT_HOVER;
     let spress = s.pressed_btn == ids::SEARCH_FIELD || crate::EDIT_PRESSED;
     fill_round(g, sx, sy, sw, sh, sh * 0.5, ga(255, search_bg()));
     let mut pen: *mut c_void = std::ptr::null_mut();
@@ -55,9 +54,19 @@ pub(crate) unsafe fn draw_titlebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
         GdipDeletePath(p);
         GdipDeletePen(pen);
     }
+    // 设计稿 `.search:focus-within{box-shadow:0 0 0 3px var(--accent-soft)}`：
+    // 3px 外扩柔光描边（GDI+ 笔宽 3，路径居中在外扩环中央）
+    if editing {
+        let mut ring: *mut c_void = std::ptr::null_mut();
+        if GdipCreatePen1(th().accent_soft, 3.0, 2, &mut ring) == 0 && !ring.is_null() {
+            let p = rounded_path(sx - 1.5, sy - 1.5, sw + 3.0, sh + 3.0, (sh + 3.0) * 0.5);
+            GdipDrawPath(g, ring, p);
+            GdipDeletePath(p);
+            GdipDeletePen(ring);
+        }
+    }
     // 设计稿 `.search{padding:0 14;gap:9}`：15px 放大镜中心 = 14 + 7.5。
-    draw_icon(g, hdc, Icon::Search, sx + 21.5, cy, 15.0,
-              if editing || shot { g_text() } else { g_mute() });
+    draw_icon(g, hdc, Icon::Search, sx + 21.5, cy, 15.0, g_mute());
     // 占位由 EDIT 自己画（`search_edit::paint_placeholder`）。canvas 画的会被
     // 子窗口整块盖掉，这里不再重复绘制，否则会拼出两层字。
 
@@ -91,15 +100,16 @@ pub(crate) unsafe fn draw_titlebar(g: *mut c_void, hdc: HDC, s: &State, l: &Layo
             fill_round(g, bx, by, bw, bh, R_MD, control_fill(hot, press));
         }
         let col = if close && (hot || press) { ga(255, (255, 255, 255)) }
+                  else if i < 2 { if hot || press { g_text() } else { g_text2() } }
                   else if hot { g_text() } else { g_mute() };
         let (ic, sz) = match i {
-            0 => (Icon::ChevronLeft, 16.0),
-            1 => (Icon::ChevronRight, 16.0),
+            0 => (Icon::ChevronLeft, 14.0),
+            1 => (Icon::ChevronRight, 14.0),
             2 => (if crate::theme::is_dark() { Icon::Moon } else { Icon::Sun }, 16.0),
             3 => (Icon::Gear, 16.0),
-            4 => (Icon::Minimize, 14.0),
-            5 => (if IsZoomed(crate::l_hwnd()) != 0 { Icon::Restore } else { Icon::Maximize }, 14.0),
-            _ => (Icon::Close, 14.0),
+            4 => (Icon::Minimize, 16.0),
+            5 => (if IsZoomed(crate::l_hwnd()) != 0 { Icon::Restore } else { Icon::Maximize }, 16.0),
+            _ => (Icon::Close, 16.0),
         };
         draw_icon(g, hdc, ic, bx + bw * 0.5, by + bh * 0.5, sz, col);
     }

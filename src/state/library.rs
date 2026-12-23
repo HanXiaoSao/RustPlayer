@@ -1,6 +1,54 @@
 //! 见 `state/mod.rs`：本文件只放 `impl State` 的一个职责切面。
 use super::*;
 
+/// 多关键词 AND 匹配：每个词都要命中标题 / 歌手 / 专辑的原文字符串或拼音搜索串。
+/// 拼音串在扫描期生成（全拼 + 连写 + 首字母），查询期只做包含比较。
+pub(crate) fn track_matches(t: &Track, terms: &[&str]) -> bool {
+    if terms.is_empty() { return true; }
+    let title = t.title.to_lowercase();
+    let artist = t.artist.to_lowercase();
+    let album = t.album.to_lowercase();
+    terms.iter().all(|term| {
+        let term = term.trim();
+        if term.is_empty() { return true; }
+        title.contains(term) || artist.contains(term) || album.contains(term)
+            || t.py.contains(term)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::track_matches;
+    use crate::flac::Track;
+
+    fn track() -> Track {
+        Track {
+            path: "C:/Music/daoxiang.flac".to_string(),
+            title: "稻香".to_string(),
+            artist: "周杰伦".to_string(),
+            album: "魔杰座".to_string(),
+            duration: 223,
+            cover_offset: 0,
+            cover_len: 0,
+            album_idx: 0,
+            gain: 0.0,
+            rate: 44100,
+            bits: 16,
+            py: crate::pinyin_search::combined("稻香", "周杰伦", "魔杰座"),
+            size: 0,
+        }
+    }
+
+    #[test]
+    fn multi_terms_are_anded_and_pinyin_matches() {
+        let t = track();
+        assert!(track_matches(&t, &["zhou", "xiang"]));
+        assert!(track_matches(&t, &["zjl", "daoxiang"]));
+        assert!(track_matches(&t, &["周杰伦"]));
+        assert!(!track_matches(&t, &["zhou", "不存在"]));
+    }
+}
+
 impl State {
     pub(crate) fn visible_tracks(&self) -> Vec<usize> {
         if !self.search_query.trim().is_empty() {
@@ -77,16 +125,9 @@ impl State {
             self.search_hits.clear();
             return;
         }
+        let terms: Vec<&str> = q.split_whitespace().collect();
         let mut v: Vec<usize> = (0..self.tracks.len())
-            .filter(|&i| {
-                if !self.is_alive(i) {
-                    return false;
-                }
-                let t = &self.tracks[i];
-                t.title.to_lowercase().contains(&q)
-                    || t.artist.to_lowercase().contains(&q)
-                    || t.album.to_lowercase().contains(&q)
-            })
+            .filter(|&i| self.is_alive(i) && track_matches(&self.tracks[i], &terms))
             .collect();
         let tr = &self.tracks;
         // 缓存键：以前比较函数里每次都 to_lowercase，n log n 次分配
@@ -121,16 +162,16 @@ impl State {
     /// 重建列表行：排序已砍掉，列表固定按歌名平铺。
     /// `row_y` 存每行起始 y，所有滚动/命中/跳转都以它为准，不再假设行高恒定。
     pub(crate) fn rebuild_rows(&mut self) {
-        use crate::layout::ROW_H;
+        let rh = crate::layout::list_row_h();
         self.rows.clear();
         self.row_y.clear();
         self.row_ord.clear();
         let mut y = 0.0f32;
         for (i, &ti) in self.order.iter().enumerate() {
             self.rows.push(Row::Track(ti));
-            self.row_y.push(i as f32 * ROW_H);
+            self.row_y.push(i as f32 * rh);
             self.row_ord.push(i as u32 + 1);
-            y = (i as f32 + 1.0) * ROW_H;
+            y = (i as f32 + 1.0) * rh;
         }
         self.rows_h = y;
     }
@@ -164,7 +205,7 @@ impl State {
         let top = self.row_top(row) + off;
         let h = self.row_y.get(row + 1).copied()
             .map(|n| n - top)
-            .unwrap_or_else(|| (self.rows_h - top).max(ROW_H));
+            .unwrap_or_else(|| (self.rows_h - top).max(crate::layout::list_row_h()));
         let vh = if self.list_view_h > 1.0 { self.list_view_h } else { 600.0 };
         let mut v = self.scroll_list;
         if top < v {
@@ -332,7 +373,14 @@ impl State {
                     .unwrap_or_default();
                 let index: std::collections::HashMap<&str, usize> = self.tracks
                     .iter().enumerate().map(|(i, t)| (t.path.as_str(), i)).collect();
-                paths.iter().filter_map(|p| index.get(p.as_str()).copied()).collect()
+                let mut v: Vec<usize> = paths.iter()
+                    .filter_map(|p| index.get(p.as_str()).copied()).collect();
+                let fq = self.pl_filter.trim().to_lowercase();
+                if !fq.is_empty() {
+                    let terms: Vec<&str> = fq.split_whitespace().collect();
+                    v.retain(|&ti| track_matches(&self.tracks[ti], &terms));
+                }
+                v
             }
             View::Album(ai) => self.albums.get(ai).map(|a| a.tracks.clone()).unwrap_or_default(),
             View::Settings => Vec::new(),
@@ -392,6 +440,11 @@ impl State {
 
     pub(crate) fn set_view(&mut self, v: View) {
         if self.view != v {
+            // 离开 / 切换歌单页：页内筛选词清空，避免下一张歌单被旧词过滤
+            if matches!(self.view, View::Playlist(_)) || matches!(v, View::Playlist(_)) {
+                self.pl_filter.clear();
+                unsafe { crate::search_edit::pl_edit_set_text(""); }
+            }
             // 记录导航历史，顶栏返回 / 前进可用
             self.hist_back.push(self.view);
             self.hist_fwd.clear();
@@ -427,6 +480,10 @@ impl State {
     pub(crate) fn nav_back(&mut self) {
         if let Some(v) = self.hist_back.pop() {
             self.hist_fwd.push(self.view);
+            if matches!(self.view, View::Playlist(_)) || matches!(v, View::Playlist(_)) {
+                self.pl_filter.clear();
+                unsafe { crate::search_edit::pl_edit_set_text(""); }
+            }
             self.view = v;
             self.anim_page_at = crate::anim::now_ms();
             self.scroll_list = 0.0;
@@ -439,6 +496,10 @@ impl State {
     pub(crate) fn nav_forward(&mut self) {
         if let Some(v) = self.hist_fwd.pop() {
             self.hist_back.push(self.view);
+            if matches!(self.view, View::Playlist(_)) || matches!(v, View::Playlist(_)) {
+                self.pl_filter.clear();
+                unsafe { crate::search_edit::pl_edit_set_text(""); }
+            }
             self.view = v;
             self.anim_page_at = crate::anim::now_ms();
             self.scroll_list = 0.0;
@@ -467,6 +528,7 @@ impl State {
             t.title.clear();
             t.artist.clear();
             t.album.clear();
+            t.py.clear();
             t.cover_offset = 0;
             t.cover_len = 0;
             t.gain = 0.0;
