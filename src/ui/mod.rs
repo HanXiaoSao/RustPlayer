@@ -107,12 +107,6 @@ pub(crate) fn hit_test(s: &State, l: &Layout, x: f32, y: f32) -> Hit {
                 return h;
             }
         }
-        for i in 0..2 {
-            if crate::layout::rect_hit(&l.grid_sort_btn(i), x, y) {
-                h.btn = ids::GRID_SORT_BASE + i as u8;
-                return h;
-            }
-        }
     }
     // 底栏按当前滑出位置命中：收起来的那半条点不到（与绘制共用 Layout::slid）
     player_bar::hit_artwork(s, l, x, y, &mut h);

@@ -13,7 +13,7 @@
 - **分辨率**：默认 1200×800；侧栏宽 `clamp(180, 20%, 244)`，1200 宽时为 240；Win11 系统圆角（可关）、Win10 系统直角；窗口保留 captioned thick frame 以启用 DWM 系统阴影（`WM_NCACTIVATE` / `WM_NCPAINT` 交回 `DefWindowProc`），客户区最外层再自绘 1px `line-2` 外框跟随系统圆角（不设 `DWMWA_BORDER_COLOR`）。
 - **界面**：侧栏（发现 4 项 + 可折叠歌单 + 可折叠文件夹）、顶栏（左返回/前进、搜索框、右侧主题/设置/最小化/最大化/关闭）、首页（问候 + Hero + 全部歌曲）、全部歌曲、歌手（网格/列表 + 筛选/排序）、专辑（网格/列表 + 筛选/排序）、歌手详情、专辑详情、播放队列整页 + 右下小窗、歌单总览/详情/添加页、搜索、设置 5 分页、沉浸页；另有右键菜单、多选条、关闭确认框、歌单删除确认框、悬浮提示、Toast / OSD。
 - **播放**：FLAC / MP3 / M4A（AAC + ALAC）/ AAC / WAV / OGG Vorbis；按声卡自适应采样率与声道；SPSC 无锁环；播完自动续播；拖拽 seek；切歌淡入淡出；输出设备与缓冲切换；逐行 LRC + 内嵌歌词（原文 / 双语 / 翻译）；按曲目断点续播；全局快捷键。
-- **质量现状**：`cargo check` 0 error 0 warning、`cargo clippy -- -D warnings` 0 warning、`cargo test` 59 项全绿。**GUI 未做完整实机验收**（判定口径见 §8）。
+- **质量现状**：`cargo check` 0 error 0 warning、`cargo clippy -- -D warnings` 0 warning、`cargo test` 60 项全绿。**GUI 未做完整实机验收**（判定口径见 §8）。
 - **禁区**：不动 `.workbuddy/`、`target/`、`test_flac100/`；不改版本号；不新增依赖（除非维护者明确同意）。
 - **最高优先级操作纪律**：**禁止用 PowerShell 写入任何代码 / 文档 / 配置**（中文极易乱码）。所有文件改动只用 `apply_patch` / `edit` / `write`；PowerShell 仅用于 `cargo` 验证、统计行数、读环境变量。
 
@@ -74,7 +74,7 @@
 | 内容区 | 左右 28、顶 26；页面标题中心在 `view_top + PAD_TOP + 17` |
 | 首页 | 问候中心 `home_hello_y`；Hero 高 184、`hero_rect`；章节标题 `home_section_cy`；表头 `home_table_top`；行起点 `home_list_top`；整页滚动上限 `home_max_scroll(rows)` |
 | 歌曲表 | 表头 `THEAD_H=32`；行高 `list_row_h()` 随密度 46 / 54 / 64；列宽按设计稿 `36 / 2fr / 1fr / 1fr / 50`、`gap:12`、`padding:0 10`（`cols()` 纯 fr 推导，`COL_IDX/COL_DUR/COL_PAD/COL_GAP`）；行底铺满整行；行首 34px 真实封面（遮罩环）+ 歌名（gap 10），时长右对齐 |
-| 网格页 | 标题 `grid_title_y`、引导 `grid_lead_y`、小标题 `grid_sub_y`；内容区 `grid_area_top()`；工具按钮 `grid_tool_btn(0/1)`（网格/列表）、`grid_filter_btn(0..2)`（全部/无损/有封面）、`grid_sort_btn(0..1)`（按名称/按曲目数）；卡片 `grid_cell_w/grid_cell_h/grid_cell`、hover 角标 `grid_badge`、滚动高度 `grid_content_h`；列表态行高 `card_row_h()`（54 / 62 / 72） |
+| 网格页 | 标题 `grid_title_y`、引导 `grid_lead_y`、小标题 `grid_sub_y`；内容区 `grid_area_top()`；工具按钮 `grid_tool_btn(0/1)`（网格/列表）、`grid_filter_btn(0..2)`（全部/无损/有封面）；卡片 `grid_cell_w/grid_cell_h/grid_cell`、hover 角标 `grid_badge`、滚动高度 `grid_content_h`；列表态行高 `card_row_h()`（54 / 62 / 72）；`hover_card` / `card_idx` / `card_play` 统一存真实 `artist_groups` / `albums` 下标 |
 | 详情页 | Banner `detail_hero()` 200 高；封面 `detail_cover()`（`clamp(110,18vw,176)`）；信息列 `detail_info_x()`；文字锚点 `detail_text_anchors()`；按钮 `detail_btn(0=播放全部 / 1=加入歌单)`；曲目表头 `detail_table_top()`、行起点 `detail_list_top()` |
 | 播放栏 | 高 104；左封面 60（真实封面 + 遮罩环）；模式/上一首/播放(46)/下一首 中心在 `play_c` 与 ±63 / −126（`prev_c/next_c/mode_c`）；进度条 `progress()` + 时间锚点 `progress_time_x()`；右侧音量轨 96 + 喇叭/队列/展开 |
 | 队列小窗 | 340 宽、贴右下、最高 60%；`queue_rect / queue_list_top`，行高固定 `Layout::queue_row_h()=52` |
@@ -251,7 +251,7 @@ src/
 ```text
 cargo check                  # 必须 0 error 0 warning
 cargo clippy -- -D warnings  # 必须 0 warning
-cargo test                   # 当前 59 项全绿
+cargo test                   # 当前 60 项全绿
 cargo build --release        # 交付前必须过
 ```
 
@@ -304,7 +304,7 @@ cargo build --release        # 交付前必须过
 
 **交互**
 6. 首页 Hero 播放/暂停、查看专辑、全部歌曲标题进入完整歌曲页；无当前曲时播放第一首；**快速滚动后上方可见行仍可点击并正确选中**。
-7. 歌手/专辑卡片点击进详情；筛选（全部/无损/有封面）与排序（按名称/曲目数）生效；卡片 hover 出现 accent 播放角标，**点角标直接播放**；详情「播放全部」+「加入歌单」（无歌单时自动新建）；Esc/返回逐级退出。
+7. 歌手/专辑卡片点击进详情（卡片下标与真实歌手/专辑一致，不错位）；筛选（全部/无损/有封面）生效；卡片 hover 高亮与播放角标正常，**点角标直接播放**；同一歌手的「英文别名 + 中文名」归为同一组；详情「播放全部」+「加入歌单」（无歌单时自动新建）；Esc/返回逐级退出。
 8. 侧栏歌单折叠/文件夹折叠会推动下方分组；歌单点进详情、添加歌曲、重命名、删除（删除确认框）、随机播放、页内筛选。
 9. 队列弹窗/整页：播放、移除、清空、保存为歌单、拖拽重排；队列行高/命中一致。
 10. 设置：5 分页切换、滚动、所有开关与分段即时生效（自动扫描/递归/通知、显示封面/A-Z、密度、圆角、主题跟随系统、断点续播、自动下一首、记住模式/音量、淡入淡出、快捷键录制、输出设备与缓冲）。
@@ -468,7 +468,8 @@ cargo build --release        # 交付前必须过
 - [x] **交互收尾**：歌单删除确认框；歌单重命名冲突保留输入框；首页整页滚动后上方可见行命中修复。
 - [x] **全局快捷键**：Win32 `RegisterHotKey` 七动作、设置页录制与冲突检测、清空全部；`WM_HOTKEY` 经托盘 Notice 唤醒主循环执行。
 - [x] **歌词内嵌**：FLAC `LYRICS` Vorbis Comment 与 MP3 ID3v2 `USLT` 帧，UTF-8/GB18030/UTF-16 解码。
-- [x] **网格筛选与排序**：歌手/专辑页「全部/无损/有封面」与「按名称/按曲目数」，绘制、命中、滚动上限、封面 want 集合同源。
+- [x] **网格筛选**：歌手/专辑页「全部/无损/有封面」，绘制、命中、滚动上限、封面 want 集合同源；排序按钮（按名称/按曲目数）已全部移除，固定按名称/A-Z 顺序展示。
+- [x] **歌手 / 专辑页交互修复**：`hover_card` / `card_idx` / `card_play` 统一使用真实下标，修复专辑页悬停无效果与点击错位；`norm_artist` 合并中英混排别名（如「G.E.M. 邓紫棋」与「G.E.M.邓紫棋」）。
 - [x] **日志**：`log.rs` 按天轮转、保留 7 天，纯 std，记录启动/扫描/音频/配置关键事件。
 - [x] **窗口阴影与字体**：保留 captioned thick frame 并把 `WM_NCACTIVATE` / `WM_NCPAINT` 交回 `DefWindowProc` 恢复 DWM 默认阴影；客户区自绘 1px `line-2` 外框跟随系统圆角；正文微软雅黑，系统图标字体灰度抗锯齿消除彩边。
 - [x] **封面全链路**：按魔数识别内嵌图扩展名，WIC 中心正方形裁切，`want_set` 覆盖当前可见列表/网格/底栏/沉浸/队列/详情（上限 18）；所有封面用容器表面色盖遮罩环去锯齿。

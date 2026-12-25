@@ -354,14 +354,6 @@ if (ids::GRID_FILTER_BASE..ids::GRID_FILTER_BASE + 3).contains(&h.btn) {
     unsafe { InvalidateRect(ch, ptr::null(), 0); }
     return;
 }
-if (ids::GRID_SORT_BASE..ids::GRID_SORT_BASE + 2).contains(&h.btn) {
-    s.grid_sort = h.btn - ids::GRID_SORT_BASE;
-    s.scroll_list = 0.0;
-    s.scroll_list_t = 0.0;
-    drop(s);
-    unsafe { InvalidateRect(ch, ptr::null(), 0); }
-    return;
-}
 for (id, artists, grid) in [
     (ids::ARTIST_GRID, true, true), (ids::ARTIST_LIST, true, false),
     (ids::ALBUM_GRID, false, true), (ids::ALBUM_LIST, false, false),
@@ -404,6 +396,7 @@ if h.btn == ids::IMM_EXPAND {
     return;
 }
 // 卡片角标：直接播放该歌手 / 专辑的全部曲目
+// `ci` 已经是 artist_groups / albums 的真实下标（命中由 visible_*_order 给出）
 if let Some(ci) = h.card_play {
     let first = match s.view {
         View::Artists => {
@@ -411,10 +404,8 @@ if let Some(ci) = h.card_play {
             s.play_all()
         }
         View::Albums => {
-            if let Some(&ai) = s.album_order.get(ci) {
-                s.set_view(View::Album(ai));
-                s.play_all()
-            } else { None }
+            s.set_view(View::Album(ci));
+            s.play_all()
         }
         _ => None,
     };
@@ -426,9 +417,7 @@ if let Some(ci) = h.card_play {
 if let Some(ci) = h.card_idx {
     match s.view {
         View::Artists => { s.set_view(View::Artist(ci)); }
-        View::Albums => {
-            if let Some(&ai) = s.album_order.get(ci) { s.set_view(View::Album(ai)); }
-        }
+        View::Albums => { s.set_view(View::Album(ci)); }
         _ => {}
     }
     drop(s);
@@ -1019,14 +1008,8 @@ else if h.btn == ids::PLAY {
                 s.toggle_playlist(pi, ti);
             }
             redraw_main = true;
-        } else if s.view == View::Albums {
-            // 专辑总览：行号就是 album_order 的下标，点行进专辑页
-            if let Some(&ai) = s.album_order.get(ri) {
-                s.set_view(View::Album(ai));
-            }
-            redraw_main = true;
-            redraw_side = true;
         } else {
+
         let target = if s.view == View::Queue {
             s.queue_display().get(ri).copied()
         } else if s.search_query.is_empty() {

@@ -276,7 +276,7 @@ fn main() {
         // 缓存组：可重建、不落盘（`Caches::default` 全零，`cover_gen/seq` 这里给 1）
         cache: crate::state::Caches { cover_gen: 1, seq: 1, ..Default::default() },
         lrc: Vec::new(), lrc_idx: -1, pl_filter: String::new(),
-        pl_delete_ask: None, hotkey_record: None, grid_filter: 0, grid_sort: 0,
+        pl_delete_ask: None, hotkey_record: None, grid_filter: 0,
         toast: None,
         immersive: false, lrc_y: 0.0, anim: false,
         queue_open: false, queue_scroll: 0.0, queue_scroll_t: 0.0,

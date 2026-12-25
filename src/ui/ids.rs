@@ -108,9 +108,8 @@ pub(crate) const SET_BUFFER_BASE: u8 = 139;
 /// 歌单删除确认框按钮（复用 confirm 卡片）
 pub(crate) const CONFIRM_PL_DELETE: u8 = 144;
 pub(crate) const CONFIRM_PL_CANCEL: u8 = 145;
-/// 歌手 / 专辑网格页筛选与排序
+/// 歌手 / 专辑网格页筛选
 pub(crate) const GRID_FILTER_BASE: u8 = 150;
-pub(crate) const GRID_SORT_BASE: u8 = 153;
 
 // ---- 沉浸页 -------------------------------------------------------------
 pub(crate) const IMM_BACK: u8 = 47;

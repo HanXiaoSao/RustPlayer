@@ -299,16 +299,11 @@ unsafe fn draw_grid_page(g: *mut c_void, hdc: HDC, s: &State, l: &Layout, artist
                              s.hover_btn == if i == 0 { ids_pair.0 } else { ids_pair.1 });
     }
 
-    // 筛选 / 排序胶囊（全部 / 无损 / 有封面 · 按名称 / 按曲目数）
+    // 筛选胶囊（全部 / 无损 / 有封面）
     for (i, label) in ["全部", "无损", "有封面"].iter().enumerate() {
         let r = l.grid_filter_btn(i);
         widgets::tool_button(g, hdc, r, label, None, s.grid_filter == i as u8,
                              s.hover_btn == crate::ui::ids::GRID_FILTER_BASE + i as u8);
-    }
-    for (i, label) in ["按名称", "按曲目数"].iter().enumerate() {
-        let r = l.grid_sort_btn(i);
-        widgets::tool_button(g, hdc, r, label, None, s.grid_sort == i as u8,
-                             s.hover_btn == crate::ui::ids::GRID_SORT_BASE + i as u8);
     }
 
     let area_top = l.grid_area_top();
@@ -331,7 +326,7 @@ unsafe fn draw_grid_page(g: *mut c_void, hdc: HDC, s: &State, l: &Layout, artist
             let (cx, y) = (cell.left as f32, cell.top as f32);
             if y > area_top + view_h { break; }
             if y + cell_h < area_top { continue; }
-            if s.hover_card == Some(i) {
+            if s.hover_card == Some(target) {
                 widgets::row_bg(g, cx, y, wcell, cell_h, true, false, false);
             }
             if artists {
@@ -341,7 +336,7 @@ unsafe fn draw_grid_page(g: *mut c_void, hdc: HDC, s: &State, l: &Layout, artist
                 let ava = wcell - 20.0;
                 let (avx, avy) = (cx + 10.0, y + 14.0);
                 if let Some(c) = s.artist_cover_key(target).and_then(|k| s.cache.covers.get(&k)) {
-                    let ring = crate::theme::g_row_surface(s.hover_card == Some(i), false, false);
+                    let ring = crate::theme::g_row_surface(s.hover_card == Some(target), false, false);
                     c.paint_on(g, avx, avy, ava, ava * 0.5, ring);
                 } else {
                     let (g1, g2) = crate::theme::cover_grad(i);
@@ -363,7 +358,7 @@ unsafe fn draw_grid_page(g: *mut c_void, hdc: HDC, s: &State, l: &Layout, artist
                              avy + ava + 12.0 + 18.0 + 4.0 + 7.0,
                              wcell - 8.0, c_mute(), F_XS, W_REG);
                 // hover 播放角标
-                if s.hover_card == Some(i) {
+                if s.hover_card == Some(target) {
                     draw_play_badge(g, hdc, l.grid_badge(cell, true), 16.0);
                 }
             } else {
@@ -371,7 +366,7 @@ unsafe fn draw_grid_page(g: *mut c_void, hdc: HDC, s: &State, l: &Layout, artist
                 let art = wcell - 16.0;
                 let (ax, ay) = (cx + 8.0, y + 8.0);
                 if let Some(c) = s.album_key_of_idx(key).and_then(|k| s.cache.covers.get(&k)) {
-                    let ring = crate::theme::g_row_surface(s.hover_card == Some(i), false, false);
+                    let ring = crate::theme::g_row_surface(s.hover_card == Some(target), false, false);
                     c.paint_on(g, ax, ay, art, 10.0, ring);
                 } else {
                     let (g1, g2) = crate::theme::cover_grad(i);
@@ -384,7 +379,7 @@ unsafe fn draw_grid_page(g: *mut c_void, hdc: HDC, s: &State, l: &Layout, artist
                     label(hdc, &a.artist, ax, ay + art + 10.0 + 17.0 + 3.0 + 7.0, art,
                           c_mute(), F_XS, W_REG);
                 }
-                if s.hover_card == Some(i) {
+                if s.hover_card == Some(target) {
                     draw_play_badge(g, hdc, l.grid_badge(cell, false), 17.0);
                 }
             }
@@ -396,7 +391,7 @@ unsafe fn draw_grid_page(g: *mut c_void, hdc: HDC, s: &State, l: &Layout, artist
             let y = area_top + i as f32 * rh - scroll;
             if y > area_top + view_h { break; }
             if y + rh < area_top { continue; }
-            let hot = s.hover_card == Some(i);
+            let hot = s.hover_card == Some(target);
             widgets::row_bg(g, x, y, w, rh, hot, false, false);
             let cy = y + rh * 0.5;
             let (name, sub) = if artists {

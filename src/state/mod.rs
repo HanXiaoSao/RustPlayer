@@ -301,8 +301,6 @@ pub(crate) struct State {
     pub(crate) hotkey_record: Option<u8>,
     /// 歌手 / 专辑页筛选：0 全部 / 1 无损 / 2 有封面
     pub(crate) grid_filter: u8,
-    /// 歌手 / 专辑页排序：0 按名称 / 1 按曲目数
-    pub(crate) grid_sort: u8,
     /// 轻提示 / OSD 文本，到期由 TOAST_TIMER 清理
     pub(crate) toast: Option<String>,
     /// 右下角播放队列弹窗
@@ -728,9 +726,9 @@ pub(crate) fn xorshift64(mut x: u64) -> u64 {
     x
 }
 
-/// 归一化歌手名：合唱只取第一位主唱。
-/// 「王力宏&章子怡」「王力宏、章子怡」「A feat. B」都归到「王力宏」「A」，
-/// 这样同一个歌手在列表里只有一组，A-Z 也不会被拆散。
+/// 归一化歌手名：合唱只取第一位主唱；中英混排的别名统一取中文名。
+/// 「王力宏&章子怡」「王力宏、章子怡」「A feat. B」都归到「王力宏」「A」；
+/// 「G.E.M. 邓紫棋」「G.E.M.邓紫棋」都归到「邓紫棋」，避免同一歌手被拆成多组。
 pub(crate) fn norm_artist(a: &str) -> String {
     let mut out = String::new();
     for c in a.trim().chars() {
@@ -747,8 +745,29 @@ pub(crate) fn norm_artist(a: &str) -> String {
         }
         i += 1;
     }
-    let out = out.trim();
-    if out.is_empty() { "未知艺术家".to_string() } else { out.to_string() }
+    let out = out.trim().to_string();
+    if out.is_empty() {
+        return "未知艺术家".to_string();
+    }
+    // 中英混排（如「G.E.M. 邓紫棋」）：只要有 CJK 字符，就只取 CJK 部分，
+    // 让同一歌手的「中文名」与「别名 + 中文名」两种标签归到同一组。
+    if out.chars().any(is_cjk) && out.chars().any(|c| c.is_ascii_alphabetic()) {
+        let cjk: String = out.chars().filter(|c| is_cjk(*c)).collect();
+        if !cjk.is_empty() {
+            return cjk;
+        }
+    }
+    out
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c,
+        '\u{4E00}'..='\u{9FFF}'   // CJK Unified Ideographs
+        | '\u{3400}'..='\u{4DBF}' // Extension A
+        | '\u{F900}'..='\u{FAFF}' // Compatibility Ideographs
+        | '\u{3040}'..='\u{30FF}' // Hiragana / Katakana
+        | '\u{AC00}'..='\u{D7AF}' // Hangul
+    )
 }
 
 /// A-Z bucket for the index rail. Latin letters are used as-is, CJK goes through
@@ -826,6 +845,15 @@ mod tests {
         assert_eq!(norm_artist("王力宏 · 章子怡"), "王力宏");
         assert_eq!(norm_artist("A feat. B"), "A");
         assert_eq!(norm_artist("A FEAT B"), "A");
+    }
+
+    #[test]
+    fn norm_artist_merges_cjk_with_latin_alias() {
+        assert_eq!(norm_artist("G.E.M. 邓紫棋"), "邓紫棋");
+        assert_eq!(norm_artist("G.E.M.邓紫棋"), "邓紫棋");
+        assert_eq!(norm_artist("Adele"), "Adele");
+        assert_eq!(norm_artist("S.H.E"), "S.H.E");
+        assert_eq!(norm_artist("五月天 Mayday"), "五月天");
     }
 
     #[test]

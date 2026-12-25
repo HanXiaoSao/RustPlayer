@@ -467,16 +467,11 @@ impl Layout {
     pub(crate) fn grid_title_y(&self) -> f32 { self.view_top() + PAD_TOP + 17.0 }
     pub(crate) fn grid_lead_y(&self) -> f32 { self.grid_title_y() + 30.0 }
     pub(crate) fn grid_sub_y(&self) -> f32 { self.grid_lead_y() + 40.0 }
-    /// 网格 / 列表内容起点（筛选 / 排序行之下）
+    /// 网格 / 列表内容起点（筛选行之下）
     pub(crate) fn grid_area_top(&self) -> f32 { self.grid_sub_y() + 66.0 }
     /// 网格页筛选胶囊：全部 / 无损 / 有封面
     pub(crate) fn grid_filter_btn(&self, i: usize) -> RECT {
         rect(self.content_left() + i as f32 * 74.0, self.grid_sub_y() + 26.0, 68.0, 28.0)
-    }
-    /// 网格页排序胶囊：按名称 / 按曲目数
-    pub(crate) fn grid_sort_btn(&self, i: usize) -> RECT {
-        let x = self.content_right() - (76.0 * 2.0 + 8.0);
-        rect(x + i as f32 * 84.0, self.grid_sub_y() + 26.0, 76.0, 28.0)
     }
     /// 网格页工具按钮（0 网格 / 1 列表）：高 30 胶囊、间距 8
     pub(crate) fn grid_tool_btn(&self, i: usize) -> RECT {

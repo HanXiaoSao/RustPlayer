@@ -102,21 +102,11 @@ impl State {
     }
 
     pub(crate) fn visible_album_order(&self) -> Vec<usize> {
-        let mut v: Vec<usize> = self.album_order.iter().copied()
-            .filter(|&i| self.album_pass(i)).collect();
-        if self.grid_sort == 1 {
-            v.sort_by_key(|&i| std::cmp::Reverse(self.albums.get(i).map(|a| a.tracks.len()).unwrap_or(0)));
-        }
-        v
+        self.album_order.iter().copied().filter(|&i| self.album_pass(i)).collect()
     }
 
     pub(crate) fn visible_artist_order(&self) -> Vec<usize> {
-        let mut v: Vec<usize> = (0..self.artist_groups.len())
-            .filter(|&i| self.artist_pass(i)).collect();
-        if self.grid_sort == 1 {
-            v.sort_by_key(|&i| std::cmp::Reverse(self.artist_groups.get(i).map(|g| g.1.len()).unwrap_or(0)));
-        }
-        v
+        (0..self.artist_groups.len()).filter(|&i| self.artist_pass(i)).collect()
     }
 
     /// 收解码结果、按 want 释放、按缺口派活——封面内存唯一的创建/释放入口。
