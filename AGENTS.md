@@ -81,7 +81,7 @@
 | 队列整页 | 行高 `queue_row_h()`（52 / 60 / 68）；列宽按设计稿 `26 / 30 / 38 / 2fr / 1fr / 50 / 26`、`gap:12`、`padding:0 12` → `queue_cols()`；`queue_page_clear_btn / queue_save_btn`，滚动上限走 `content::scroll_max` |
 | 歌单页 | 标题按钮 `pl_new_btn / pl_play_all_btn / pl_shuffle_btn / pl_add_btn / pl_rename_btn / pl_done_btn`；页内筛选 `pl_filter_box()`；行高 `pl_row_h()` = `card_row_h()`；删除按钮 `pl_delete_btn(i)` |
 | 设置页 | 整窗覆盖；侧栏 ≤220；导航 38 高；内容区左右 `clamp(18,3.5vw,40)`；卡片宽 `min(可用,760)` = `settings_card_w()`；卡片内边距 `CARD_PAD_X=22`；关闭键 right 22 / top 22；控件几何在 `ui/settings.rs` 的 `settings_*_btn` 辅助函数，绘制与命中同源 |
-| 沉浸页 | 两栏各半；左上返回 34×34；右上歌词模式 `imm_lyric_mode_btn()`；封面 `imm_cover()`；`imm_title_y/imm_sub_y/imm_ctrl_y/imm_play_c/prev_c/next_c`；进度 `imm_progress()`；歌词列 `imm_lyric_x/w`、歌词区 `imm_lyric_top()`（顶部 230，比原 30 多留 200）/`imm_lyric_bottom()`/`imm_lyric_mid()`，绘制与命中同源；背景 `ImmBg` 1/4 分辨率、3 次箱式模糊（半径 `clamp(0.07w,6,24)`）+ HALFTONE 放大 |
+| 沉浸页 | 两栏各半；左上返回 34×34；右上歌词图标 `imm_lyric_mode_btn()`，下拉 `imm_lyric_menu()/imm_lyric_menu_item(0..2)`（原文/双语/翻译）；封面 `imm_cover()`；`imm_title_y/imm_sub_y/imm_ctrl_y/imm_play_c/prev_c/next_c`；进度 `imm_progress()`；歌词列 `imm_lyric_x/w`、歌词区 `imm_lyric_top()`（顶部 140，略高于封面）/`imm_lyric_bottom()`（底部再上收 50 = h-80）/`imm_lyric_mid()`，绘制与命中同源；背景 `ImmBg` 1/4 分辨率、3 次箱式模糊（半径 `clamp(0.07w,6,24)`）+ HALFTONE 放大 |
 | 弹层 | `confirm_card`、`ctx_rect/ctx_item`、`sel_bar/sel_btn`、`tip_card/tip_progress_card/tip_vol_card`、`toast_card` |
 
 改几何先改 `layout.rs`，再让绘制与命中共用同一函数；**禁止**在绘制或命中里另写一套坐标。
@@ -127,7 +127,7 @@
 - 悬浮只重绘受影响面板：内容 / 侧栏 / 底栏 / 顶栏；设置页与沉浸页整窗或整页重绘。
 - 滚动条只在溢出时出现；滚轮立即到位；设置页滚动用 `settings::max_scroll`；首页整页滚动命中上限从 `l.main_y` 起算（见 §13.13）。
 - 音量轨、底栏进度条、沉浸页进度条共用 `event/slider.rs` 的按下 / 移动 / 松手：`State::drag_slider: Option<SliderKind>`，按下即捕获，移动只更新预览（进度同步 `lrc_idx`），松手才 seek 或把音量落盘；底栏进度弹时间卡片，沉浸页进度不弹卡片并保持旋钮显示；进度显示统一走 `State::progress_secs`。
-- 沉浸页右上循环歌词「原文 / 双语 / 翻译」，点击歌词跳句；音量轨附近滚轮 ±5% 并弹 OSD；Toast 自动收起。
+- 沉浸页右上歌词图标展开下拉菜单（原文 / 双语 / 翻译），点菜单外或 Esc 先收起；点击歌词跳句；音量轨附近滚轮 ±5% 并弹 OSD；Toast 自动收起。
 
 ### 2.5.1 图标来源与码位约定
 
@@ -454,7 +454,7 @@ cargo build --release        # 交付前必须过
 
 ### 13.12 从 sonvel 移植的功能（2026-12）
 
-- [x] **歌词增强（逐行）**：`lyrics.rs` 改为 `LyricLine { t, text, sub }`，支持 UTF-8 / GB18030（动态 Win32 `MultiByteToWideChar`）、大小写不敏感 `.lrc`、多时间戳、`[offset]`、增强型逐字标签只取文本（不存词级时间轴）、翻译行（同时间戳第二行 / `原文 / 翻译` / 英文紧接中文）。沉浸页右上按钮循环「原文 / 双语 / 翻译」，配置 `lyrics_display` 持久化。
+- [x] **歌词增强（逐行）**：`lyrics.rs` 改为 `LyricLine { t, text, sub }`，支持 UTF-8 / GB18030（动态 Win32 `MultiByteToWideChar`）、大小写不敏感 `.lrc`、多时间戳、`[offset]`、增强型逐字标签只取文本（不存词级时间轴）、翻译行（同时间戳第二行 / `原文 / 翻译` / 英文紧接中文）。沉浸页右上歌词图标弹出列表选择「原文 / 双语 / 翻译」（`lyric_menu` 状态，Esc / 点外部收起），配置 `lyrics_display` 持久化。
 - [x] **按曲目断点续播**：配置 `positions`（路径→毫秒，上限 200 条），切歌 / 暂停 / 退出写入，播放某曲自动续播；队列恢复仍用 `queue_ms`。`saved_position` 忽略片头 3 秒与片尾 2 秒。
 - [x] **歌单增强**：名称规范化（trim / 折叠空白 / ≤32 字符 / 忽略大小写查重）；5 色主题色 `tone`（侧栏色点、总览封面块、详情标题色条）；详情页「随机播放」与页内筛选（第二个原生 EDIT）、曲目数与总时长；重复加入幂等并 Toast 提示。
 - [x] **搜索增强**：`pinyin_search.rs`（新增 `pinyin` 依赖）扫描期生成标题/歌手/专辑全拼+连写+首字母搜索串，写入 `Track.py` 与 `scan.bin`（MAGIC `SCN6`）；搜索按空格分词 AND 匹配原文与拼音。
@@ -475,6 +475,6 @@ cargo build --release        # 交付前必须过
 - [x] **封面全链路**：按魔数识别内嵌图扩展名，WIC 中心正方形裁切，`want_set` 覆盖当前可见列表/网格/底栏/沉浸/队列/详情（上限 18）；所有封面用容器表面色盖遮罩环去锯齿。
 - [x] **封面边缘清理与沉浸页描边**：去掉 `blit_cover` 里多余的半透明暗环（浅色背景圆角灰/黑点的根因），遮罩环用 2px 圆角连接描边覆盖锯齿；沉浸页封面描边改为 `argb(16,0,0,0)` 极淡暗线。
 - [x] **滑块拖动统一封装**：新增 `slider.rs::SliderKind` 与 `event/slider.rs::{on_press, on_move, on_release}`，音量轨、底栏进度条、沉浸页进度条共用一套状态与收尾；沉浸页进度条支持拖动预览、同步歌词与松手 seek。
-- [x] **沉浸页体验修复**：背景改为 1/4 分辨率 + 强箱式模糊 + HALFTONE 放大消除像素马赛克；未选中歌词对比度提高（邻近 0.90 / 其余 0.70，深色 `scrim` 128→160）；歌词区顶部比原来多留 200px；双语固定上下两排（上原文下翻译），歌词解析支持 CJK↔拉丁双向自动拆分与无空格 `/`；切到无译文歌曲的双语/翻译模式时 OSD 明确提示。
+- [x] **沉浸页体验修复**：背景改为 1/4 分辨率 + 强箱式模糊 + HALFTONE 放大消除像素马赛克；未选中歌词对比度提高（邻近 0.90 / 其余 0.70，深色 `scrim` 128→160）；歌词区顶部 140（略高于封面）、底部 `h-80`（再上收 50）；双语固定上下两排（上原文下翻译），歌词解析支持 CJK↔拉丁双向自动拆分与无空格 `/`；右上歌词区改为系统 `Icon::Lyric` 圆形图标，点击弹出「原文 / 双语 / 翻译」下拉列表；切到无译文歌曲的双语/翻译模式时 OSD 明确提示。
 - [x] **设计稿与文档同步**：`rustplayer-UI/modern-mainstream.html` 对齐实际软件全部页面与设置项；`README.md`、本文 §0–§13 同步最新代码规模、配置键、缓存 `SCN6`、接线现状与测试数量。
 - [ ] **未做**：Ctrl+K 命令面板（明确砍掉）；DPI 缩放（技术债 P2-2，保持物理像素布局）；逐字歌词（逐行模型节省内存）；音频采样率手动指定（按声卡自适应）。

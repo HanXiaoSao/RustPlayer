@@ -299,6 +299,8 @@ pub(crate) struct State {
     pub(crate) pl_delete_ask: Option<usize>,
     /// 设置页正在录制全局快捷键的动作下标
     pub(crate) hotkey_record: Option<u8>,
+    /// 沉浸页歌词显示模式下拉菜单是否展开
+    pub(crate) lyric_menu: bool,
     /// 歌手 / 专辑页筛选：0 全部 / 1 无损 / 2 有封面
     pub(crate) grid_filter: u8,
     /// 轻提示 / OSD 文本，到期由 TOAST_TIMER 清理

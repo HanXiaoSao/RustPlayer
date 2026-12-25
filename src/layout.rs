@@ -714,8 +714,21 @@ impl Layout {
     }
     /// 沉浸页返回键（左上）
     pub(crate) fn imm_back_btn(&self) -> RECT { rect(18.0, 16.0, 34.0, 34.0) }
-    /// 沉浸页歌词显示模式切换（右上：原文 / 双语 / 翻译）
-    pub(crate) fn imm_lyric_mode_btn(&self) -> RECT { rect(self.w - 18.0 - 70.0, 16.0, 70.0, 34.0) }
+    /// 沉浸页歌词显示模式按钮（右上：34×34 圆形图标键）
+    pub(crate) fn imm_lyric_mode_btn(&self) -> RECT { rect(self.w - 18.0 - 34.0, 16.0, 34.0, 34.0) }
+    /// 歌词显示模式下拉菜单（贴右上图标键下方、右对齐）
+    pub(crate) fn imm_lyric_menu(&self) -> RECT {
+        let b = self.imm_lyric_mode_btn();
+        let w = 104.0;
+        let h = 6.0 * 2.0 + 3.0 * 34.0;
+        rect(b.right as f32 - w, b.bottom as f32 + 8.0, w, h)
+    }
+    /// 下拉菜单第 i 项（0 原文 / 1 双语 / 2 翻译）
+    pub(crate) fn imm_lyric_menu_item(&self, i: usize) -> RECT {
+        let m = self.imm_lyric_menu();
+        rect(m.left as f32 + 6.0, m.top as f32 + 6.0 + i as f32 * 34.0,
+             (m.right - m.left) as f32 - 12.0, 34.0)
+    }
     /// 沉浸页左栏中心 x
     pub(crate) fn imm_left_cx(&self) -> f32 { self.w * 0.25 }
     /// 沉浸页封面：返回 (x, y, size)
@@ -753,10 +766,10 @@ impl Layout {
     /// 沉浸页歌词列（右栏 padding 40px 12% 40px 4%：宽 = 半屏 - 4% - 12%）
     pub(crate) fn imm_lyric_x(&self) -> f32 { self.w * 0.52 }
     pub(crate) fn imm_lyric_w(&self) -> f32 { self.w * 0.42 }
-    /// 沉浸页歌词区顶部：比原 30 再多留 200，窄高窗口按比例收敛
-    pub(crate) fn imm_lyric_top(&self) -> f32 { 230.0_f32.min(self.h * 0.42).max(30.0) }
-    /// 沉浸页歌词区底部
-    pub(crate) fn imm_lyric_bottom(&self) -> f32 { (self.h - 30.0).max(self.imm_lyric_top() + 52.0) }
+    /// 沉浸页歌词区顶部：比封面顶略高一些（140）
+    pub(crate) fn imm_lyric_top(&self) -> f32 { 140.0_f32.min(self.h * 0.35).max(30.0) }
+    /// 沉浸页歌词区底部：原本贴底 30，再往上收 50
+    pub(crate) fn imm_lyric_bottom(&self) -> f32 { (self.h - 80.0).max(self.imm_lyric_top() + 52.0) }
     /// 当前句所在中线（歌词列垂直中心）
     pub(crate) fn imm_lyric_mid(&self) -> f32 { (self.imm_lyric_top() + self.imm_lyric_bottom()) * 0.5 }
     /// 多选浮动条

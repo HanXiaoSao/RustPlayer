@@ -182,17 +182,30 @@ unsafe {
     }
 }
 
-// 沉浸页：歌词显示模式切换（原文 → 双语 → 翻译 → 原文）
-if s.immersive && h.btn == ids::LYRIC_MODE {
-    s.cfg.lyrics_display = (s.cfg.lyrics_display + 1) % 3;
-    s.cfg.save();
-    let label = match s.cfg.lyrics_display { 0 => "原文", 2 => "翻译", _ => "双语" };
-    // 切到双语 / 翻译但当前歌词没有译文时明确提示，而不是看起来"没反应"
-    let has_sub = s.lrc.iter().any(|l| l.sub.is_some());
-    if s.cfg.lyrics_display != 0 && !has_sub {
-        s.osd(format!("歌词：{label}（当前歌词无翻译）"));
+// 沉浸页：歌词显示模式菜单（右上图标开关菜单；选中项切换模式；点菜单外先收起）
+if s.immersive && (s.lyric_menu || h.btn == ids::LYRIC_MODE) {
+    let opt = if (ids::LYRIC_OPT_BASE..ids::LYRIC_OPT_BASE + 3).contains(&h.btn) {
+        Some(h.btn - ids::LYRIC_OPT_BASE)
     } else {
-        s.osd(format!("歌词：{label}"));
+        None
+    };
+    if let Some(d) = opt {
+        s.cfg.lyrics_display = d;
+        s.lyric_menu = false;
+        s.cfg.save();
+        let label = match d { 0 => "原文", 2 => "翻译", _ => "双语" };
+        // 切到双语 / 翻译但当前歌词没有译文时明确提示，而不是看起来"没反应"
+        let has_sub = s.lrc.iter().any(|l| l.sub.is_some());
+        if d != 0 && !has_sub {
+            s.osd(format!("歌词：{label}（当前歌词无翻译）"));
+        } else {
+            s.osd(format!("歌词：{label}"));
+        }
+    } else if h.btn == ids::LYRIC_MODE {
+        s.lyric_menu = !s.lyric_menu;
+    } else if h.btn != ids::LYRIC_MENU_INSIDE {
+        // 点菜单外的任意位置：只收起菜单，不穿透触发底层控件
+        s.lyric_menu = false;
     }
     drop(s);
     unsafe { InvalidateRect(ch, ptr::null(), 0); }
@@ -247,6 +260,7 @@ if h.btn == ids::THEME {
 if h.btn == ids::BAR_ART {
     // 点底栏封面 = 进入沉浸页
     s.immersive = true;
+    s.lyric_menu = false;
     if s.immersive { s.queue_open = false; }
     if s.immersive {
         s.lrc_y = -(s.lrc_idx.max(0) as f32) * LYR_SLOT;
@@ -394,6 +408,7 @@ if h.btn == ids::QUEUE_SAVE {
 }
 if h.btn == ids::IMM_EXPAND {
     s.immersive = true;
+    s.lyric_menu = false;
     s.queue_open = false;
     s.lrc_y = -(s.lrc_idx.max(0) as f32) * LYR_SLOT;
     s.hover_btn = 0;
@@ -439,6 +454,7 @@ if let Some(pi) = h.pl_item {
 if h.btn == ids::IMM_BACK {
     // 沉浸页左上向下箭头：退出沉浸，回到进入前的页面
     s.immersive = false;
+    s.lyric_menu = false;
     s.hover_btn = 0;
     drop(s);
     unsafe { InvalidateRect(ch, ptr::null(), 0); }

@@ -430,10 +430,19 @@ body{
 }
 .imm-close .ic{width:18px;height:18px}
 .imm-mode{
-  position:absolute;right:18px;top:16px;width:70px;height:34px;border-radius:17px;z-index:3;
+  position:absolute;right:18px;top:16px;width:34px;height:34px;border-radius:50%;z-index:3;
   border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);
-  color:#fff;font:inherit;font-size:12px;font-weight:600;cursor:pointer;display:grid;place-items:center;
+  color:#fff;cursor:pointer;display:grid;place-items:center;
 }
+.imm-mode .ic{width:17px;height:17px}
+.imm-menu{position:absolute;right:18px;top:58px;width:104px;padding:6px;border-radius:8px;z-index:4;
+  background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow);display:none}
+.imm-menu.show{display:block}
+.imm-opt{display:flex;align-items:center;gap:8px;height:34px;padding:0 8px;border-radius:6px;
+  font-size:12px;color:var(--t2);cursor:pointer}
+.imm-opt:hover{background:var(--hover);color:var(--t1)}
+.imm-opt.on{color:var(--accent);font-weight:600}
+.imm-opt.on::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--accent)}
 :root[data-theme="light"] .imm-close,:root[data-theme="light"] .imm-mode{color:var(--t2);border-color:rgba(20,22,32,.15);background:rgba(20,22,32,.05)}
 .imm-l{position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:20px;padding:30px}
 .imm-l .art{width:min(240px,54%);aspect-ratio:1;border-radius:14px;background:linear-gradient(145deg,#E0794E,#742A18);flex:none}
@@ -459,7 +468,7 @@ body{
 :root[data-theme="light"] .imm-progress .track .k{background:var(--t1)}
 .imm-progress .track:hover{height:5px}
 .imm-progress .track:hover .k{opacity:1}
-.imm-lyric{position:relative;display:flex;flex-direction:column;justify-content:center;gap:18px;padding:230px 12% 40px 4%}
+.imm-lyric{position:relative;display:flex;flex-direction:column;justify-content:center;gap:18px;padding:140px 12% 80px 4%}
 .imm-lyric .line{font-size:14px;color:rgba(255,255,255,.70);transition:.2s}
 :root[data-theme="light"] .imm-lyric .line{color:rgba(30,32,44,.70)}
 .imm-lyric .line .sub{display:block;font-size:12px;margin-top:6px;color:rgba(255,255,255,.62)}
@@ -625,6 +634,7 @@ body{
 <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8h.01"/></symbol>
 <symbol id="i-headphone" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2.5" y="13.5" width="5" height="7" rx="2"/><rect x="16.5" y="13.5" width="5" height="7" rx="2"/></symbol>
 <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 1 9-9c0 2-1.6 2.6-3 2.6h-1.4a2 2 0 0 0-1.5 3.3A1.8 1.8 0 0 1 12 21Z"/><circle cx="7.5" cy="12" r="1"/><circle cx="9.5" cy="8" r="1"/><circle cx="14" cy="7.5" r="1"/></symbol>
+<symbol id="i-lyric" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 12h8M8 15h5"/></symbol>
 <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
 <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
 <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13M10 11v6M14 11v6"/></symbol>
@@ -906,7 +916,12 @@ body{
   <section class="imm" id="imm">
     <div class="imm-bg"></div><div class="imm-shade"></div>
     <button class="imm-close" id="immClose" title="返回"><svg class="ic"><use href="#i-chevleft"/></svg></button>
-    <button class="imm-mode" id="immMode" title="切换歌词显示（原文 / 双语 / 翻译）">双语</button>
+    <button class="imm-mode" id="immMode" title="歌词显示选项"><svg class="ic"><use href="#i-lyric"/></svg></button>
+    <div class="imm-menu" id="immMenu">
+      <div class="imm-opt" data-mode="0">原文</div>
+      <div class="imm-opt on" data-mode="1">双语</div>
+      <div class="imm-opt" data-mode="2">翻译</div>
+    </div>
     <div class="imm-l">
       <div class="art" id="immArt"></div>
       <h2 id="immTitle">Alone Again (Explicit)</h2>
@@ -1388,12 +1403,13 @@ document.getElementById('barCover').onclick=openImm;
 document.getElementById('immExpand').onclick=openImm;
 document.getElementById('immClose').onclick=()=>imm.classList.remove('show');
 const modeLabels=['原文','双语','翻译']; let lyricMode=1;
-document.getElementById('immMode').onclick=()=>{
-  lyricMode=(lyricMode+1)%3;
-  document.getElementById('immMode').textContent=modeLabels[lyricMode];
+const immMenu=document.getElementById('immMenu');
+const setLyricMode=(m)=>{
+  lyricMode=m;
+  immMenu.querySelectorAll('.imm-opt').forEach(o=>o.classList.toggle('on', +o.dataset.mode===m));
   const box=document.getElementById('immLyric');
-  box.classList.toggle('hide-sub',lyricMode!==1);
-  if(lyricMode===2){
+  box.classList.toggle('hide-sub',m!==1);
+  if(m===2){
     box.querySelectorAll('.line').forEach(l=>{
       const sub=l.querySelector('.sub'); const main=l.firstChild;
       l.dataset.main=l.dataset.main||main.textContent;
@@ -1402,8 +1418,12 @@ document.getElementById('immMode').onclick=()=>{
   } else {
     box.querySelectorAll('.line').forEach(l=>{ if(l.dataset.main) l.firstChild.textContent=l.dataset.main; });
   }
-  toast('歌词：'+modeLabels[lyricMode]);
+  toast('歌词：'+modeLabels[m]);
 };
+document.getElementById('immMode').onclick=()=>immMenu.classList.toggle('show');
+immMenu.querySelectorAll('.imm-opt').forEach(o=>o.onclick=()=>{
+  setLyricMode(+o.dataset.mode); immMenu.classList.remove('show');
+});
 
 // 设置页
 const settings=document.getElementById('settings');

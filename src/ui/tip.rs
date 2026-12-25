@@ -52,7 +52,7 @@ fn button_label(btn: u8) -> Option<&'static str> {
         ids::QUEUE_SAVE => Some("队列保存为歌单"),
         ids::QUEUE_CLOSE | ids::QUEUE_DISMISS => Some("关闭队列"),
         ids::IMM_BACK => Some("返回"),
-        ids::LYRIC_MODE => Some("切换歌词显示（原文 / 双语 / 翻译）"),
+        ids::LYRIC_MODE => Some("歌词显示选项"),
         ids::PL_SHUFFLE => Some("随机播放歌单"),
         ids::PL_FILTER => Some("筛选歌单"),
         ids::IMM_EXPAND => Some("进入沉浸播放"),

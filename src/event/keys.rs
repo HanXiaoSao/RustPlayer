@@ -93,6 +93,9 @@ match key {
             // escape means "leave the results" before anything else
             s.clear_search();
             unsafe { edit_set_text(""); }
+        } else if s.lyric_menu {
+            // 歌词显示菜单开着：Esc 先收起菜单，再谈退出沉浸页
+            s.lyric_menu = false;
         } else if s.immersive {
             s.immersive = false;
         } else if matches!(s.view, View::Album(_) | View::Artist(_)) {

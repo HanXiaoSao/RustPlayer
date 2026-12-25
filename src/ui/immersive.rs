@@ -8,7 +8,7 @@ use crate::audio::Audio;
 use crate::layout::{rect_hit, Layout, LYR_SLOT};
 use crate::render::cover::Cover;
 use crate::render::elevate::{elevate, Level};
-use crate::render::gfx::{COVER_PX, GdipCreateFromHDC, GdipDeleteGraphics, GdipDrawImageRectRect, GdipSetInterpolationMode, ellipsize, fill_rect_gdi, fill_round, fill_round_grad, draw_icon, clip_begin, clip_end, text_center_y, text_right_center_y, text_w};
+use crate::render::gfx::{COVER_PX, GdipCreateFromHDC, GdipDeleteGraphics, GdipDrawImageRectRect, GdipSetInterpolationMode, ellipsize, fill_rect_gdi, fill_round, fill_round_grad, draw_icon, clip_begin, clip_end, label, text_center_y, text_right_center_y, text_w};
 use crate::state::State;
 use crate::theme::scale::*;
 use crate::theme::{argb, blend, ga, rgb, th};
@@ -185,10 +185,10 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &State
     draw_icon(g, hdc, Icon::ChevronLeft, (b.left + b.right) as f32 * 0.5,
               (b.top + b.bottom) as f32 * 0.5, 18.0, ink_icon(0.95));
 
-    // 右上：歌词显示模式（原文 / 双语 / 翻译）
+    // 右上：歌词显示模式（圆形图标键，点击在下方展开「原文 / 双语 / 翻译」列表）
     {
         let mb = l.imm_lyric_mode_btn();
-        let mhot = s.hover_btn == ids::LYRIC_MODE;
+        let mhot = s.hover_btn == ids::LYRIC_MODE || s.lyric_menu;
         let (mx, my) = (mb.left as f32, mb.top as f32);
         let (mw, mh) = ((mb.right - mb.left) as f32, (mb.bottom - mb.top) as f32);
         let bfill = if dark {
@@ -196,16 +196,9 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &State
         } else {
             ga(if mhot { 46 } else { 14 }, (0, 0, 0))
         };
-        fill_round(g, mx, my, mw, mh, 17.0, bfill);
-        crate::ui::widgets::stroke_round(g, mx, my, mw, mh, 17.0, ga(46, (255, 255, 255)));
-        let label = match s.cfg.lyrics_display {
-            0 => "原文",
-            2 => "翻译",
-            _ => "双语",
-        };
-        let tw = text_w(hdc, label, F_SM, W_SEMI) as f32;
-        text_center_y(hdc, label, mx + (mw - tw) * 0.5, my + mh * 0.5,
-                      ink(0.92), F_SM, W_SEMI);
+        fill_round(g, mx, my, mw, mh, mw * 0.5, bfill);
+        crate::ui::widgets::stroke_round(g, mx, my, mw, mh, mw * 0.5, ga(46, (255, 255, 255)));
+        draw_icon(g, hdc, Icon::Lyric, mx + mw * 0.5, my + mh * 0.5, 17.0, ink_icon(0.95));
     }
 
     // 封面（边缘只保留一圈几乎看不见的暗线，深/浅背景都不突兀）
@@ -278,48 +271,87 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &State
         let txt = "暂无歌词";
         let tw = text_w(hdc, txt, F_LYRIC_NEAR, W_REG) as f32;
         text_center_y(hdc, txt, lx + lw * 0.5 - tw * 0.5, mid_y, ink(0.5), F_LYRIC_NEAR, W_REG);
-        return;
-    }
-    let clip = clip_begin(g, hdc, lx - 20.0, top, lw + 40.0, (bottom - top).max(0.0));
-    let top_i = (((top - mid_y - s.lrc_y) / LYR_SLOT).floor() as i32).max(0);
-    let bot_i = ((((bottom - mid_y - s.lrc_y) / LYR_SLOT).ceil() as i32) + 1)
-        .min(s.lrc.len() as i32 - 1);
-    let display = s.cfg.lyrics_display;
-    for i in top_i..=bot_i {
-        let y = mid_y + i as f32 * LYR_SLOT + s.lrc_y;
-        if y < top || y > bottom { continue; }
-        let diff = (i - s.lrc_idx).abs();
-        // 未选中行提高可见度：深色/浅色下都保持清晰层次，不再低到看不见
-        let (size, weight, alpha) = match diff {
-            0 => (F_LYRIC_CUR, W_BOLD, 1.0),
-            1 => (F_LYRIC_NEAR, W_REG, 0.90),
-            _ => (F_LYRIC, W_REG, 0.70),
-        };
-        let item = &s.lrc[i as usize];
-        // 0 原文 / 1 双语 / 2 翻译：译文缺失时退回原文，不会空行
-        let (main, sub) = match display {
-            2 => (item.sub.as_deref().unwrap_or(item.text.as_str()), None),
-            1 => (item.text.as_str(), item.sub.as_deref()),
-            _ => (item.text.as_str(), None),
-        };
-        let main = ellipsize(hdc, main, size, weight, lw.max(80.0) as i32);
-        if let Some(sub) = sub {
-            // 双语固定两排：上排原文、下排翻译，行距拉开不再挤在一起
-            let tw = text_w(hdc, &main, size, weight) as f32;
-            text_center_y(hdc, &main, lx + lw * 0.5 - tw * 0.5, y - 12.0,
-                          ink(alpha), size, weight);
-            let sub_size = if diff == 0 { F_SM } else { F_XS };
-            let sub = ellipsize(hdc, sub, sub_size, W_REG, lw.max(80.0) as i32);
-            let sw = text_w(hdc, &sub, sub_size, W_REG) as f32;
-            text_center_y(hdc, &sub, lx + lw * 0.5 - sw * 0.5, y + 14.0,
-                          ink((alpha * 0.88).max(0.60)), sub_size, W_REG);
-        } else {
-            let tw = text_w(hdc, &main, size, weight) as f32;
-            text_center_y(hdc, &main, lx + lw * 0.5 - tw * 0.5, y,
-                          ink(alpha), size, weight);
+    } else {
+        let clip = clip_begin(g, hdc, lx - 20.0, top, lw + 40.0, (bottom - top).max(0.0));
+        let top_i = (((top - mid_y - s.lrc_y) / LYR_SLOT).floor() as i32).max(0);
+        let bot_i = ((((bottom - mid_y - s.lrc_y) / LYR_SLOT).ceil() as i32) + 1)
+            .min(s.lrc.len() as i32 - 1);
+        let display = s.cfg.lyrics_display;
+        for i in top_i..=bot_i {
+            let y = mid_y + i as f32 * LYR_SLOT + s.lrc_y;
+            if y < top || y > bottom { continue; }
+            let diff = (i - s.lrc_idx).abs();
+            // 未选中行提高可见度：深色/浅色下都保持清晰层次，不再低到看不见
+            let (size, weight, alpha) = match diff {
+                0 => (F_LYRIC_CUR, W_BOLD, 1.0),
+                1 => (F_LYRIC_NEAR, W_REG, 0.90),
+                _ => (F_LYRIC, W_REG, 0.70),
+            };
+            let item = &s.lrc[i as usize];
+            // 0 原文 / 1 双语 / 2 翻译：译文缺失时退回原文，不会空行
+            let (main, sub) = match display {
+                2 => (item.sub.as_deref().unwrap_or(item.text.as_str()), None),
+                1 => (item.text.as_str(), item.sub.as_deref()),
+                _ => (item.text.as_str(), None),
+            };
+            let main = ellipsize(hdc, main, size, weight, lw.max(80.0) as i32);
+            if let Some(sub) = sub {
+                // 双语固定两排：上排原文、下排翻译，行距拉开不再挤在一起
+                let tw = text_w(hdc, &main, size, weight) as f32;
+                text_center_y(hdc, &main, lx + lw * 0.5 - tw * 0.5, y - 12.0,
+                              ink(alpha), size, weight);
+                let sub_size = if diff == 0 { F_SM } else { F_XS };
+                let sub = ellipsize(hdc, sub, sub_size, W_REG, lw.max(80.0) as i32);
+                let sw = text_w(hdc, &sub, sub_size, W_REG) as f32;
+                text_center_y(hdc, &sub, lx + lw * 0.5 - sw * 0.5, y + 14.0,
+                              ink((alpha * 0.88).max(0.60)), sub_size, W_REG);
+            } else {
+                let tw = text_w(hdc, &main, size, weight) as f32;
+                text_center_y(hdc, &main, lx + lw * 0.5 - tw * 0.5, y,
+                              ink(alpha), size, weight);
+            }
         }
+        clip_end(g, hdc, clip);
     }
-    clip_end(g, hdc, clip);
+
+    // 歌词显示模式下拉菜单（压在最上层）
+    if s.lyric_menu {
+        draw_lyric_menu(g, hdc, s, l);
+    }
+}
+
+/// 歌词显示模式下拉菜单：原文 / 双语 / 翻译，当前项以强调色标记。
+unsafe fn draw_lyric_menu(g: *mut c_void, hdc: HDC, s: &State, l: &Layout) {
+    let r = l.imm_lyric_menu();
+    let (x, y) = (r.left as f32, r.top as f32);
+    let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
+    elevate(g, x, y, w, h, R_MD, Level::Card);
+    fill_round(g, x, y, w, h, R_MD, crate::theme::g_panel());
+    crate::ui::widgets::stroke_round(g, x, y, w, h, R_MD, crate::theme::g_line());
+    let labels = ["原文", "双语", "翻译"];
+    for (i, txt) in labels.iter().enumerate() {
+        let it = l.imm_lyric_menu_item(i);
+        let (ix, iy) = (it.left as f32, it.top as f32);
+        let (iw, ih) = ((it.right - it.left) as f32, (it.bottom - it.top) as f32);
+        let cy = iy + ih * 0.5;
+        let on = s.cfg.lyrics_display as usize == i;
+        let hot = s.hover_btn == ids::LYRIC_OPT_BASE + i as u8;
+        if hot {
+            fill_round(g, ix, iy, iw, ih, R_SM, crate::theme::g_hover_bg());
+        }
+        if on {
+            fill_round(g, ix + 8.0, cy - 2.5, 5.0, 5.0, 2.5, crate::theme::g_accent());
+        }
+        let tc = if on {
+            crate::theme::c_accent()
+        } else if hot {
+            crate::theme::c_text()
+        } else {
+            crate::theme::c_text2()
+        };
+        label(hdc, txt, ix + 20.0, cy, iw - 26.0, tc, F_SM,
+              if on { W_SEMI } else { W_REG });
+    }
 }
 
 /// 沉浸页命中：几何全部来自 `Layout::imm_*`，与绘制同源。
@@ -331,6 +363,18 @@ pub(crate) fn hit(s: &State, l: &Layout, x: f32, y: f32, hit: &mut Hit) {
     if rect_hit(&l.imm_lyric_mode_btn(), x, y) {
         hit.btn = ids::LYRIC_MODE;
         return;
+    }
+    if s.lyric_menu {
+        for i in 0..3 {
+            if rect_hit(&l.imm_lyric_menu_item(i), x, y) {
+                hit.btn = ids::LYRIC_OPT_BASE + i as u8;
+                return;
+            }
+        }
+        if rect_hit(&l.imm_lyric_menu(), x, y) {
+            hit.btn = ids::LYRIC_MENU_INSIDE;
+            return;
+        }
     }
     let (px, py, pw, _) = l.imm_progress();
     if x >= px - 8.0 && x <= px + pw + 8.0 && y >= py - 12.0 && y <= py + 12.0 {

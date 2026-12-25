@@ -118,8 +118,12 @@ pub(crate) const IMM_EXPAND: u8 = 87;
 pub(crate) const IMM_PROGRESS: u8 = 38;
 /// 歌词行：命中后跳到该句
 pub(crate) const IMM_LYRIC: u8 = 39;
-/// 沉浸页歌词显示模式切换（原文 / 双语 / 翻译）
+/// 沉浸页歌词显示模式切换（右上图标键，点击展开选项列表）
 pub(crate) const LYRIC_MODE: u8 = 108;
+/// 歌词显示下拉：原文 / 双语 / 翻译（基址 + 0..2）
+pub(crate) const LYRIC_OPT_BASE: u8 = 160;
+/// 歌词显示下拉菜单内部空白：吞掉这一击
+pub(crate) const LYRIC_MENU_INSIDE: u8 = 163;
 
 // ---- 队列 ---------------------------------------------------------------
 pub(crate) const QUEUE_CLOSE: u8 = 33;
