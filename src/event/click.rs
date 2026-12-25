@@ -187,7 +187,13 @@ if s.immersive && h.btn == ids::LYRIC_MODE {
     s.cfg.lyrics_display = (s.cfg.lyrics_display + 1) % 3;
     s.cfg.save();
     let label = match s.cfg.lyrics_display { 0 => "原文", 2 => "翻译", _ => "双语" };
-    s.osd(format!("歌词：{label}"));
+    // 切到双语 / 翻译但当前歌词没有译文时明确提示，而不是看起来"没反应"
+    let has_sub = s.lrc.iter().any(|l| l.sub.is_some());
+    if s.cfg.lyrics_display != 0 && !has_sub {
+        s.osd(format!("歌词：{label}（当前歌词无翻译）"));
+    } else {
+        s.osd(format!("歌词：{label}"));
+    }
     drop(s);
     unsafe { InvalidateRect(ch, ptr::null(), 0); }
     return;

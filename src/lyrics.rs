@@ -169,44 +169,99 @@ fn strip_word_tags(content: &str) -> Option<String> {
     }
 }
 
-/// 拆内联翻译：`原文 / 翻译`、`原文／翻译`，或英文后紧接中文。
+/// 拆内联翻译：`原文 / 翻译`、`原文／翻译`（斜杠两侧可不带空格），
+/// 或原文与译文紧接在同一行（拉丁 ↔ CJK 任一方向）。
 fn split_inline_translation(text: &str) -> (String, Option<String>) {
-    let separator = if text.contains("／") {
-        "／"
-    } else if text.contains(" / ") {
-        " / "
-    } else {
-        return split_at_latin_cjk_boundary(text);
-    };
-    let mut parts = text.split(separator);
-    let original = parts.next().unwrap_or_default().trim();
-    let translated = parts.next().unwrap_or_default().trim();
-    if original.is_empty() || translated.is_empty() || parts.next().is_some() {
-        return split_at_latin_cjk_boundary(text);
+    let candidates: [&str; 3] = [" / ", "／", "/"];
+    for sep in candidates {
+        let Some((a, b)) = text.split_once(sep) else { continue };
+        if b.contains(sep) {
+            continue;
+        }
+        // 无空格的 "/" 只在两侧至少一边含 CJK 时才当翻译分隔符，
+        // 避免把「24/7」「AC/DC」这类内容误拆。
+        if sep == "/" && !(a.chars().any(is_cjk_char) || b.chars().any(is_cjk_char)) {
+            continue;
+        }
+        let original = trim_translation_edge(a, true);
+        let translated = trim_translation_edge(b, false);
+        if !original.is_empty() && !translated.is_empty() {
+            return (original.to_owned(), Some(translated.to_owned()));
+        }
     }
-    (original.to_owned(), Some(translated.to_owned()))
+    split_at_script_boundary(text)
 }
 
-/// 「英文原文 + 中文译文拼在一行」：只在拉丁 → CJK 边界切一次，且前面至少两个拉丁字母。
-fn split_at_latin_cjk_boundary(text: &str) -> (String, Option<String>) {
-    let mut previous_is_latin = false;
-    for (index, ch) in text.char_indices() {
-        let is_cjk = matches!(
-            ch,
-            '\u{3400}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}'
-                | '\u{3040}'..='\u{30FF}' | '\u{AC00}'..='\u{D7AF}'
-        );
-        if is_cjk && previous_is_latin {
-            let original = text[..index].trim();
-            let translated = text[index..].trim();
-            let latin_letters = original.chars().filter(|c| c.is_ascii_alphabetic()).count();
-            if latin_letters >= 2 && !translated.is_empty() {
-                return (original.to_owned(), Some(translated.to_owned()));
+/// 去掉原文末尾的括号/分隔符与译文外侧成对括号（如「中文 (English)」）。
+fn trim_translation_edge(s: &str, left: bool) -> &str {
+    let mut t = s.trim();
+    if left {
+        while let Some(c) = t.chars().last() {
+            if matches!(c,
+                '(' | '（' | '[' | '【' | '-' | '—' | '–' | ':' | '：'
+                | ',' | '，' | '、' | '|' | '·') {
+                t = t[..t.len() - c.len_utf8()].trim_end();
+            } else {
+                break;
             }
         }
-        previous_is_latin = ch.is_ascii_alphanumeric()
-            || ch.is_ascii_whitespace()
-            || matches!(ch, '\'' | '-' | ',' | '.' | '!' | '?' | ')');
+    } else {
+        while let Some(c) = t.chars().last() {
+            let open = match c {
+                ')' => '(',
+                '）' => '（',
+                ']' => '[',
+                '】' => '【',
+                _ => break,
+            };
+            if !t.chars().any(|x| x == open) {
+                t = t[..t.len() - c.len_utf8()].trim_end();
+            } else {
+                break;
+            }
+        }
+    }
+    t
+}
+
+fn is_cjk_char(ch: char) -> bool {
+    matches!(ch,
+        '\u{3400}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}'
+            | '\u{3040}'..='\u{30FF}' | '\u{AC00}'..='\u{D7AF}')
+}
+
+/// 「原文 + 译文拼在一行」：在首次拉丁 ↔ CJK 脚本切换处切一次。
+/// - 拉丁 → CJK：原文至少两个拉丁字母（英文原词 + 中文翻译）；
+/// - CJK → 拉丁：译文至少两个拉丁字母（中文原词 + 英文翻译）。
+fn split_at_script_boundary(text: &str) -> (String, Option<String>) {
+    let mut prev: Option<bool> = None;
+    for (idx, ch) in text.char_indices() {
+        let cur = if is_cjk_char(ch) {
+            true
+        } else if ch.is_ascii_alphabetic() {
+            false
+        } else {
+            continue;
+        };
+        if let Some(p) = prev {
+            if p != cur {
+                let original = trim_translation_edge(&text[..idx], true);
+                let translated = trim_translation_edge(&text[idx..], false);
+                let ok = if p {
+                    // CJK -> 拉丁
+                    original.chars().any(is_cjk_char)
+                        && translated.chars().filter(|c| c.is_ascii_alphabetic()).count() >= 2
+                } else {
+                    // 拉丁 -> CJK
+                    original.chars().filter(|c| c.is_ascii_alphabetic()).count() >= 2
+                        && translated.chars().any(is_cjk_char)
+                };
+                if ok {
+                    return (original.to_owned(), Some(translated.to_owned()));
+                }
+            }
+        }
+        prev = Some(cur);
     }
     (text.to_owned(), None)
 }
@@ -481,6 +536,19 @@ mod tests {
         let l = parse_lrc("[00:01.00]And I'll break the rules 我也会不顾一切\n");
         assert_eq!(l[0].text, "And I'll break the rules");
         assert_eq!(l[0].sub.as_deref(), Some("我也会不顾一切"));
+    }
+
+    #[test]
+    fn cjk_latin_and_compact_slash_split() {
+        let l = parse_lrc("[00:01.00]光年之外 Beyond the Light\n[00:02.00]光年之外/跨越星海\n[00:03.00]中文 (English translation)\n[00:04.00]24/7\n");
+        assert_eq!(l[0].text, "光年之外");
+        assert_eq!(l[0].sub.as_deref(), Some("Beyond the Light"));
+        assert_eq!(l[1].text, "光年之外");
+        assert_eq!(l[1].sub.as_deref(), Some("跨越星海"));
+        assert_eq!(l[2].text, "中文");
+        assert_eq!(l[2].sub.as_deref(), Some("English translation"));
+        assert_eq!(l[3].text, "24/7");
+        assert!(l[3].sub.is_none());
     }
 
     #[test]

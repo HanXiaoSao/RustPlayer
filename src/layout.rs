@@ -753,6 +753,12 @@ impl Layout {
     /// 沉浸页歌词列（右栏 padding 40px 12% 40px 4%：宽 = 半屏 - 4% - 12%）
     pub(crate) fn imm_lyric_x(&self) -> f32 { self.w * 0.52 }
     pub(crate) fn imm_lyric_w(&self) -> f32 { self.w * 0.42 }
+    /// 沉浸页歌词区顶部：比原 30 再多留 200，窄高窗口按比例收敛
+    pub(crate) fn imm_lyric_top(&self) -> f32 { 230.0_f32.min(self.h * 0.42).max(30.0) }
+    /// 沉浸页歌词区底部
+    pub(crate) fn imm_lyric_bottom(&self) -> f32 { (self.h - 30.0).max(self.imm_lyric_top() + 52.0) }
+    /// 当前句所在中线（歌词列垂直中心）
+    pub(crate) fn imm_lyric_mid(&self) -> f32 { (self.imm_lyric_top() + self.imm_lyric_bottom()) * 0.5 }
     /// 多选浮动条
     pub(crate) fn sel_bar(&self) -> RECT {
         let (w, h) = (528.0, 44.0);

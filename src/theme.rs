@@ -109,7 +109,7 @@ pub(crate) static DARK_T: Theme = Theme {
     on_accent: (0xFF, 0xFF, 0xFF),
     shadow_rgb: (0, 0, 0),
     shadow_a: 40,
-    scrim: 128,
+    scrim: 160,
     close_hover: (0xE0, 0x48, 0x3C),
     chip_a: 12,
 

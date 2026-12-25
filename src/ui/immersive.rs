@@ -3,7 +3,7 @@ use std::ptr;
 use std::sync::atomic::Ordering;
 use winapi::ctypes::c_void;
 use winapi::shared::windef::{HDC, HGDIOBJ, HBITMAP};
-use winapi::um::wingdi::{CreateDIBSection, CreateCompatibleDC, DeleteDC, DeleteObject, SelectObject, SetStretchBltMode, StretchBlt, COLORONCOLOR, BITMAPINFO, BI_RGB, DIB_RGB_COLORS, SRCCOPY};
+use winapi::um::wingdi::{CreateDIBSection, CreateCompatibleDC, DeleteDC, DeleteObject, SelectObject, SetStretchBltMode, StretchBlt, HALFTONE, BITMAPINFO, BI_RGB, DIB_RGB_COLORS, SRCCOPY};
 use crate::audio::Audio;
 use crate::layout::{rect_hit, Layout, LYR_SLOT};
 use crate::render::cover::Cover;
@@ -124,7 +124,7 @@ impl ImmBg {
         ptr::copy_nonoverlapping(bits as *const u32, buf.as_mut_ptr(), n);
         buf.set_len(n);
         let mut tmp = vec![0u32; n];
-        let r = ((w as f32 * 0.05) as i32).clamp(4, 14);
+        let r = ((w as f32 * 0.07) as i32).clamp(6, 24);
         for _ in 0..3 {
             box_blur(&buf, &mut tmp, w as usize, h as usize, r, true);
             box_blur(&tmp, &mut buf, w as usize, h as usize, r, false);
@@ -134,7 +134,8 @@ impl ImmBg {
 
     pub(crate) unsafe fn paint(&self, dst: HDC, w: i32, h: i32) {
         if self.dc.is_null() { return; }
-        SetStretchBltMode(dst, COLORONCOLOR);
+        // HALFTONE 双线性插值放大：比 COLORONCOLOR（最近邻）平滑，配合强模糊看不到像素块
+        SetStretchBltMode(dst, HALFTONE);
         StretchBlt(dst, 0, 0, w, h, self.dc, 0, 0, self.w, self.h, SRCCOPY);
     }
 }
@@ -162,7 +163,7 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &State
     let (w, h) = (l.w, l.h);
     let dark = crate::theme::is_dark();
     let cover = s.current.and_then(|ti| s.track_cover(ti));
-    imm.ensure(bb, (w / 6.0) as i32, (h / 6.0) as i32, cover);
+    imm.ensure(bb, (w / 4.0) as i32, (h / 4.0) as i32, cover);
     imm.paint(bb, w as i32, h as i32);
     let th = th();
     fill_round(g, 0.0, 0.0, w, h, 0.0, argb(th.scrim, th.scrim_rgb.0, th.scrim_rgb.1, th.scrim_rgb.2));
@@ -267,29 +268,32 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &State
     text_right_center_y(hdc, &format!("{}:{:02}", total / 60, total % 60),
                         px + pw + 40.0, py + 1.5, ink(0.66), F_10, W_REG);
 
-    // 歌词列
+    // 歌词列（顶部比原来多留 200px 空白，整体垂直中心随之下移）
     let lx = l.imm_lyric_x();
     let lw = l.imm_lyric_w();
-    let mid_y = h * 0.5;
+    let top = l.imm_lyric_top();
+    let bottom = l.imm_lyric_bottom();
+    let mid_y = l.imm_lyric_mid();
     if s.lrc.is_empty() {
         let txt = "暂无歌词";
         let tw = text_w(hdc, txt, F_LYRIC_NEAR, W_REG) as f32;
         text_center_y(hdc, txt, lx + lw * 0.5 - tw * 0.5, mid_y, ink(0.5), F_LYRIC_NEAR, W_REG);
         return;
     }
-    let clip = clip_begin(g, hdc, lx - 20.0, 30.0, lw + 40.0, (h - 60.0).max(0.0));
-    let top_i = (((30.0 - mid_y - s.lrc_y) / LYR_SLOT).floor() as i32).max(0);
-    let bot_i = ((((h - 30.0 - mid_y - s.lrc_y) / LYR_SLOT).ceil() as i32) + 1)
+    let clip = clip_begin(g, hdc, lx - 20.0, top, lw + 40.0, (bottom - top).max(0.0));
+    let top_i = (((top - mid_y - s.lrc_y) / LYR_SLOT).floor() as i32).max(0);
+    let bot_i = ((((bottom - mid_y - s.lrc_y) / LYR_SLOT).ceil() as i32) + 1)
         .min(s.lrc.len() as i32 - 1);
     let display = s.cfg.lyrics_display;
     for i in top_i..=bot_i {
         let y = mid_y + i as f32 * LYR_SLOT + s.lrc_y;
-        if y < 30.0 || y > h - 30.0 { continue; }
+        if y < top || y > bottom { continue; }
         let diff = (i - s.lrc_idx).abs();
+        // 未选中行提高可见度：深色/浅色下都保持清晰层次，不再低到看不见
         let (size, weight, alpha) = match diff {
             0 => (F_LYRIC_CUR, W_BOLD, 1.0),
-            1 => (F_LYRIC_NEAR, W_REG, 0.75),
-            _ => (F_LYRIC, W_REG, 0.42),
+            1 => (F_LYRIC_NEAR, W_REG, 0.90),
+            _ => (F_LYRIC, W_REG, 0.70),
         };
         let item = &s.lrc[i as usize];
         // 0 原文 / 1 双语 / 2 翻译：译文缺失时退回原文，不会空行
@@ -300,14 +304,15 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &State
         };
         let main = ellipsize(hdc, main, size, weight, lw.max(80.0) as i32);
         if let Some(sub) = sub {
+            // 双语固定两排：上排原文、下排翻译，行距拉开不再挤在一起
             let tw = text_w(hdc, &main, size, weight) as f32;
-            text_center_y(hdc, &main, lx + lw * 0.5 - tw * 0.5, y - 9.5,
+            text_center_y(hdc, &main, lx + lw * 0.5 - tw * 0.5, y - 12.0,
                           ink(alpha), size, weight);
             let sub_size = if diff == 0 { F_SM } else { F_XS };
             let sub = ellipsize(hdc, sub, sub_size, W_REG, lw.max(80.0) as i32);
             let sw = text_w(hdc, &sub, sub_size, W_REG) as f32;
-            text_center_y(hdc, &sub, lx + lw * 0.5 - sw * 0.5, y + 12.0,
-                          ink((alpha * 0.68).max(0.30)), sub_size, W_REG);
+            text_center_y(hdc, &sub, lx + lw * 0.5 - sw * 0.5, y + 14.0,
+                          ink((alpha * 0.88).max(0.60)), sub_size, W_REG);
         } else {
             let tw = text_w(hdc, &main, size, weight) as f32;
             text_center_y(hdc, &main, lx + lw * 0.5 - tw * 0.5, y,
@@ -341,11 +346,13 @@ pub(crate) fn hit(s: &State, l: &Layout, x: f32, y: f32, hit: &mut Hit) {
     if dist(pvx, pvy) < 24.0 { hit.btn = ids::PREV; return; }
     if dist(nx, ny) < 24.0 { hit.btn = ids::NEXT; return; }
 
-    // 歌词列：点哪句跳到哪句
+    // 歌词列：点哪句跳到哪句（区域与绘制同源）
     let lx = l.imm_lyric_x();
     let lw = l.imm_lyric_w();
-    if !s.lrc.is_empty() && x >= lx - 16.0 && x <= lx + lw + 16.0 && y >= 30.0 && y <= l.h - 30.0 {
-        let mid_y = l.h * 0.5;
+    let top = l.imm_lyric_top();
+    let bottom = l.imm_lyric_bottom();
+    if !s.lrc.is_empty() && x >= lx - 16.0 && x <= lx + lw + 16.0 && y >= top && y <= bottom {
+        let mid_y = l.imm_lyric_mid();
         let i = ((y - mid_y - s.lrc_y) / LYR_SLOT).round() as i32;
         if i >= 0 && (i as usize) < s.lrc.len() {
             hit.btn = ids::IMM_LYRIC;
