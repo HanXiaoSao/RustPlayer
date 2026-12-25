@@ -730,8 +730,7 @@ mod tests {
 
     #[test]
     fn extended_fields_are_written_to_json() {
-        let mut c = Config::default();
-        c.lyrics_display = 2;
+        let mut c = Config { lyrics_display: 2, ..Config::default() };
         c.playlists.push(Playlist {
             name: "深夜".to_string(),
             tracks: vec!["C:/a.flac".to_string()],

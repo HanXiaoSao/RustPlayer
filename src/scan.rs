@@ -104,12 +104,6 @@ pub(crate) struct Outcome {
     pub(crate) issues: ScanIssues,
 }
 
-/// 起一个一次性扫描线程。调用方把 `Receiver` 存进 `State`，每帧 `try_recv`。
-#[cfg(test)]
-pub(crate) fn spawn(paths: Vec<String>, known: Vec<String>) -> (Arc<Progress>, Receiver<Outcome>) {
-    spawn_opts(paths, known, true)
-}
-
 /// 起一个一次性扫描线程，`recursive = false` 时只扫每个根目录的第一层文件。
 pub(crate) fn spawn_opts(paths: Vec<String>, known: Vec<String>, recursive: bool)
     -> (Arc<Progress>, Receiver<Outcome>) {

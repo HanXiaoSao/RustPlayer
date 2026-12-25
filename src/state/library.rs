@@ -16,39 +16,6 @@ pub(crate) fn track_matches(t: &Track, terms: &[&str]) -> bool {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::track_matches;
-    use crate::flac::Track;
-
-    fn track() -> Track {
-        Track {
-            path: "C:/Music/daoxiang.flac".to_string(),
-            title: "稻香".to_string(),
-            artist: "周杰伦".to_string(),
-            album: "魔杰座".to_string(),
-            duration: 223,
-            cover_offset: 0,
-            cover_len: 0,
-            album_idx: 0,
-            gain: 0.0,
-            rate: 44100,
-            bits: 16,
-            py: crate::pinyin_search::combined("稻香", "周杰伦", "魔杰座"),
-            size: 0,
-        }
-    }
-
-    #[test]
-    fn multi_terms_are_anded_and_pinyin_matches() {
-        let t = track();
-        assert!(track_matches(&t, &["zhou", "xiang"]));
-        assert!(track_matches(&t, &["zjl", "daoxiang"]));
-        assert!(track_matches(&t, &["周杰伦"]));
-        assert!(!track_matches(&t, &["zhou", "不存在"]));
-    }
-}
-
 impl State {
     pub(crate) fn visible_tracks(&self) -> Vec<usize> {
         if !self.search_query.trim().is_empty() {
@@ -563,5 +530,38 @@ impl State {
         self.pressed_row = None;
 
         lost
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::track_matches;
+    use crate::flac::Track;
+
+    fn track() -> Track {
+        Track {
+            path: "C:/Music/daoxiang.flac".to_string(),
+            title: "稻香".to_string(),
+            artist: "周杰伦".to_string(),
+            album: "魔杰座".to_string(),
+            duration: 223,
+            cover_offset: 0,
+            cover_len: 0,
+            album_idx: 0,
+            gain: 0.0,
+            rate: 44100,
+            bits: 16,
+            py: crate::pinyin_search::combined("稻香", "周杰伦", "魔杰座"),
+            size: 0,
+        }
+    }
+
+    #[test]
+    fn multi_terms_are_anded_and_pinyin_matches() {
+        let t = track();
+        assert!(track_matches(&t, &["zhou", "xiang"]));
+        assert!(track_matches(&t, &["zjl", "daoxiang"]));
+        assert!(track_matches(&t, &["周杰伦"]));
+        assert!(!track_matches(&t, &["zhou", "不存在"]));
     }
 }
