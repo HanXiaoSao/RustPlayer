@@ -38,6 +38,7 @@ extern "system" {
     pub(crate) fn GdipCreateSolidFill(color: u32, brush: *mut *mut c_void) -> i32;
 pub(crate) fn GdipDeleteBrush(brush: *mut c_void) -> i32;
     pub(crate) fn GdipCreatePen1(color: u32, width: f32, unit: i32, pen: *mut *mut c_void) -> i32;
+    pub(crate) fn GdipSetPenLineJoin(pen: *mut c_void, join: i32) -> i32;
     pub(crate) fn GdipDeletePen(pen: *mut c_void) -> i32;
     pub(crate) fn GdipCreatePath(mode: i32, path: *mut *mut c_void) -> i32;
     pub(crate) fn GdipAddPathArc(path: *mut c_void, x: f32, y: f32, w: f32, h: f32,
@@ -567,32 +568,22 @@ unsafe fn blit_cover(g: *mut c_void, img: *mut c_void, src: i32,
         if ok { GdipRestoreGraphics(g, saved); } else { GdipResetClip(g); }
     }
     GdipDeletePath(p);
-    // 极淡的 1px 收口线：只用来在浅色背景上把封面边缘"立"住，不负责遮锯齿
-    let ring = rounded_path(x + 0.5, y + 0.5, size - 1.0, size - 1.0, radius - 0.5);
-    if !ring.is_null() {
-        let mut pen: *mut c_void = ptr::null_mut();
-        if GdipCreatePen1(crate::theme::hov(14), 1.0, 2, &mut pen) == 0 && !pen.is_null() {
-            GdipDrawPath(g, pen, ring);
-            GdipDeletePen(pen);
-        }
-        GdipDeletePath(ring);
-    }
     // 恢复帧级像素偏移模式，避免影响后续圆角/1px 线条的清晰度
     GdipSetPixelOffsetMode(g, 2);
 }
 
-/// 容器遮罩环：沿封面轮廓向内/外各压一点点（约 1.3px），用所在表面的实色
-/// 把缩放后的锯齿毛边盖住，让封面边缘看起来与圆角容器完全一致。
+/// 容器遮罩环：沿封面轮廓向外/内各压约 1px，用所在表面的实色把缩放/圆角
+/// 留下的锯齿与半透明毛边完整盖住。颜色带 alpha 时用作克制描边（沉浸页）。
 pub(crate) unsafe fn mask_cover_ring(g: *mut c_void, x: f32, y: f32, size: f32,
                                      radius: f32, color: u32) {
     if size <= 2.0 { return; }
     GdipSetSmoothingMode(g, 4);
     GdipSetPixelOffsetMode(g, 4);
     let mut pen: *mut c_void = ptr::null_mut();
-    if GdipCreatePen1(color, 1.6, 2, &mut pen) == 0 && !pen.is_null() {
-        let inset = 0.5;
-        let p = rounded_path(x + inset, y + inset, size - inset * 2.0,
-                             size - inset * 2.0, (radius - inset).max(0.0));
+    if GdipCreatePen1(color, 2.0, 2, &mut pen) == 0 && !pen.is_null() {
+        // 圆角连接：直角/弧段衔接处不会因 miter 拉出小尖点
+        GdipSetPenLineJoin(pen, 2);
+        let p = rounded_path(x, y, size, size, radius);
         if !p.is_null() {
             GdipDrawPath(g, pen, p);
             GdipDeletePath(p);

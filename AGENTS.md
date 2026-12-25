@@ -13,7 +13,7 @@
 - **分辨率**：默认 1200×800；侧栏宽 `clamp(180, 20%, 244)`，1200 宽时为 240；Win11 系统圆角（可关）、Win10 系统直角；窗口保留 captioned thick frame 以启用 DWM 系统阴影（`WM_NCACTIVATE` / `WM_NCPAINT` 交回 `DefWindowProc`），客户区最外层再自绘 1px `line-2` 外框跟随系统圆角（不设 `DWMWA_BORDER_COLOR`）。
 - **界面**：侧栏（发现 4 项 + 可折叠歌单 + 可折叠文件夹）、顶栏（左返回/前进、搜索框、右侧主题/设置/最小化/最大化/关闭）、首页（问候 + Hero + 全部歌曲）、全部歌曲、歌手（网格/列表 + 筛选/排序）、专辑（网格/列表 + 筛选/排序）、歌手详情、专辑详情、播放队列整页 + 右下小窗、歌单总览/详情/添加页、搜索、设置 5 分页、沉浸页；另有右键菜单、多选条、关闭确认框、歌单删除确认框、悬浮提示、Toast / OSD。
 - **播放**：FLAC / MP3 / M4A（AAC + ALAC）/ AAC / WAV / OGG Vorbis；按声卡自适应采样率与声道；SPSC 无锁环；播完自动续播；拖拽 seek；切歌淡入淡出；输出设备与缓冲切换；逐行 LRC + 内嵌歌词（原文 / 双语 / 翻译）；按曲目断点续播；全局快捷键。
-- **质量现状**：`cargo check` 0 error 0 warning、`cargo clippy -- -D warnings` 0 warning、`cargo test` 57 项全绿。**GUI 未做完整实机验收**（判定口径见 §8）。
+- **质量现状**：`cargo check` 0 error 0 warning、`cargo clippy -- -D warnings` 0 warning、`cargo test` 59 项全绿。**GUI 未做完整实机验收**（判定口径见 §8）。
 - **禁区**：不动 `.workbuddy/`、`target/`、`test_flac100/`；不改版本号；不新增依赖（除非维护者明确同意）。
 - **最高优先级操作纪律**：**禁止用 PowerShell 写入任何代码 / 文档 / 配置**（中文极易乱码）。所有文件改动只用 `apply_patch` / `edit` / `write`；PowerShell 仅用于 `cargo` 验证、统计行数、读环境变量。
 
@@ -102,7 +102,8 @@
 | 工具胶囊（网格/列表切换、默认模式、关闭行为） | `widgets::tool_button` |
 | 卡片底 / 描边 | `widgets::card` / `stroke_round` |
 | 开关 / 分段 / 进度轨 / 行底 / 播放竖条 / 时长格式 | `widgets::{switch, segmented_group, progress_track, row_bg, playing_bar, fmt_duration}` |
-| 封面绘制与去锯齿遮罩环 | `render::gfx::{draw_cover_on, draw_cover_rotated, mask_cover_ring}`（按所在表面色盖 1.6px 环） |
+| 封面绘制与去锯齿遮罩环 | `render::gfx::{draw_cover_on, draw_cover_rotated, mask_cover_ring}`（按表面色盖 2px 环；不再画额外半透明暗环） |
+| 滑块（音量 / 底栏进度 / 沉浸页进度） | `slider.rs::SliderKind`（轨道几何与命中）+ `event/slider.rs::{on_press, on_move, on_release}` |
 | 歌曲表头 | `ui/library.rs::draw_table_header_g` |
 | 歌曲行（表、搜索结果、歌单、详情） | `ui/list.rs::track_row`（含真实封面 `TrackRow::cover`） |
 | 歌曲行批量绘制（首页 / 表 / 详情 / 歌单） | `ui/library.rs::draw_song_rows` / `draw_song_table` |
@@ -125,6 +126,7 @@
 - 顶栏搜索是原生 EDIT 子窗口；歌单页筛选是第二个原生 EDIT；点输入框外必须主动失焦；占位文字由 EDIT 自己在 `WM_PAINT` 里叠画（canvas 画的会被子窗口盖住，见 §13.2）。
 - 悬浮只重绘受影响面板：内容 / 侧栏 / 底栏 / 顶栏；设置页与沉浸页整窗或整页重绘。
 - 滚动条只在溢出时出现；滚轮立即到位；设置页滚动用 `settings::max_scroll`；首页整页滚动命中上限从 `l.main_y` 起算（见 §13.13）。
+- 音量轨、底栏进度条、沉浸页进度条共用 `event/slider.rs` 的按下 / 移动 / 松手：`State::drag_slider: Option<SliderKind>`，按下即捕获，移动只更新预览（进度同步 `lrc_idx`），松手才 seek 或把音量落盘；底栏进度弹时间卡片，沉浸页进度不弹卡片并保持旋钮显示；进度显示统一走 `State::progress_secs`。
 - 沉浸页右上循环歌词「原文 / 双语 / 翻译」，点击歌词跳句；音量轨附近滚轮 ±5% 并弹 OSD；Toast 自动收起。
 
 ### 2.5.1 图标来源与码位约定
@@ -154,7 +156,7 @@ src/
   platform.rs      Win32 绑定（DWM / DPI / 节流 / 图标）
   window_proc.rs   WNDPROC
   search_edit.rs   原生 EDIT 搜索框
-  event/           输入（click / press / motion / keys）
+  event/           输入（click / press / motion / keys / slider）
   state/           State + 曲库规则 + 缓存 + 视图/滚动/动画状态（唯一权威）
   app.rs           扫描编排、播放控制、封面 want_set
   audio/           音频引擎（纯模块）
@@ -162,6 +164,7 @@ src/
   ticker.rs        事件驱动重绘
   anim.rs          动效时钟
   layout.rs        全部几何
+  slider.rs        滑块轨道几何与命中（音量 / 底栏进度 / 沉浸页进度）
   theme.rs         令牌 / 色板 / 字号 / 圆角 / 封面渐变
   config.rs        手写 JSON + 原子写
   flac.rs          元数据与内嵌封面偏移解析（零 UI）
@@ -221,7 +224,7 @@ src/
 - `State::list_view_h` / `list_top_offset`：每帧由 `main.rs` 按当前视图写入，供 `ensure_visible`；首页偏移 = `home_list_top - view_top`，详情页偏移 = `detail_list_top - view_top`。
 - 设置页分页内容高度：`ui/settings.rs::max_scroll`；控件命中用 `y0 = settings_view().top - scroll_list`。
 - 封面：`COVER_PX = 192`；缓存唯一入口 `State::sync_covers`。`want_set` 按当前可见视图统一收集（当前播放 / 详情主图 → 队列弹窗 → 当前可见列表与网格行），**上限 18**，遵循 `cfg.show_covers`。`state/cache.rs` 按专辑稳定 key 共享封面，无专辑标签的多首曲目按路径 `track_cover_key` 生成单曲独立 key，歌手头像取该歌手曲目中第一张可用封面；无封面时回退 `theme::cover_grad(i)` 渐变 + 首字母。
-- 封面去锯齿：所有封面用 `gfx::draw_cover_on` / `mask_cover_ring` 按所在表面色盖 1.6px 遮罩环；`blit_cover` 用 `HighQualityBicubic + AntiAlias + Half + WrapModeClamp` 并恢复像素偏移模式。
+- 封面去锯齿：所有封面用 `gfx::draw_cover_on` / `mask_cover_ring`（2px、圆角连接）按所在表面色盖遮罩环；`blit_cover` 不再画额外的半透明暗环（曾导致浅色背景圆角出现灰/黑点），只用 `HighQualityBicubic + AntiAlias + Half + WrapModeClamp` 并恢复像素偏移模式。沉浸页封面遮罩改用 `argb(16,0,0,0)` 的极淡暗线。
 - 隐藏到托盘 / 最小化：`compact_covers` 按当前曲目封面 key 保留；切换视图/重扫释放不再需要的封面。
 - 封面解码线程用 `image_ext` 按魔数给临时文件正确扩展名（`.jpg/.png/.gif/.bmp/.tif/.webp`），`IWICBitmapClipper` 先取中心最大正方形再缩放，避免非方形封面拉伸；磁盘缩略图带 `(path, offset, len, fsize, px)` 键。
 - 曲库缓存 `scan.bin` 魔数 `SCN6`；配置 `positions`（上限 200）、`recent`（上限 100）、`plays`（上限 50）。
@@ -231,9 +234,9 @@ src/
 
 ## 6. 输入与事件
 
-- `event/click.rs`：左键抬起；调音量/进度/队列拖拽收尾 → 调层（确认/右键/队列）→ 顶栏 → 设置 → 侧栏/底栏 → 内容控件 → 行 → 多选/双击。
-- `event/press.rs`：按下建立拖拽（音量轨、进度条、队列行）、记录 pressed_*、标题栏拖动。
-- `event/motion.rs`：拖拽优先；否则更新 hover（含卡片/网格、侧栏歌单项、设置控件、顶栏按钮），按 `main_panel / side_panel / bar_panel / title_panel` 精准失效；`HOVER_LEAVE` 清空悬停。
+- `event/click.rs`：左键抬起；调音量/进度/队列拖拽收尾（滑块走 `event/slider::on_release`）→ 调层（确认/右键/队列）→ 顶栏 → 设置 → 侧栏/底栏 → 内容控件 → 行 → 多选/双击。
+- `event/press.rs`：按下先交给 `event/slider::on_press`（音量轨 / 底栏进度 / 沉浸页进度），未命中再建立队列行拖拽、记录 pressed_*、标题栏拖动。
+- `event/motion.rs`：拖拽优先（滑块走 `event/slider::on_move`，队列行拖拽仍在本文件）；否则更新 hover（含卡片/网格、侧栏歌单项、设置控件、顶栏按钮），按 `main_panel / side_panel / bar_panel / title_panel` 精准失效；`HOVER_LEAVE` 清空悬停。
 - `event/keys.rs`：空格播放/暂停；←→ 切歌；↑↓ 音量（弹 OSD）；Ctrl+A 全选；Ctrl+F 搜索；Esc 顺序：歌单删除确认 → 快捷键录制 → 关闭确认 → 设置子页 → 设置根（退出设置）→ 扫描取消 → 多选 → 右键菜单 → 队列弹窗 → 搜索 → 沉浸 → 专辑/歌手详情返回 → 歌单返回 → 首页。
 - 全局快捷键：`hotkeys.rs` 用 Win32 `RegisterHotKey` 注册 7 动作（播放/暂停、上一首、下一首、快退 5 秒、快进 5 秒、音量加、音量减），`WM_HOTKEY` 写 pending 并经 `tray::wake()` 唤醒主循环执行；设置页支持录制、冲突检测与清空全部。
 - 右键弹层：`ctx.rs`，两种用途共用一套位置/悬停/收起逻辑，由 `State::ctx_kind` 选择：
@@ -248,7 +251,7 @@ src/
 ```text
 cargo check                  # 必须 0 error 0 warning
 cargo clippy -- -D warnings  # 必须 0 warning
-cargo test                   # 当前 57 项全绿
+cargo test                   # 当前 59 项全绿
 cargo build --release        # 交付前必须过
 ```
 
@@ -468,6 +471,8 @@ cargo build --release        # 交付前必须过
 - [x] **网格筛选与排序**：歌手/专辑页「全部/无损/有封面」与「按名称/按曲目数」，绘制、命中、滚动上限、封面 want 集合同源。
 - [x] **日志**：`log.rs` 按天轮转、保留 7 天，纯 std，记录启动/扫描/音频/配置关键事件。
 - [x] **窗口阴影与字体**：保留 captioned thick frame 并把 `WM_NCACTIVATE` / `WM_NCPAINT` 交回 `DefWindowProc` 恢复 DWM 默认阴影；客户区自绘 1px `line-2` 外框跟随系统圆角；正文微软雅黑，系统图标字体灰度抗锯齿消除彩边。
-- [x] **封面全链路**：按魔数识别内嵌图扩展名，WIC 中心正方形裁切，`want_set` 覆盖当前可见列表/网格/底栏/沉浸/队列/详情（上限 18）；所有封面用容器表面色盖 1.6px 遮罩环去锯齿。
-- [x] **设计稿与文档同步**：`rustplayer-UI/modern-mainstream.html` 对齐实际软件全部页面与设置项；`README.md`、本文 §0–§13 同步最新代码规模、配置键、缓存 `SCN6`、接线现状与 57 项测试。
+- [x] **封面全链路**：按魔数识别内嵌图扩展名，WIC 中心正方形裁切，`want_set` 覆盖当前可见列表/网格/底栏/沉浸/队列/详情（上限 18）；所有封面用容器表面色盖遮罩环去锯齿。
+- [x] **封面边缘清理与沉浸页描边**：去掉 `blit_cover` 里多余的半透明暗环（浅色背景圆角灰/黑点的根因），遮罩环用 2px 圆角连接描边覆盖锯齿；沉浸页封面描边改为 `argb(16,0,0,0)` 极淡暗线。
+- [x] **滑块拖动统一封装**：新增 `slider.rs::SliderKind` 与 `event/slider.rs::{on_press, on_move, on_release}`，音量轨、底栏进度条、沉浸页进度条共用一套状态与收尾；沉浸页进度条支持拖动预览、同步歌词与松手 seek。
+- [x] **设计稿与文档同步**：`rustplayer-UI/modern-mainstream.html` 对齐实际软件全部页面与设置项；`README.md`、本文 §0–§13 同步最新代码规模、配置键、缓存 `SCN6`、接线现状与测试数量。
 - [ ] **未做**：Ctrl+K 命令面板（明确砍掉）；DPI 缩放（技术债 P2-2，保持物理像素布局）；逐字歌词（逐行模型节省内存）；音频采样率手动指定（按声卡自适应）。

@@ -14,6 +14,7 @@ use crate::render::cover::{Cover, CoverDone, CoverJob};
 use crate::scan::{Outcome, Progress};
 use crate::flac::Track;
 use crate::layout::Layout;
+use crate::slider::SliderKind;
 use crate::search_edit::edit_set_text;
 
 // ---------------------------------------------------------------------------
@@ -261,12 +262,10 @@ pub(crate) struct State {
     pub(crate) sel_anchor: Option<usize>,
     /// (track, timestamp) of the previous click, for manual double-click timing
     pub(crate) last_click: Option<(usize, u64)>,
-    /// dragging the volume thumb: UI follows every move, the mixer is throttled
-    pub(crate) vol_drag: bool,
+    /// 正在拖动的滑块（音量 / 底栏进度 / 沉浸页进度）；None = 没在拖
+    pub(crate) drag_slider: Option<SliderKind>,
     /// 静音前的音量：喇叭键切换静音 / 恢复时用
     pub(crate) vol_before_mute: f32,
-    /// 正在拖进度条：绘制读 `prog_prev` 预览，松手才真正 seek
-    pub(crate) prog_drag: bool,
     /// 拖动期间的预览位置（0..1）；None = 没在拖，时间显示跟真实进度走
     pub(crate) prog_prev: Option<f32>,
     /// 松手 seek 之后的一小段保护期：解码器还没跳到新位置时继续显示预览值，
@@ -497,6 +496,42 @@ impl State {
     /// 队列为空时退化成"从这一首开始"（等价于单曲队列）。
     pub(crate) fn shown_elapsed_ms(&self, live: u64) -> u64 {
         if live > 0 { live } else { self.resume_ms }
+    }
+
+    pub(crate) fn dragging_volume(&self) -> bool {
+        self.drag_slider == Some(SliderKind::Volume)
+    }
+
+    /// 底栏进度或沉浸页进度正在拖动。
+    pub(crate) fn dragging_progress(&self) -> bool {
+        matches!(self.drag_slider, Some(SliderKind::Progress | SliderKind::ImmersiveProgress))
+    }
+
+    /// 底栏进度条正在拖动（只有它弹时间提示卡片）。
+    pub(crate) fn dragging_bar_progress(&self) -> bool {
+        self.drag_slider == Some(SliderKind::Progress)
+    }
+
+    /// 沉浸页进度条正在拖动（旋钮保持显示）。
+    pub(crate) fn dragging_immersive_progress(&self) -> bool {
+        self.drag_slider == Some(SliderKind::ImmersiveProgress)
+    }
+
+    /// 进度条显示用的秒数：拖动中跟预览；松手 seek 后短暂保持预览避免回弹；
+    /// 其余跟真实播放时钟。底栏与沉浸页共用，保证两处显示一致。
+    pub(crate) fn progress_secs(&self, live_ms: u64) -> u32 {
+        let total = self.current
+            .and_then(|i| self.tracks.get(i))
+            .map(|t| t.duration)
+            .unwrap_or(0);
+        match self.prog_prev {
+            Some(p) if self.dragging_progress() => (p * total as f32) as u32,
+            Some(p) if self.prog_hold_until > crate::anim::now_ms()
+                && total > 0
+                && (live_ms as i64 - (p * total as f32 * 1000.0) as i64).abs() > 700 =>
+                (p * total as f32) as u32,
+            _ => (self.shown_elapsed_ms(live_ms) / 1000) as u32,
+        }
     }
 
     /// Toast / OSD 轻提示：同一时刻只显示一条，过期由 `step_anim` 清理。

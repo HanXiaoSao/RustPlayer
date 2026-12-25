@@ -8,14 +8,12 @@ use std::sync::Arc;
 use winapi::shared::windef::{HWND, POINT};
 use winapi::um::winuser::{GetCursorPos, InvalidateRect, ScreenToClient};
 
-use crate::app::now_ms;
 use crate::audio::Audio;
 use crate::layout::Layout;
-use crate::lyrics::lyric_index;
 use crate::render::client_size;
 use crate::state::{State, View};
 use crate::ui::hit_test;
-use crate::{refresh_tip, VOL_LAST_MS};
+use crate::refresh_tip;
 
 pub(crate) fn on_move(state: &Rc<RefCell<State>>, audio: &Arc<Audio>, ch: HWND) {
 let (cw, chh) = client_size(ch);
@@ -24,22 +22,11 @@ let mut pt: POINT = unsafe { std::mem::zeroed() };
 unsafe { GetCursorPos(&mut pt); ScreenToClient(ch, &mut pt); }
 let (x, y) = (pt.x as f32, pt.y as f32);
 {
-    // dragging the volume: paint every move, hit the mixer at 30 ms
-    let mut s = state.borrow_mut();
-    if s.prog_drag {
-        let (px, _, pw, _) = l.progress();
-        let p = if pw > 4.0 { ((x - px) / pw).clamp(0.0, 1.0) } else { 0.0 };
-        s.prog_prev = Some(p);
-        let total = s.current.and_then(|i| s.tracks.get(i)).map(|t| t.duration).unwrap_or(0);
-        // 歌词跟着预览走，拖到哪句就显示哪句
-        let ms = (p * total as f32) as u64 * 1000;
-        let idx = lyric_index(&s.lrc, ms);
-        s.lrc_idx = idx;
-        unsafe { refresh_tip(ch, &s, &l); }
-        drop(s);
-        unsafe { InvalidateRect(ch, &l.bar_panel(), 0); }
+    // 音量 / 进度 / 沉浸页进度统一走滑块拖拽实现
+    if crate::event::slider::on_move(state, audio, ch, &l, x, y) {
         return;
     }
+    let mut s = state.borrow_mut();
     if s.queue_drag.is_some() {
         // 队列行拖拽：只更新落点，松手才真正重排
         let n = s.queue_display().len();
@@ -55,24 +42,6 @@ let (x, y) = (pt.x as f32, pt.y as f32);
         if changed {
             unsafe { InvalidateRect(ch, &l.queue_rect(), 0); }
         }
-        return;
-    }
-    if s.vol_drag {
-        // 横向滑轨：左 = 0，右 = 1
-        let (tx, _, tw, _) = l.volume(true);
-        let v = if tw > 1.0 { ((x - tx) / tw).clamp(0.0, 1.0) } else { 0.0 };
-        s.cfg.volume = v;
-        if v > 0.001 { s.vol_before_mute = v; }
-        s.tip_x = x; s.tip_y = y;
-        unsafe { refresh_tip(ch, &s, &l); }
-        drop(s);
-        let now = now_ms();
-        let due = unsafe { now.saturating_sub(VOL_LAST_MS) >= 30 };
-        if due {
-            unsafe { VOL_LAST_MS = now; }
-            audio.shared.set_volume(v);
-        }
-        unsafe { InvalidateRect(ch, &l.bar_panel(), 0); }
         return;
     }
 }

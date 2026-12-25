@@ -117,7 +117,7 @@ impl State {
         self.resume_ms = ms;
         self.prog_prev = None;
         self.prog_hold_until = 0;
-        self.prog_drag = false;
+        self.drag_slider = None;
         // 歌词也跟着恢复，否则底栏有歌名、沉浸页却是空的
         if let Some(t) = self.tracks.get(ti) {
             self.lrc = crate::lyrics::load_lrc(&t.path);

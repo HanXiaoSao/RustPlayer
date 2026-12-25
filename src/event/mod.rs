@@ -7,3 +7,4 @@ pub(crate) mod click;
 pub(crate) mod keys;
 pub(crate) mod motion;
 pub(crate) mod press;
+pub(crate) mod slider;

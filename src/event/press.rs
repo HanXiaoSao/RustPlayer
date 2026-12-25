@@ -12,13 +12,12 @@ use winapi::um::winuser::{
     SetCapture, SetFocus, HTCAPTION, WM_NCLBUTTONDOWN,
 };
 
-use crate::app::now_ms;
 use crate::audio::Audio;
 use crate::layout::Layout;
 use crate::render::client_size;
 use crate::state::State;
 use crate::ui::{hit_test, ids};
-use crate::{refresh_tip, EDIT_HWND, VOL_LAST_MS};
+use crate::EDIT_HWND;
 
 pub(crate) fn on_press(state: &Rc<RefCell<State>>, audio: &Arc<Audio>, ch: HWND, wh: HWND) {
 let (cw, chh) = client_size(ch);
@@ -44,51 +43,9 @@ unsafe { GetCursorPos(&mut pt); ScreenToClient(ch, &mut pt); }
 }
 // 菜单开着时不进入任何拖拽（音量/进度/队列行），点哪都交给松手那一步
 if state.borrow().ctx.is_some() { return; }
-// 音量横向轨常驻：在轨上按下即开始拖拽
-{
-    let (tx, ty, tw, th) = l.volume(true);
-    let (x, y) = (pt.x as f32, pt.y as f32);
-    if tw > 1.0 && x >= tx - 8.0 && x <= tx + tw + 8.0
-        && y >= ty - 12.0 && y <= ty + th + 12.0 {
-        let v = ((x - tx) / tw).clamp(0.0, 1.0);
-        {
-            let mut s = state.borrow_mut();
-            s.vol_drag = true;
-            s.cfg.volume = v;
-            if v > 0.001 { s.vol_before_mute = v; }
-            s.tip_x = x; s.tip_y = y;
-            unsafe { refresh_tip(ch, &s, &l); }
-        }
-        audio.shared.set_volume(v);
-        unsafe {
-            SetCapture(ch);
-            VOL_LAST_MS = now_ms();
-            InvalidateRect(ch, &l.bar_panel(), 0);
-        }
-        return;
-    }
-}
-// 底栏进度条：按下即进入拖拽。拖动期间只更新预览位置，松手才真的 seek。
-{
-    let (px, py, pw, ph) = l.progress();
-    let (x, y) = (pt.x as f32, pt.y as f32);
-    let dragging = { let s = state.borrow(); !s.immersive && s.current.is_some() };
-    if dragging && pw > 4.0
-        && x >= px - 8.0 && x <= px + pw + 8.0
-        && y >= py - 12.0 && y <= py + ph + 12.0 {
-        let p = ((x - px) / pw).clamp(0.0, 1.0);
-        {
-            let mut s = state.borrow_mut();
-            s.prog_drag = true;
-            s.prog_prev = Some(p);
-            unsafe { refresh_tip(ch, &s, &l); }
-        }
-        unsafe {
-            SetCapture(ch);
-            InvalidateRect(ch, &l.bar_panel(), 0);
-        }
-        return;
-    }
+// 滑块（音量轨 / 底栏进度 / 沉浸页进度）：按下即进入拖拽，三个滑块共用一套逻辑
+if crate::event::slider::on_press(state, audio, ch, &l, pt.x as f32, pt.y as f32) {
+    return;
 }
 let (drag, pressed, dragged_row) = {
     let mut s = state.borrow_mut();

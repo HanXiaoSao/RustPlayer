@@ -66,17 +66,17 @@ fn button_label(btn: u8) -> Option<&'static str> {
     }
 }
 
-/// 当前提示内容：`prog_drag` 优先（拖拽时间），其次是悬停的图标键。
-/// 进度条 hover 本身不弹提示，只有按下/拖动才出现。
+/// 当前提示内容：拖动底栏进度条 / 音量条时优先显示数值，其次是悬停的图标键。
+/// 进度条 hover 本身不弹提示，只有按下/拖动才出现；沉浸页进度自带时间码，不弹卡片。
 fn tip_text(s: &State) -> Option<String> {
-    if s.prog_drag {
+    if s.dragging_bar_progress() {
         let total = s.current.and_then(|i| s.tracks.get(i)).map(|t| t.duration).unwrap_or(0);
         let p = s.prog_prev.unwrap_or(0.0);
         let ms = (p * total as f32 * 1000.0).max(0.0) as u64;
         return Some(format!("{}:{:02} / {}:{:02}",
             ms / 60_000, (ms / 1000) % 60, total / 60, total % 60));
     }
-    if s.vol_drag {
+    if s.dragging_volume() {
         return Some(format!("音量 {}%", (s.cfg.volume * 100.0).round() as u32));
     }
     if s.hover_btn == ids::PLAY_MODE {
@@ -103,9 +103,9 @@ pub(crate) fn dirty_rect(s: &State, l: &Layout) -> Option<RECT> {
         left: r.left - SHADOW, top: r.top - SHADOW,
         right: r.right + SHADOW, bottom: r.bottom + SHADOW,
     };
-    if s.prog_drag {
+    if s.dragging_bar_progress() {
         Some(grow(l.tip_progress_card(s.prog_prev.unwrap_or(0.0), MAX_W, CARD_H)))
-    } else if s.vol_drag {
+    } else if s.dragging_volume() {
         // 音量拖拽的卡片贴在滑轨下方（留在底栏内），不惊动主面板
         Some(grow(l.tip_vol_card(MAX_W, CARD_H)))
     } else if button_label(s.hover_btn).is_some() {
@@ -119,9 +119,9 @@ pub(crate) fn dirty_rect(s: &State, l: &Layout) -> Option<RECT> {
 pub(crate) unsafe fn rect(s: &State, l: &Layout, hdc: HDC) -> Option<RECT> {
     let txt = tip_text(s)?;
     let w = text_w(hdc, &txt, F_XS, W_REG) as f32 + PAD_X * 2.0;
-    if s.prog_drag {
+    if s.dragging_bar_progress() {
         Some(l.tip_progress_card(s.prog_prev.unwrap_or(0.0), w, CARD_H))
-    } else if s.vol_drag {
+    } else if s.dragging_volume() {
         Some(l.tip_vol_card(w, CARD_H))
     } else {
         Some(l.tip_card(s.tip_x, s.tip_y, w, CARD_H))

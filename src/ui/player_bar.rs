@@ -98,14 +98,7 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
     // 进度条（播放钮下方）
     let total = s.current.and_then(|i| s.tracks.get(i)).map(|t| t.duration).unwrap_or(0);
     let live = a.shared.elapsed_ms();
-    let elapsed = match s.prog_prev {
-        Some(p) if s.prog_drag => (p * total as f32) as u32,
-        Some(p) if s.prog_hold_until > crate::anim::now_ms()
-            && total > 0
-            && (live as i64 - (p * total as f32 * 1000.0) as i64).abs() > 700 =>
-            (p * total as f32) as u32,
-        _ => (s.shown_elapsed_ms(live) / 1000) as u32,
-    };
+    let elapsed = s.progress_secs(live);
     let pct = if total > 0 { (elapsed as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
     let (px, py, pw, ph) = l.progress();
     let trk = ph;
@@ -116,7 +109,7 @@ pub(crate) unsafe fn draw_bar_chrome(g: *mut c_void, hdc: HDC, s: &State, a: &Au
         let fw = (pw * pct).max(trk);
         // 设计稿 `.pg-line .track .f{background:var(--t1)}`：主进度条用 t1
         fill_round(g, px, ty, fw, trk, trk * 0.5, g_text());
-        if s.hover_prog || s.prog_drag {
+        if s.hover_prog || s.dragging_progress() {
             let cx = px + pw * pct;
             let r = 4.5;
             fill_round(g, cx - r, ty + trk * 0.5 - r, r * 2.0, r * 2.0, r, g_text());

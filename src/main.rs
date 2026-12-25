@@ -23,6 +23,7 @@ use crate::search_edit::{create_search_edit, create_playlist_edit, edit_pending_
 pub(crate) mod render;
 pub(crate) mod scan;
 pub(crate) mod scan_cache;
+pub(crate) mod slider;
 pub(crate) mod state;
 pub(crate) mod theme;
 pub(crate) mod ticker;
@@ -268,9 +269,9 @@ fn main() {
         hover_letter: None, selected: None, last_click: None,
         close_ask: false, close_remember: false, resume_ms: 0,
         sel: std::collections::BTreeSet::new(), sel_anchor: None,
-        vol_drag: false, vol_before_mute: cfg.volume, pressed_btn: 0, pressed_row: None,
+        drag_slider: None, vol_before_mute: cfg.volume, pressed_btn: 0, pressed_row: None,
         pressed_nav: 0, pressed_folder: None,
-        prog_drag: false, prog_prev: None, prog_hold_until: 0, list_view_h: 0.0, list_top_offset: 0.0,
+        prog_prev: None, prog_hold_until: 0, list_view_h: 0.0, list_top_offset: 0.0,
         cfg,
         // 缓存组：可重建、不落盘（`Caches::default` 全零，`cover_gen/seq` 这里给 1）
         cache: crate::state::Caches { cover_gen: 1, seq: 1, ..Default::default() },

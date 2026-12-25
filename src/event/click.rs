@@ -28,7 +28,7 @@ use crate::theme::{is_dark, set_dark};
 use crate::tray;
 use crate::ui::content::{az_jump, locate_current};
 use crate::ui::{hit_test, ids};
-use crate::{queue_row_is_double, refresh_tip, EDIT_HWND, EDIT_SAVED, RENAME_ACTIVE, RENAME_DONE};
+use crate::{queue_row_is_double, EDIT_HWND, EDIT_SAVED, RENAME_ACTIVE, RENAME_DONE};
 
 /// 左键抬起。`state` / `audio` 是共享句柄，`ch` 是画布、`wh` 是主窗口。
 pub(crate) fn on_left_up(state: &Rc<RefCell<State>>, audio: &Arc<Audio>, ch: HWND, wh: HWND) {
@@ -38,44 +38,8 @@ let mut pt: POINT = unsafe { std::mem::zeroed() };
 unsafe { GetCursorPos(&mut pt); ScreenToClient(ch, &mut pt); }
 let (x, y) = (pt.x as f32, pt.y as f32);
 {
-    // 松手才 seek：拖动过程中不解码，避免每像素都重开一次 FLAC
-    let dragging = { state.borrow().prog_drag };
-    if dragging {
-        let (total, p) = {
-            let mut s = state.borrow_mut();
-            s.prog_drag = false;
-            let total = s.current.and_then(|i| s.tracks.get(i)).map(|t| t.duration).unwrap_or(0);
-            // 保留 preview 值并给它一段保护期，避免 seek 落地前回弹
-            s.prog_hold_until = crate::anim::now_ms() + 700;
-            let p = s.prog_prev.unwrap_or(0.0);
-            unsafe { refresh_tip(ch, &s, &l); }
-            (total, p)
-        };
-        if total > 0 {
-            audio.shared.seek((p * total as f32) as u64 * 1000);
-        }
-        unsafe {
-            ReleaseCapture();
-            InvalidateRect(ch, &l.bar_panel(), 0);
-        }
-        return;
-    }
-}
-{
-    let mut s = state.borrow_mut();
-    if s.vol_drag {
-        s.vol_drag = false;
-        let (tx, _, tw, _) = l.volume(true);
-        let v = if tw > 1.0 { ((x - tx) / tw).clamp(0.0, 1.0) } else { s.cfg.volume };
-        s.cfg.volume = v;
-        s.cfg.save();
-        unsafe { refresh_tip(ch, &s, &l); }
-        drop(s);
-        audio.shared.set_volume(v);
-        unsafe {
-            ReleaseCapture();
-            InvalidateRect(ch, &l.bar_panel(), 0);
-        }
+    // 音量 / 进度 / 沉浸页进度：松手提交，统一走滑块收尾
+    if crate::event::slider::on_release(state, audio, ch, &l, x, y) {
         return;
     }
 }
@@ -229,15 +193,9 @@ if s.immersive && h.btn == ids::LYRIC_MODE {
     return;
 }
 
-// 沉浸页：点进度条按比例跳，点歌词行跳到该句
-if s.immersive && (h.btn == ids::IMM_PROGRESS || h.btn == ids::IMM_LYRIC) {
-    let total = s.current.and_then(|i| s.tracks.get(i)).map(|t| t.duration).unwrap_or(0);
-    let ms = if h.btn == ids::IMM_LYRIC {
-        h.row.and_then(|i| s.lrc.get(i)).map(|l| l.t)
-    } else {
-        h.prog.filter(|_| total > 0)
-            .map(|p| (p * total as f32) as u64 * 1000)
-    };
+// 沉浸页：点歌词行跳到该句（进度条拖动由滑块统一实现处理）
+if s.immersive && h.btn == ids::IMM_LYRIC {
+    let ms = h.row.and_then(|i| s.lrc.get(i)).map(|l| l.t);
     if let Some(ms) = ms {
         let idx = lyric_index(&s.lrc, ms);
         s.lrc_idx = idx;

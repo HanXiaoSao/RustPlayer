@@ -207,11 +207,11 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &State
                       ink(0.92), F_SM, W_SEMI);
     }
 
-    // 封面
+    // 封面（边缘只保留一圈几乎看不见的暗线，深/浅背景都不突兀）
     let (cx, cy, cs) = l.imm_cover();
     elevate(g, cx, cy, cs, cs, R_XL, Level::Raised);
     if let Some(c) = cover {
-        c.paint_on(g, cx, cy, cs, R_XL, crate::theme::argb(255, 11, 12, 17));
+        c.paint_on(g, cx, cy, cs, R_XL, crate::theme::argb(16, 0, 0, 0));
     } else {
         let (g1, g2) = crate::theme::cover_grad(s.current.unwrap_or(0));
         fill_round_grad(g, cx, cy, cs, cs, R_XL, g1, g2);
@@ -244,13 +244,10 @@ pub(crate) unsafe fn draw_immersive(g: *mut c_void, hdc: HDC, bb: HDC, s: &State
 
     // 进度
     let total = s.current.and_then(|i| s.tracks.get(i)).map(|t| t.duration).unwrap_or(0);
-    let elapsed = match s.prog_prev {
-        Some(p) if s.prog_drag => (p * total as f32) as u32,
-        _ => (s.shown_elapsed_ms(a.shared.elapsed_ms()) / 1000) as u32,
-    };
+    let elapsed = s.progress_secs(a.shared.elapsed_ms());
     let pct = if total > 0 { (elapsed as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
     let (px, py, pw, ph) = l.imm_progress();
-    let hot = s.hover_btn == ids::IMM_PROGRESS;
+    let hot = s.hover_btn == ids::IMM_PROGRESS || s.dragging_immersive_progress();
     let trk_h = if hot { 5.0 } else { ph };
     let ty = py + (ph - trk_h) * 0.5;
     let track_bg = if dark { ga(72, (255, 255, 255)) } else { ga(64, (30, 32, 44)) };
